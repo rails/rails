@@ -60,60 +60,14 @@ module ActiveRecord
     module Optimistic
       extend ActiveSupport::Concern
 
-      # Added to the transaction instead of the record, which would also run its
-      # callbacks and restore the rest of its state.
-      class LockHistory # :nodoc:
-        def initialize(record)
-          @record = record
-          @lock_attributes = []
-        end
-
-        def remember(transaction, attribute)
-          return if @lock_attributes.last&.first.equal?(transaction.state)
-
-          @lock_attributes << [transaction.state, attribute]
-          transaction.add_record(self, false)
-        end
-
-        def restore(attributes)
-          locking_column = @record.class.locking_column
-
-          if index = @lock_attributes.index { |transaction_state, _| transaction_state.rolledback? }
-            attributes[locking_column] = @lock_attributes.slice!(index..).first.last
-          else
-            attributes[locking_column] = record_attributes[locking_column]
-          end
-        end
-
-        def before_committed!; end
-
-        def committed!(**)
-          @lock_attributes.clear
-        end
-
-        def rolledback!(**)
-          # A record destroyed inside a savepoint is still frozen and has no next save.
-          restore(record_attributes) unless @record.frozen?
-        end
-
-        def trigger_transactional_callbacks?
-          false
-        end
-
-        private
-          def record_attributes
-            @record.instance_variable_get(:@attributes)
-          end
-      end
-
       # Captures the `preserve_lock_version_on_touch` intent on the record at
       # `touch_later` time, since the actual touch is deferred until the
       # transaction commits — by which point the surrounding block has already
       # exited.
       module DeferredTouch # :nodoc:
         def touch_later(*)
-          if Optimistic.preserving_lock_version_on_touch?
-            @_skip_locking_column_on_touch = true
+          if Optimistic.preserving_lock_version_on_touch? && !_deferred_touch_preserves_lock_version?
+            @_lock_version_preserved_in = self.class.with_connection(&:current_transaction).state
           end
           super
         end
@@ -187,12 +141,9 @@ module ActiveRecord
         end
 
         def _touch_row(attribute_names, time)
-          if locking_enabled? && !_skip_locking_column_on_touch?
-            @_touch_attr_names << self.class.locking_column
-          end
           super
         ensure
-          @_skip_locking_column_on_touch = nil
+          @_lock_version_preserved_in = nil
         end
 
         def _update_row(attribute_names, attempted_action = "update")
@@ -235,7 +186,11 @@ module ActiveRecord
         end
 
         def _skip_locking_column_on_touch?
-          @_skip_locking_column_on_touch || Optimistic.preserving_lock_version_on_touch?
+          _deferred_touch_preserves_lock_version? || Optimistic.preserving_lock_version_on_touch?
+        end
+
+        def _deferred_touch_preserves_lock_version?
+          @_lock_version_preserved_in && !@_lock_version_preserved_in.rolledback?
         end
 
         def destroy_row
@@ -279,13 +234,15 @@ module ActiveRecord
           end
 
           # Set the column to use for optimistic locking. Defaults to `lock_version`.
+          #
+          #: (String | Symbol) -> void
           def locking_column=(value)
             reload_schema_from_cache
             @locking_column = value.to_s
           end
 
           # The version column used for optimistic locking. Defaults to `lock_version`.
-          attr_reader :locking_column
+          attr_reader :locking_column #: String
 
           # Reset the column used for optimistic locking back to the `lock_version` default.
           #
@@ -348,6 +305,52 @@ module ActiveRecord
       def encode_with(coder)
         coder["subtype"] = __getobj__
       end
+    end
+
+    # Added to the transaction instead of the record, which would also run its
+    # callbacks and restore the rest of its state.
+    class LockHistory # :nodoc:
+      def initialize(record)
+        @record = record
+        @lock_attributes = []
+      end
+
+      def remember(transaction, attribute)
+        return if @lock_attributes.last&.first.equal?(transaction.state)
+
+        @lock_attributes << [transaction.state, attribute]
+        transaction.add_record(self, false)
+      end
+
+      def restore(attributes)
+        locking_column = @record.class.locking_column
+
+        if index = @lock_attributes.index { |transaction_state, _| transaction_state.rolledback? }
+          attributes[locking_column] = @lock_attributes.slice!(index..).first.last
+        else
+          attributes[locking_column] = record_attributes[locking_column]
+        end
+      end
+
+      def before_committed!; end
+
+      def committed!(**)
+        @lock_attributes.clear
+      end
+
+      def rolledback!(**)
+        # A record destroyed inside a savepoint is still frozen and has no next save.
+        restore(record_attributes) unless @record.frozen?
+      end
+
+      def trigger_transactional_callbacks?
+        false
+      end
+
+      private
+        def record_attributes
+          @record.instance_variable_get(:@attributes)
+        end
     end
   end
 end

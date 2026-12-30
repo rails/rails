@@ -88,7 +88,7 @@ module ActiveSupport
     include ActiveSupport::LoggerSilence
 
     # Returns all the logger that are part of this broadcast.
-    attr_reader :broadcasts
+    attr_reader :broadcasts #: Array[::Logger | ActiveSupport::BroadcastLogger]
     attr_accessor :progname
 
     def initialize(*loggers)

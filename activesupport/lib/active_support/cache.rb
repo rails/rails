@@ -847,6 +847,8 @@ module ActiveSupport
 
       # Set the current namespace. Note, this will be ignored if custom
       # options are passed to cache wills with a namespace key.
+      #
+      #: ((String | Proc)?) -> void
       def namespace=(namespace)
         @options[:namespace] = namespace
       end

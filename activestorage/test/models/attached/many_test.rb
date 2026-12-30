@@ -122,14 +122,14 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_not @user.highlights.first.persisted?
     assert_not @user.highlights.second.persisted?
     assert_predicate @user, :will_save_change_to_name?
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
 
     @user.save!
     assert_equal "racecar.jpg", @user.highlights.reload.first.filename.to_s
     assert_equal "video.mp4", @user.highlights.second.filename.to_s
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
   end
 
   test "attaching new blobs within a transaction uploads all the files" do
@@ -143,9 +143,9 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal "image.gif", @user.highlights.first.filename.to_s
     assert_equal "racecar.jpg", @user.highlights.second.filename.to_s
     assert_equal "video.mp4", @user.highlights.third.filename.to_s
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.third.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.third.key)
   end
 
   test "attaching many new blobs within a transaction uploads all the files" do
@@ -157,9 +157,9 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal "image.gif", @user.highlights.first.filename.to_s
     assert_equal "racecar.jpg", @user.highlights.second.filename.to_s
     assert_equal "video.mp4", @user.highlights.third.filename.to_s
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.third.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.third.key)
   end
 
   test "attaching many new blobs within a transaction on a dirty record uploads all the files" do
@@ -176,9 +176,9 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal "image.gif", @user.highlights.first.filename.to_s
     assert_equal "racecar.jpg", @user.highlights.second.filename.to_s
     assert_equal "video.mp4", @user.highlights.third.filename.to_s
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.third.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.third.key)
   end
 
   test "attaching many new blobs within a transaction on a new record uploads all the files" do
@@ -190,8 +190,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal 2, user.highlights.count
     assert_equal "funky.jpg", user.highlights.first.filename.to_s
     assert_equal "town.jpg", user.highlights.second.filename.to_s
-    assert ActiveStorage::Blob.service.exist?(user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(user.highlights.second.key)
   end
 
   test "attaching new blobs within a transaction create the exact amount of records" do
@@ -205,8 +205,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal 2, @user.highlights.count
     assert_equal "racecar.jpg", @user.highlights.first.filename.to_s
     assert_equal "video.mp4", @user.highlights.second.filename.to_s
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
   end
 
   test "attaching existing blobs to an existing record one at a time" do
@@ -236,20 +236,20 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user.highlights = [ fixture_file_upload("racecar.jpg"), fixture_file_upload("video.mp4") ]
     assert_equal "racecar.jpg", @user.highlights.first.filename.to_s
     assert_equal "video.mp4", @user.highlights.second.filename.to_s
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
 
     @user.save!
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_true ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
   end
 
   test "unsuccessfully updating an existing record to attach new blobs from uploaded files" do
     assert_not @user.update(name: "", highlights: [ fixture_file_upload("racecar.jpg"), fixture_file_upload("video.mp4") ])
     assert_equal "racecar.jpg", @user.highlights.first.filename.to_s
     assert_equal "video.mp4", @user.highlights.second.filename.to_s
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
   end
 
   test "replacing existing, dependent attachments on an existing record via assign and attach" do
@@ -267,8 +267,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_equal "wherever.jpg", @user.highlights.second.filename.to_s
       assert_not ActiveStorage::Blob.exists?(old_blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(old_blobs.second.id)
-      assert_not ActiveStorage::Blob.service.exist?(old_blobs.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(old_blobs.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(old_blobs.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(old_blobs.second.key)
     end
   end
 
@@ -314,8 +314,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_equal "wherever.jpg", @user.highlights.second.filename.to_s
       assert_not ActiveStorage::Blob.exists?(old_blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(old_blobs.second.id)
-      assert_not ActiveStorage::Blob.service.exist?(old_blobs.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(old_blobs.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(old_blobs.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(old_blobs.second.key)
     end
   end
 
@@ -339,8 +339,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
     assert_equal "racecar.jpg", @user.highlights.first.filename.to_s
     assert_equal "video.mp4", @user.highlights.second.filename.to_s
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
-    assert_not ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert_false ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
   end
 
   test "updating an existing record to attach one new blob and one previously-attached blob" do
@@ -355,7 +355,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
       assert_equal "funky.jpg", @user.highlights.first.filename.to_s
       assert_equal "town.jpg", @user.highlights.second.filename.to_s
-      assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
     end
   end
 
@@ -458,8 +458,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_predicate user.highlights.second.blob, :new_record?
       assert_equal "funky.jpg", user.highlights.first.filename.to_s
       assert_equal "town.jpg", user.highlights.second.filename.to_s
-      assert_not ActiveStorage::Blob.service.exist?(user.highlights.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(user.highlights.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(user.highlights.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(user.highlights.second.key)
 
       user.save!
       assert_predicate user.highlights.first, :persisted?
@@ -468,8 +468,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_predicate user.highlights.second.blob, :persisted?
       assert_equal "funky.jpg", user.reload.highlights.first.filename.to_s
       assert_equal "town.jpg", user.highlights.second.filename.to_s
-      assert ActiveStorage::Blob.service.exist?(user.highlights.first.key)
-      assert ActiveStorage::Blob.service.exist?(user.highlights.second.key)
+      assert_true ActiveStorage::Blob.service.exist?(user.highlights.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(user.highlights.second.key)
     end
   end
 
@@ -483,8 +483,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_predicate user.highlights.second.blob, :new_record?
       assert_equal "racecar.jpg", user.highlights.first.filename.to_s
       assert_equal "video.mp4", user.highlights.second.filename.to_s
-      assert_not ActiveStorage::Blob.service.exist?(user.highlights.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(user.highlights.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(user.highlights.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(user.highlights.second.key)
 
       user.save!
       assert_predicate user.highlights.first, :persisted?
@@ -493,8 +493,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_predicate user.highlights.second.blob, :persisted?
       assert_equal "racecar.jpg", user.reload.highlights.first.filename.to_s
       assert_equal "video.mp4", user.highlights.second.filename.to_s
-      assert ActiveStorage::Blob.service.exist?(user.highlights.first.key)
-      assert ActiveStorage::Blob.service.exist?(user.highlights.second.key)
+      assert_true ActiveStorage::Blob.service.exist?(user.highlights.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(user.highlights.second.key)
     end
   end
 
@@ -520,8 +520,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_predicate user.highlights.second.blob, :new_record?
       assert_equal "racecar.jpg", user.highlights.first.filename.to_s
       assert_equal "video.mp4", user.highlights.second.filename.to_s
-      assert_not ActiveStorage::Blob.service.exist?(user.highlights.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(user.highlights.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(user.highlights.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(user.highlights.second.key)
 
       user.save!
       assert_equal "racecar.jpg", user.highlights.first.filename.to_s
@@ -546,8 +546,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_false @user.highlights.attached?
       assert ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
-      assert ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.second.key)
     end
   end
 
@@ -564,8 +564,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_false user.highlights.attached?
       assert ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
-      assert ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.second.key)
     end
   end
 
@@ -580,8 +580,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
-      assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.second.key)
     end
   end
 
@@ -606,9 +606,9 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.exists?(blobs.third.id)
 
-      assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert ActiveStorage::Blob.service.exist?(blobs.second.key)
-      assert ActiveStorage::Blob.service.exist?(blobs.third.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.third.key)
     end
   end
 
@@ -625,7 +625,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert attachments.all?(&:destroyed?)
       blobs.each do |blob|
         assert_not ActiveStorage::Blob.exists?(blob.id)
-        assert_not ActiveStorage::Blob.service.exist?(blob.key)
+        assert_false ActiveStorage::Blob.service.exist?(blob.key)
       end
     end
   end
@@ -646,10 +646,10 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user.reload.destroy
 
     assert_nil ActiveStorage::Blob.find_by(key: favorite_keys.first)
-    assert_not ActiveStorage::Blob.service.exist?(favorite_keys.first)
+    assert_false ActiveStorage::Blob.service.exist?(favorite_keys.first)
 
     assert_nil ActiveStorage::Blob.find_by(key: favorite_keys.second)
-    assert_not ActiveStorage::Blob.service.exist?(favorite_keys.second)
+    assert_false ActiveStorage::Blob.service.exist?(favorite_keys.second)
   end
 
   test "purging later" do
@@ -666,8 +666,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
-      assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.second.key)
     end
   end
 
@@ -694,9 +694,9 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.exists?(blobs.third.id)
 
-      assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert ActiveStorage::Blob.service.exist?(blobs.second.key)
-      assert ActiveStorage::Blob.service.exist?(blobs.third.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_true ActiveStorage::Blob.service.exist?(blobs.third.key)
     end
   end
 
@@ -713,7 +713,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       assert_false user.highlights.attached?
       blobs.each do |blob|
         assert_not ActiveStorage::Blob.exists?(blob.id)
-        assert_not ActiveStorage::Blob.service.exist?(blob.key)
+        assert_false ActiveStorage::Blob.service.exist?(blob.key)
       end
     end
   end
@@ -728,8 +728,8 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
-      assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
-      assert_not ActiveStorage::Blob.service.exist?(blobs.second.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.first.key)
+      assert_false ActiveStorage::Blob.service.exist?(blobs.second.key)
     end
   end
 

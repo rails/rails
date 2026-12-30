@@ -27,6 +27,8 @@ module ActiveSupport
     end
 
     # Decompresses a gzipped string.
+    #
+    #: (String) -> String
     def self.decompress(source)
       Zlib::GzipReader.wrap(StringIO.new(source), &:read)
     end

@@ -471,11 +471,13 @@ module ActiveRecord
       end
     end
 
-    # Returns true if the relation contains the given record or false otherwise.
+    # Returns `true` if the relation contains the given record or `false` otherwise.
     #
     # No query is performed if the relation is loaded; the given record is
     # compared to the records in memory. If the relation is unloaded, an
     # efficient existence query is performed, as in #exists?.
+    #
+    #: (top) -> bool
     def include?(record)
       # The existing implementation relies on receiving an Active Record instance as the input parameter named record.
       # Any non-Active Record object passed to this implementation is guaranteed to return `false`.
@@ -545,10 +547,7 @@ module ActiveRecord
         )
         relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
 
-        # DISTINCT ON keeps one joined row per group, so the limit already counts records.
-        if eager_loading && has_limit_or_offset? && distinct_on_values.empty? && !(
-          using_limitable_reflections?(join_dependency.reflections) && using_limitable_joins?
-        )
+        if eager_loading && limit_needs_distinct_records?(join_dependency)
           relation = skip_query_cache_if_necessary do
             model.with_connection do |c|
               c.distinct_relation_for_primary_key(relation)
@@ -561,6 +560,36 @@ module ActiveRecord
         else
           relation
         end
+      end
+
+      # An `IN` subquery loads nothing from the joined tables, so unless it refers
+      # to them, it can have the limit itself.
+      def limited_relation_without_joins
+        return unless has_limit_or_offset? && distinct_on_values.empty? &&
+          group_values.empty? && selects_only_own_columns?
+
+        join_dependency = construct_join_dependency(
+          eager_load_values | includes_values, Arel::Nodes::OuterJoin
+        )
+        except(:includes, :eager_load, :preload).joins!(join_dependency).without_removable_joins
+      end
+
+      def selects_only_own_columns?
+        select_values.all? do |column|
+          case column
+          when Arel::Attributes::Attribute
+            column.relation == table
+          when Symbol, String
+            model.columns_hash.key?(column.to_s)
+          end
+        end
+      end
+
+      def limit_needs_distinct_records?(join_dependency)
+        # DISTINCT ON keeps one joined row per group, so the limit already counts records.
+        has_limit_or_offset? && distinct_on_values.empty? && !(
+          using_limitable_reflections?(join_dependency.reflections) && using_limitable_joins?
+        )
       end
 
       def using_limitable_reflections?(reflections)

@@ -319,6 +319,8 @@ module ActiveRecord
       #   self.table_name = "project"
       # end
       # ```
+      #
+      #: ((String | Symbol)?) -> void
       def table_name=(value)
         value = (value && value.to_s).freeze
 
@@ -455,6 +457,8 @@ module ActiveRecord
       # user = Project.create!(name: "First Project")
       # user.category # => raises NoMethodError
       # ```
+      #
+      #: (Array[String | Symbol]) -> void
       def ignored_columns=(columns)
         check_model_columns(@only_columns.present?)
         reload_schema_from_cache
@@ -496,6 +500,8 @@ module ActiveRecord
       #   self.sequence_name = "projectseq"   # default would have been "project_seq"
       # end
       # ```
+      #
+      #: (String | Symbol) -> void
       def sequence_name=(value)
         @sequence_name          = value.to_s
         @explicit_sequence_name = true

@@ -134,7 +134,7 @@ if SERVICE_CONFIGURATIONS[:gcs]
       end
 
       assert_equal "403", response.code
-      assert_not service.exist?(key)
+      assert_false service.exist?(key)
     ensure
       service.delete(key)
     end

@@ -265,6 +265,8 @@ module ActiveModel
       end
 
       # Returns the original name for the alias `name`
+      #
+      #: (String | Symbol) -> String?
       def attribute_alias(name)
         attribute_aliases[name.to_s]
       end

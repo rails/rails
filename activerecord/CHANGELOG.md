@@ -9,6 +9,99 @@
 
     *Vikash Agarwal*
 
+*   Fix loading a `has_many :through` when the scope of an association it goes
+    through joins the table of its source, and has a condition on that table.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :categorizations
+      has_many :categories, through: :categorizations
+    end
+
+    class Author < ActiveRecord::Base
+      has_many :general_posts, -> {
+        joins(:categories).where("categorizations.category_id": 1)
+      }, class_name: "Post"
+      has_many :general_post_categorizations, through: :general_posts, source: :categorizations
+    end
+
+    author.general_post_categorizations
+    ```
+
+    The condition was applied to the loaded records too, so this returned only
+    the categorizations in the category. It now returns every categorization of
+    the general posts, as with `preload` and `eager_load`.
+
+    *Ryuta Kamizono*
+
+*   Fix `eager_load` of a `has_many :through` with conditions on the `through`
+    table when the query already joins that table.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :categorizations
+      has_many :general_posts, -> { where(categorizations: { category_id: 1 }) },
+        through: :categorizations, source: :post
+    end
+
+    Author.joins(:categorizations).eager_load(:general_posts)
+    ```
+
+    The conditions were applied to the table of `joins`, so an author with a
+    post in the category had the posts of the other categories loaded too.
+
+    *Ryuta Kamizono*
+
+*   Keep the `AUTOINCREMENT` sequence when a SQLite table is altered.
+
+    Methods such as `change_column_default` and `remove_column` rebuild the
+    table, which lost the sequence, so the ids of deleted records were reused:
+
+    ```ruby
+    Post.create!.destroy # id: 1
+    change_column_default :posts, :title, "Untitled"
+    Post.create!.id # => 2 (was 1)
+    ```
+
+    *Victor Studios*
+
+*   Discard deferred association touches when their transaction is rolled back,
+    so they cannot overwrite timestamps on a later save, and restore the
+    timestamps they had written to the record.
+
+    *Masaki Ozawa*, *Ryuta Kamizono*
+
+*   Support a relation with a `limit` or `offset` as a condition on MySQL and
+    MariaDB.
+
+    ```ruby
+    Post.where(id: Post.order(:created_at).limit(20))
+    ```
+
+    This raised an error, as they do not support `LIMIT` in an `IN` subquery.
+    The subquery is now nested in a derived table.
+
+    On MariaDB and MySQL 5.7, such a subquery still cannot refer to a table of
+    the outer query.
+
+    *Ryuta Kamizono*
+
+*   Embed a relation with `eager_load` and a `limit` in a condition without
+    reading the ids of its records first.
+
+    ```ruby
+    Post.where(id: Post.eager_load(:comments).order(:created_at).limit(20))
+    ```
+
+    Building this relation ran a query for the ids of the 20 posts, and the
+    subquery joined `comments` for nothing. The subquery now has the `limit`
+    itself and reads `posts` alone.
+
+    This applies when the subquery selects, orders by and compares with values
+    only columns of the model's own table.
+
+    *Ryuta Kamizono*
+
 *   Skip unneeded joins when `eager_load` with a `limit` reads the ids of the
     records.
 

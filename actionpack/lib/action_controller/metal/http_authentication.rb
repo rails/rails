@@ -364,6 +364,8 @@ module ActionController
       end
 
       # Opaque based on digest of secret key
+      #
+      #: (String) -> String
       def opaque(secret_key)
         OpenSSL::Digest::MD5.hexdigest(secret_key)
       end
@@ -546,6 +548,8 @@ module ActionController
       end
 
       # Takes `raw_params` and turns it into an array of parameters.
+      #
+      #: (Array[String]) -> Array[Array[String]]
       def params_array_from(raw_params)
         raw_params.map { |param| param.split %r/=(.+)?/ }
       end
@@ -558,6 +562,8 @@ module ActionController
       # This method takes an authorization body and splits up the key-value pairs by
       # the standardized `,`, `;`, or `\t` delimiters defined in
       # `AUTHN_PAIR_DELIMITERS`.
+      #
+      #: (String) -> Array[String]
       def raw_params(auth)
         _raw_params = auth.sub(AUTH_SCHEME_REGEX, "").split(AUTHN_PAIR_DELIMITERS).map(&:strip)
         _raw_params.reject!(&:empty?)

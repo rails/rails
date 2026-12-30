@@ -82,6 +82,8 @@ module ActionMailer
       # This is useful when testing mailers by being able to write the body of
       # an email inside a fixture. See the testing guide for a concrete example:
       # https://guides.rubyonrails.org/testing.html#revenge-of-the-fixtures
+      #
+      #: (String) -> Array[String]
       def read_fixture(action)
         IO.readlines(File.join(Rails.root, "test", "fixtures", self.class.mailer_class.name.underscore, action))
       end

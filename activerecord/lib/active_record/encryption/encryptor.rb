@@ -12,7 +12,7 @@ module ActiveRecord
     # ActiveRecord::Encryption::Cipher the actual encryption algorithm.
     class Encryptor
       # The compressor to use for compressing the payload.
-      attr_reader :compressor
+      attr_reader :compressor #: Module
 
       # #### Options
       #

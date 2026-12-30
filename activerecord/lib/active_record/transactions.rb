@@ -453,9 +453,12 @@ module ActiveRecord
         _run_rollback_callbacks
       end
     ensure
-      restore_transaction_record_state(force_restore_state)
-      clear_transaction_record_state
-      @_trigger_update_callback = @_trigger_destroy_callback = false if force_restore_state
+      # If the transaction the state was remembered in rolled back, nothing done since then persisted.
+      if force_restore_state || @_start_transaction_state&.dig(:transaction_state)&.rolledback?
+        restore_transaction_record_state
+        @_start_transaction_state = nil
+        @_trigger_update_callback = @_trigger_destroy_callback = false
+      end
     end
 
     # Executes a block within a transaction and captures its return value as a
@@ -502,6 +505,26 @@ module ActiveRecord
         @_new_record_before_last_commit = nil
       end
 
+      def initialize_copy(other)
+        super
+        @_deletion = nil if @_deletion
+      end
+
+      def mark_as_destroyed
+        return super if destroyed?
+
+        @_deletion = nil
+        self.class.with_connection do |connection|
+          transaction = connection.current_transaction
+          if transaction.open?
+            # The transaction only has a weak reference to it.
+            @_deletion = Deletion.new(self, transaction.state)
+            transaction.add_record(@_deletion, false)
+          end
+        end
+        super
+      end
+
       # Save the new record state and id of a record so it can be restored later if a transaction fails.
       def remember_transaction_record_state
         @_start_transaction_state ||= {
@@ -511,9 +534,8 @@ module ActiveRecord
           destroyed: @destroyed,
           attributes: @attributes,
           frozen?: frozen?,
-          level: 0
+          transaction_state: self.class.with_connection(&:current_transaction).state
         }
-        @_start_transaction_state[:level] += 1
 
         if _committed_already_called
           @_new_record_before_last_commit = false
@@ -522,39 +544,32 @@ module ActiveRecord
         end
       end
 
-      # Clear the new record state and id of a record.
-      def clear_transaction_record_state
-        return unless @_start_transaction_state
-        @_start_transaction_state[:level] -= 1
-        @_start_transaction_state = nil if @_start_transaction_state[:level] < 1
-      end
-
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
-      def restore_transaction_record_state(force_restore_state = false)
+      def restore_transaction_record_state
         if restore_state = @_start_transaction_state
-          if force_restore_state || restore_state[:level] <= 1
-            @new_record = restore_state[:new_record]
-            @previously_new_record = restore_state[:previously_new_record]
-            @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
-            @destroyed = restore_state[:destroyed]
-            attributes = restore_state[:attributes].map do |attr|
-              value = @attributes.fetch_value(attr.name)
-              attr = attr.with_value_from_user(value) if attr.value != value
-              attr
-            end
-            @_lock_history&.restore(attributes)
-            @attributes = attributes
-            @mutations_from_database = nil
-            @mutations_before_last_save = nil
-            columns = self.class.primary_key_definition.columns
-            restored_id = Array(restore_state[:id])
-            if columns.map { |col| @attributes.fetch_value(col) } != restored_id
-              columns.zip(restored_id).each do |col, val|
-                @attributes.write_from_user(col, val)
-              end
-            end
-            freeze if restore_state[:frozen?]
+          @new_record = restore_state[:new_record]
+          @previously_new_record = restore_state[:previously_new_record]
+          @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
+          @destroyed = restore_state[:destroyed]
+          attributes = restore_state[:attributes].map do |attr|
+            value = @attributes.fetch_value(attr.name)
+            attr = attr.with_value_from_user(value) if attr.value != value
+            attr
           end
+          @_lock_history&.restore(attributes)
+          @_deferred_touch&.restore(attributes)
+          @attributes = attributes
+          @mutations_from_database = nil
+          @mutations_before_last_save = nil
+          columns = self.class.primary_key_definition.columns
+          restored_id = Array(restore_state[:id])
+          if columns.map { |col| @attributes.fetch_value(col) } != restored_id
+            columns.zip(restored_id).each do |col, val|
+              @attributes.write_from_user(col, val)
+            end
+          end
+          freeze if restore_state[:frozen?]
+          @_deletion&.restore
         end
       end
 
@@ -613,5 +628,43 @@ module ActiveRecord
       def implicit_persistence_transaction(connection, &block)
         connection.transaction(&block)
       end
+  end
+
+  # Added to the transaction instead of the record, which would also run its
+  # callbacks.
+  class Deletion # :nodoc:
+    STATE = %i[@attributes @mutations_from_database @previously_new_record @destroyed].freeze
+
+    def initialize(record, transaction_state)
+      @record = record
+      @transaction_state = transaction_state
+      @record_state = STATE.index_with { |name| record.instance_variable_get(name) }
+    end
+
+    def restore
+      return unless @record.destroyed? && @transaction_state.rolledback?
+
+      attributes = @record_state[:@attributes]
+      unless attributes.frozen?
+        @record.instance_variable_get(:@_lock_history)&.restore(attributes)
+        @record.instance_variable_get(:@_deferred_touch)&.restore(attributes)
+      end
+      @record_state.each { |name, value| @record.instance_variable_set(name, value) }
+      @record.destroyed_by_association = nil
+      @record.instance_variable_set(:@_trigger_destroy_callback, false)
+    end
+
+    def before_committed!; end
+
+    def committed!(**); end
+
+    def rolledback!(**)
+      # The record may have been deleted again by a callback of another record.
+      restore if @record.instance_variable_get(:@_deletion).equal?(self)
+    end
+
+    def trigger_transactional_callbacks?
+      false
+    end
   end
 end

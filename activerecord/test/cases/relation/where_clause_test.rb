@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/post"
 
 class ActiveRecord::Relation
   class WhereClauseTest < ActiveRecord::TestCase
@@ -421,6 +422,54 @@ class ActiveRecord::Relation
       own_clause, others_clause = WhereClause.new([own, other]).partition_by_table(table)
       assert_equal WhereClause.new([own]), own_clause
       assert_equal WhereClause.new([other]), others_clause
+    end
+
+    test "replace_tables reads the columns from the given tables" do
+      other = Post.arel_table
+      aliased = other.alias("aliased")
+      subquery = other.project(other["id"])
+
+      clause = ->(o) do
+        WhereClause.new([
+          table["id"].eq(1),
+          o["id"].eq(table["other_id"]),
+          Arel::Nodes::HomogeneousIn.new([1, 2], o["id"], :in),
+          o["id"].eq(1).or(o["id"].eq(nil).not),
+          o["id"].count.gt(1),
+          o["id"].in(subquery),
+          Arel.sql("posts.id = 1"),
+        ])
+      end
+
+      original = clause.(other)
+      replaced = original.replace_tables("posts" => aliased)
+
+      assert_equal clause.(aliased).ast.to_sql, replaced.ast.to_sql
+      assert_equal clause.(other).ast.to_sql, original.ast.to_sql
+      assert_same original, original.replace_tables({})
+    end
+
+    test "replace_tables keeps the comparison expression of a type" do
+      type = Class.new(ActiveRecord::Type::String) do
+        include ActiveRecord::Type::QueryPredicates
+
+        def comparison_expression(expression)
+          Arel::Nodes::NamedFunction.new("LOWER", [expression])
+        end
+      end.new
+
+      other = Post.arel_table
+      aliased = other.alias("aliased")
+
+      clause = ->(o) do
+        attribute = ActiveRecord::PredicateBuilder::ComparisonAttribute.new(o["title"], type)
+        WhereClause.new([Post.predicate_builder.build(attribute, "Welcome")])
+      end
+
+      sql = clause.(other).replace_tables("posts" => aliased).ast.to_sql
+
+      assert_match(/LOWER\(.aliased.\..title.\)/, sql)
+      assert_equal clause.(aliased).ast.to_sql, sql
     end
 
     private

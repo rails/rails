@@ -249,6 +249,8 @@ module ActionController
     # an internal URL from various options from within the app, e.g.
     # `url_for(@post)`. However, #url_from is meant to take an external parameter to
     # verify as in `url_from(params[:redirect_url])`.
+    #
+    #: (String?) -> String?
     def url_from(location)
       location = location.presence
       location if location && _url_host_allowed?(location)

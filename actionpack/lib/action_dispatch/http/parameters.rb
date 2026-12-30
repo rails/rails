@@ -26,7 +26,7 @@ module ActionDispatch
       included do
         class << self
           # Returns the parameter parsers.
-          attr_reader :parameter_parsers
+          attr_reader :parameter_parsers #: Hash[Symbol, ^(String) -> Hash[String | Symbol, top]]
         end
 
         @parameter_parsers = DEFAULT_PARSERS.dup
@@ -42,6 +42,8 @@ module ActionDispatch
         #     xml_parser = -> (raw_post) { Hash.from_xml(raw_post) || {} }
         #     new_parsers = original_parsers.merge(xml: xml_parser)
         #     ActionDispatch::Request.parameter_parsers = new_parsers
+        #
+        #: (Hash[Symbol | Mime::Type, ^(String) -> Hash[String | Symbol, top]]) -> void
         def parameter_parsers=(parsers)
           parsers = parsers.transform_keys { |key| key.respond_to?(:symbol) ? key.symbol : key }
           @parameter_parsers = @parameter_parsers.frozen? ? parsers.freeze : parsers

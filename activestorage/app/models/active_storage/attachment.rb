@@ -29,11 +29,11 @@ class ActiveStorage::Attachment < ActiveStorage::Record
 
   # Set to true when immediate variants have been processed from local io,
   # so create_variants knows to skip them.
-  attr_accessor :immediate_variants_processed
+  attr_accessor :immediate_variants_processed #: boolish
 
   # Set to true for fresh uploads (io provided), false for existing blobs.
   # Used to determine whether to run :upload callbacks in after_create_commit.
-  attr_accessor :pending_upload
+  attr_accessor :pending_upload #: boolish
 
   ##
   # :method:

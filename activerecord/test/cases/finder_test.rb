@@ -562,7 +562,7 @@ class FinderTest < ActiveRecord::TestCase
   def test_include_on_unloaded_relation_with_composite_primary_key
     assert_queries_match(/1 AS one.*LIMIT/) do
       book = cpk_books(:cpk_great_author_first_book)
-      assert Cpk::Book.where(title: "The first book").include?(book)
+      assert_true Cpk::Book.where(title: "The first book").include?(book)
     end
   end
 
@@ -571,7 +571,7 @@ class FinderTest < ActiveRecord::TestCase
     great_author_book = cpk_books(:cpk_great_author_first_book)
 
     assert_no_queries do
-      assert books.include?(great_author_book)
+      assert_true books.include?(great_author_book)
     end
   end
 
@@ -633,7 +633,7 @@ class FinderTest < ActiveRecord::TestCase
   def test_member_on_unloaded_relation_with_composite_primary_key
     assert_queries_match(/1 AS one.*LIMIT/) do
       book = cpk_books(:cpk_great_author_first_book)
-      assert Cpk::Book.where(title: "The first book").member?(book)
+      assert_true Cpk::Book.where(title: "The first book").member?(book)
     end
   end
 
@@ -642,7 +642,7 @@ class FinderTest < ActiveRecord::TestCase
     great_author_book = cpk_books(:cpk_great_author_first_book)
 
     assert_no_queries do
-      assert books.member?(great_author_book)
+      assert_true books.member?(great_author_book)
     end
   end
 

@@ -5,7 +5,7 @@ module ActiveRecord
     class RelationHandler # :nodoc:
       def call(attribute, value)
         if value.eager_loading?
-          value = value.send(:apply_join_dependency)
+          value = value.instance_eval { limited_relation_without_joins || apply_join_dependency }
         end
 
         if value.select_values.empty?

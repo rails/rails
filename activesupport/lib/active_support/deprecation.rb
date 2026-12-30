@@ -69,7 +69,7 @@ module ActiveSupport
     end
 
     # The version number in which the deprecated behavior will be removed, by default.
-    attr_accessor :deprecation_horizon
+    attr_accessor :deprecation_horizon #: String
 
     # It accepts two parameters on initialization. The first is a version of library
     # and the second is a library name.

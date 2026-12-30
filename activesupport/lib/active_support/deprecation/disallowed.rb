@@ -14,7 +14,7 @@ module ActiveSupport
       # Deprecations matching a substring or regular expression will be handled
       # using the configured Behavior#disallowed_behavior rather than
       # Behavior#behavior.
-      attr_writer :disallowed_warnings
+      attr_writer :disallowed_warnings #: Array[String | Symbol | Regexp] | :all
 
       # Returns the configured criteria used to identify deprecation messages
       # which should be treated as disallowed.

@@ -577,7 +577,7 @@ module ActionMailer
         @mailer_name ||= anonymous? ? "anonymous" : name.underscore
       end
       # Allows to set the name of current mailer.
-      attr_writer :mailer_name
+      attr_writer :mailer_name #: String
       alias :controller_path :mailer_name
 
       # Allows to set defaults through app configuration:

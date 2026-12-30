@@ -287,6 +287,46 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_equal 1, p1.lock_version
   end
 
+  def test_preserve_lock_version_on_touch_is_discarded_with_a_rolled_back_deferred_touch
+    p1 = Person.find(1)
+
+    Person.transaction do
+      ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+      raise ActiveRecord::Rollback
+    end
+    p1.touch
+
+    assert_equal 1, p1.reload.lock_version
+  end
+
+  def test_preserve_lock_version_on_touch_in_a_rolled_back_savepoint_does_not_affect_the_outer_deferred_touch
+    p1 = Person.find(1)
+
+    Person.transaction do
+      p1.touch_later
+      Person.transaction(requires_new: true) do
+        ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_equal 1, p1.reload.lock_version
+  end
+
+  def test_preserve_lock_version_on_touch_of_the_outer_deferred_touch_survives_a_savepoint_rollback
+    p1 = Person.find(1)
+
+    Person.transaction do
+      ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+      Person.transaction(requires_new: true) do
+        ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_equal 0, p1.reload.lock_version
+  end
+
   def test_update_with_dirty_primary_key
     assert_raises(ActiveRecord::RecordNotUnique) do
       person = Person.find(1)
@@ -1607,6 +1647,71 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
 
     assert_equal 1, clone.lock_version
     assert_nothing_raised { clone.update!(first_name: "after-rollback") }
+  end
+
+  def test_destroy_twice_in_transaction
+    p = Person.create!(first_name: "new")
+
+    Person.transaction do
+      p.destroy
+      assert_nothing_raised { p.destroy }
+    end
+
+    assert_not Person.exists?(p.id)
+  end
+
+  def test_lock_version_restored_after_rolled_back_delete
+    [
+      -> p { p.increment!(:followers_count); p.delete },
+      -> p { p.update!(first_name: "updated"); p.delete },
+      -> p { p.increment!(:followers_count); p.delete; p.destroy },
+    ].each do |change|
+      p = Person.find(@person.id)
+
+      Person.transaction do
+        change.call(p)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal 0, p.lock_version
+      assert_not_predicate p, :destroyed?
+    end
+  end
+
+  def test_rollback_after_delete_of_frozen_record
+    p = Person.find(@person.id)
+
+    assert_nothing_raised do
+      Person.transaction do
+        p.increment!(:followers_count)
+        p.freeze
+        p.delete
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_not_predicate p, :destroyed?
+    assert_predicate p, :frozen?
+  end
+
+  def test_lock_version_restored_after_savepoint_rollback_of_delete_or_destroy
+    [:delete, :destroy].each do |method|
+      p = Person.find(@person.id)
+      lock_version = p.lock_version
+
+      Person.transaction do
+        p.update!(first_name: "outer #{method}")
+
+        Person.transaction(requires_new: true) do
+          p.update!(first_name: "savepoint #{method}")
+          p.public_send(method)
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal lock_version + 1, p.lock_version
+        assert_nothing_raised { p.update!(first_name: "after #{method}") }
+      end
+    end
   end
 
   def test_save_in_after_rollback_callback_of_transaction

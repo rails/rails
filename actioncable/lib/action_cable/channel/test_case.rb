@@ -327,6 +327,7 @@ module ActionCable
         #       assert_has_stream 'messages'
         #     end
         #
+        #: (String | Symbol) -> void
         def assert_has_stream(stream)
           check_subscribed!
           stream = String(stream)
@@ -351,6 +352,7 @@ module ActionCable
         #       assert_has_no_stream 'messages'
         #     end
         #
+        #: (String | Symbol) -> void
         def assert_has_no_stream(stream)
           check_subscribed!
           stream = String(stream)

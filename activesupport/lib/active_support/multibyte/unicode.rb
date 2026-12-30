@@ -18,6 +18,8 @@ module ActiveSupport
       end
 
       # Compose decomposed characters to the composed form.
+      #
+      #: (Array[Integer]) -> Array[Integer]
       def compose(codepoints)
         codepoints.pack("U*").unicode_normalize(:nfc).codepoints
       end

@@ -30,6 +30,8 @@ module ActiveRecord
 
       # Sets the primary key column's value. If the primary key is composite,
       # raises TypeError when the set value not enumerable.
+      #
+      #: (top) -> void
       def id=(value)
         _write_attribute(@primary_key, value)
       end
@@ -162,6 +164,8 @@ module ActiveRecord
           #   self.primary_key = 'sysid'
           # end
           # ```
+          #
+          #: (String | Symbol | Array[String | Symbol]) -> void
           def primary_key=(value)
             definition = ActiveRecord::Key.for(value)
             @primary_key_definition = definition

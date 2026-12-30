@@ -56,23 +56,23 @@ class ActiveSupport::EventReporter::LogSubscriberTest < ActiveSupport::TestCase
   test "consumes? follows the logger level" do
     @logger.level = Logger::INFO
 
-    assert @log_subscriber.consumes?("test.info_only")
-    assert @log_subscriber.consumes?("test.error_only")
-    assert_not @log_subscriber.consumes?("test.debug_only")
-    assert_not @log_subscriber.consumes?("test.no_level")
+    assert_true @log_subscriber.consumes?("test.info_only")
+    assert_true @log_subscriber.consumes?("test.error_only")
+    assert_false @log_subscriber.consumes?("test.debug_only")
+    assert_false @log_subscriber.consumes?("test.no_level")
 
     @logger.level = Logger::DEBUG
-    assert @log_subscriber.consumes?("test.debug_only")
+    assert_true @log_subscriber.consumes?("test.debug_only")
   end
 
   test "events are logged only while their condition is true" do
     MyLogSubscriber.conditional_enabled = false
-    assert_not @log_subscriber.consumes?("test.conditional")
+    assert_false @log_subscriber.consumes?("test.conditional")
     ActiveSupport.event_reporter.notify("test.conditional")
     assert_empty @logger.logged(:info)
 
     MyLogSubscriber.conditional_enabled = true
-    assert @log_subscriber.consumes?("test.conditional")
+    assert_true @log_subscriber.consumes?("test.conditional")
     ActiveSupport.event_reporter.notify("test.conditional")
     assert_equal ["hello test.conditional"], @logger.logged(:info)
   ensure

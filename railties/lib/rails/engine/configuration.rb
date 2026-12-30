@@ -7,7 +7,7 @@ module Rails
     class Configuration < ::Rails::Railtie::Configuration
       attr_reader :root
       attr_accessor :middleware, :javascript_path, :route_set_class, :default_scope
-      attr_writer :eager_load_paths, :autoload_once_paths, :autoload_paths
+      attr_writer :eager_load_paths, :autoload_once_paths, :autoload_paths #: Array[String | Pathname]
 
       # An array of custom autoload paths to be added to the ones defined
       # automatically by Rails. These won't be eager loaded, unless you push
@@ -17,7 +17,7 @@ module Rails
       # objects.
       #
       # If you'd like to add `lib` to it, please see `autoload_lib`.
-      attr_reader :autoload_paths
+      attr_reader :autoload_paths #: Array[String | Pathname]
 
       # An array of custom autoload once paths. These won't be eager loaded
       # unless you push them to `eager_load_paths` too, which is recommended.
@@ -26,7 +26,7 @@ module Rails
       # objects.
       #
       # If you'd like to add `lib` to it, please see `autoload_lib_once`.
-      attr_reader :autoload_once_paths
+      attr_reader :autoload_once_paths #: Array[String | Pathname]
 
       # An array of custom eager load paths to be added to the ones defined
       # automatically by Rails. Anything in this collection is considered to be
@@ -36,7 +36,7 @@ module Rails
       # objects.
       #
       # If you'd like to add `lib` to it, please see `autoload_lib`.
-      attr_reader :eager_load_paths
+      attr_reader :eager_load_paths #: Array[String | Pathname]
 
       #: (?Pathname?) -> void
       def initialize(root = nil)

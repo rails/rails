@@ -236,23 +236,20 @@ module ActiveRecord
           super
           @mutations_before_last_save = nil
           @mutations_from_database = nil
-          @_touch_attr_names = nil
-          @_skip_dirty_tracking = nil
         end
 
         def _touch_row(attribute_names, time)
-          @_touch_attr_names = Set.new(attribute_names)
-
+          # Adds the locking column to `attribute_names` if it is incremented.
           affected_rows = super
 
-          if @_skip_dirty_tracking ||= false
-            clear_attribute_changes(@_touch_attr_names)
+          if applying_deferred_touch?
+            clear_attribute_changes(attribute_names)
             return affected_rows
           end
 
           changes = {}
           @attributes.keys.each do |attr_name|
-            next if @_touch_attr_names.include?(attr_name)
+            next if attribute_names.include?(attr_name)
 
             if attribute_changed?(attr_name)
               changes[attr_name] = _read_attribute(attr_name)
@@ -265,8 +262,6 @@ module ActiveRecord
           changes.each { |attr_name, value| _write_attribute(attr_name, value) }
 
           affected_rows
-        ensure
-          @_touch_attr_names, @_skip_dirty_tracking = nil, nil
         end
 
         def _update_record(attribute_names = attribute_names_for_partial_updates)

@@ -18,29 +18,40 @@ module ActiveRecord
       # Returns a hash of mappings from the abstract data types to the native
       # database types. See TableDefinition#column for details on the recognized
       # abstract data types.
+      #
+      #: () -> Hash[Symbol, String | Hash[Symbol, String | Integer]]
       def native_database_types
         {}
       end
 
       # Returns the options the given table was created with, or a Hash of them
       # keyed by table name when given an Array of tables.
+      #
+      #: (String | Symbol) -> Hash[Symbol, (String | true)?]?
+      #: (Array[String | Symbol]) -> Hash[String, Hash[Symbol, (String | true)?]?]
       def table_options(table_name)
         result = fetch_table_options(Array(table_name).map(&:to_s))
         table_name.is_a?(Array) ? result : result[table_name.to_s]
       end
 
       # Returns the table comment that's stored in database metadata.
+      #
+      #: (String | Symbol) -> String?
       def table_comment(table_name)
         nil
       end
 
       # Truncates a table alias according to the limits of the current adapter.
+      #
+      #: (String) -> String
       def table_alias_for(table_name)
         table_name[0...table_alias_length].tr(".", "_")
       end
 
       # Returns the relation names usable to back Active Record models.
       # For most adapters this means all #tables and #views.
+      #
+      #: () -> Array[String]
       def data_sources
         query_values(data_source_sql)
       rescue NotImplementedError
@@ -58,6 +69,8 @@ module ActiveRecord
       end
 
       # Returns an array of table names defined in the database.
+      #
+      #: () -> Array[String]
       def tables
         query_values(data_source_sql(type: "BASE TABLE"))
       end
@@ -73,6 +86,8 @@ module ActiveRecord
       end
 
       # Returns an array of view names defined in the database.
+      #
+      #: () -> Array[String]
       def views
         query_values(data_source_sql(type: "VIEW"))
       end
@@ -89,6 +104,9 @@ module ActiveRecord
 
       # Returns an array of indexes for the given table, or a Hash of them keyed by
       # table name when given an Array of tables.
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::IndexDefinition]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::IndexDefinition]]
       def indexes(table_name)
         raise NotImplementedError, "#indexes is not implemented"
       end
@@ -117,7 +135,9 @@ module ActiveRecord
 
       # Returns an array of +Column+ objects for the given table, or a Hash of them
       # keyed by table name when given an Array of tables.
-      #: (String | Symbol | Array[String | Symbol]) -> (Array[ActiveRecord::ConnectionAdapters::Column] | Hash[String, Array[ActiveRecord::ConnectionAdapters::Column]])
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::Column]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::Column]]
       def columns(table_name)
         result = fetch_column_definitions(Array(table_name).map(&:to_s)).to_h do |table, definitions|
           [table, definitions.each_with_index.map { |field, slot| new_column_from_field(table, field, definitions, slot) }]
@@ -157,6 +177,8 @@ module ActiveRecord
       end
 
       # Returns just a table's primary key
+      #
+      #: (String | Symbol) -> (String | Array[String])?
       def primary_key(table_name)
         pk = primary_keys(table_name)
         pk = pk.first unless pk.size > 1
@@ -1240,6 +1262,9 @@ module ActiveRecord
       # Returns an array of foreign keys for the given table, or a Hash of them keyed
       # by table name when given an Array of tables.
       # The foreign keys are represented as ForeignKeyDefinition objects.
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::ForeignKeyDefinition]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::ForeignKeyDefinition]]
       def foreign_keys(table_name)
         raise NotImplementedError, "foreign_keys is not implemented"
       end
@@ -1444,6 +1469,9 @@ module ActiveRecord
       # Returns an array of check constraints for the given table, or a Hash of them
       # keyed by table name when given an Array of tables.
       # The check constraints are represented as CheckConstraintDefinition objects.
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::CheckConstraintDefinition]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::CheckConstraintDefinition]]
       def check_constraints(table_name)
         raise NotImplementedError
       end
@@ -1623,14 +1651,12 @@ module ActiveRecord
       end
 
       def distinct_relation_for_primary_key(relation) # :nodoc:
-        order_source = order_source(relation)
+        order_source = relation.order_columns_source
 
         limited =
-          if order_source == :own && removable_joins?(relation)
-            # Without the joins, there is one row per record already.
-            relation.except(:joins, :left_outer_joins, :distinct).tap do |own|
-              own.select_values = Array(relation.primary_key)
-            end
+          if own = relation.without_removable_joins(order_source)
+            own.select_values = Array(relation.primary_key)
+            own
           elsif order_source == :joined && supports_window_functions?
             distinct_by_row_number(relation)
           else
@@ -1805,80 +1831,13 @@ module ActiveRecord
       end
 
       # Returns the maximum length of an index name in bytes.
+      #
+      #: () -> Integer
       def max_index_name_size
         62
       end
 
       private
-        # A term of an order that is only a column, with or without its table.
-        ORDER_COLUMN = /
-          \A\s*
-          (?:(?:["`\[]?(?<schema>[a-z_]\w*)["`\]]?\.)?["`\[]?(?<table>[a-z_]\w*)["`\]]?\.)?
-          ["`\[]?(?<column>[a-z_]\w*)["`\]]?
-          (?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?
-          \s*\z
-        /ix
-        private_constant :ORDER_COLUMN
-
-        # Whether the order is on the relation's `:own` table alone or on a
-        # `:joined` one, where the rows of one record can have different values,
-        # so that DISTINCT does not merge them.
-        #
-        # It is nil for an order it cannot tell, such as an SQL expression. That is
-        # left to DISTINCT with all of its joins, as MySQL raises an error for a
-        # window ordered only by RAND() or a position like 1.
-        def order_source(relation)
-          sources = relation.effective_order_values.flat_map do |order|
-            column = order
-            column = column.expr while column.is_a?(Arel::Nodes::Ordering)
-
-            if column.is_a?(Arel::Attributes::Attribute)
-              column.relation == relation.table ? :own : :joined
-            else
-              order = visitor.compile(order) unless order.is_a?(String)
-              order.split(",").map { |term| order_term_source(relation, term) }
-            end
-          end
-
-          if sources.include?(:joined)
-            :joined
-          elsif sources.all?(:own)
-            :own
-          end
-        end
-
-        def order_term_source(relation, term)
-          table_name = relation.table.name.downcase
-
-          if match = ORDER_COLUMN.match(term)
-            own =
-              if match[:schema]
-                table_name == "#{match[:schema]}.#{match[:table]}".downcase
-              elsif match[:table]
-                table_name.split(".").last == match[:table].downcase
-              else
-                relation.model.column_names.any? { |name| name.casecmp?(match[:column]) }
-              end
-
-            own ? :own : :joined
-          elsif (relation.send(:tables_in_string, term) - [table_name, *table_name.split(".")]).any?
-            :joined
-          end
-        end
-
-        # Whether the joins can only repeat the rows of the relation's own table.
-        # It is all of the joins or none: with only some left out, the database
-        # can pick a worse plan for the others.
-        def removable_joins?(relation)
-          relation.where_clause.references_only?(relation.table) &&
-            # A FROM clause can repeat the records by itself.
-            relation.from_clause.empty? &&
-            relation.group_values.empty? && relation.having_clause.empty? &&
-            # These are on the tables the query was written with.
-            !relation.lock_value && relation.optimizer_hints_values.empty? &&
-            relation.send(:build_joins, []).all?(Arel::Nodes::OuterJoin)
-        end
-
         # Number the joined rows in the order of the relation and put each record
         # at the position of its first row, so that the limit counts records.
         def distinct_by_row_number(relation)

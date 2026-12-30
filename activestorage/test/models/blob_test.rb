@@ -503,7 +503,7 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     blob = create_blob
 
     blob.purge
-    assert_not ActiveStorage::Blob.service.exist?(blob.key)
+    assert_false ActiveStorage::Blob.service.exist?(blob.key)
   end
 
   test "purge deletes variants from external service with the purge_later" do
@@ -518,7 +518,7 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     create_blob.tap do |blob|
       User.create! name: "DHH", avatar: blob
       assert_no_difference(-> { ActiveStorage::Blob.count }) { blob.purge }
-      assert ActiveStorage::Blob.service.exist?(blob.key)
+      assert_true ActiveStorage::Blob.service.exist?(blob.key)
     end
   end
 

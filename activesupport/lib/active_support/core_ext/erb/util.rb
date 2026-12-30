@@ -26,6 +26,8 @@ module ActiveSupport
       # puts html_escape('is a > 0 & a < 10?')
       # # => is a &gt; 0 &amp; a &lt; 10?
       # ```
+      #
+      #: (_ToS) -> ActiveSupport::SafeBuffer
       def html_escape(s) # rubocop:disable Lint/DuplicateMethods
         unwrapped_html_escape(s).html_safe
       end
@@ -68,6 +70,8 @@ class ERB
     # html_escape_once('&lt;&lt; Accept & Checkout')
     # # => "&lt;&lt; Accept &amp; Checkout"
     # ```
+    #
+    #: (_ToS) -> ActiveSupport::SafeBuffer
     def html_escape_once(s)
       s.to_s.gsub(HTML_ESCAPE_ONCE_REGEXP, HTML_ESCAPE).html_safe
     end
@@ -135,6 +139,9 @@ class ERB
     # is recommended that you always apply this helper (other libraries, such as the
     # JSON gem, do not provide this kind of protection by default; also some gems
     # might override `to_json` to bypass Active Support's encoder).
+    #
+    #: (ActiveSupport::SafeBuffer) -> ActiveSupport::SafeBuffer
+    #: (String) -> String
     def json_escape(s)
       result = s.to_s.dup
       result.gsub!(">", '\u003e')
@@ -155,6 +162,8 @@ class ERB
     # ```
     #
     # It follows the requirements of the specification: https://www.w3.org/TR/REC-xml/#NT-Name
+    #
+    #: (String) -> String
     def xml_name_escape(name)
       name = name.to_s
       return "" if name.blank?

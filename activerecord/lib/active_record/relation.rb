@@ -1414,6 +1414,41 @@ module ActiveRecord
       limit_value || offset_value
     end
 
+    # Whether the order is on the relation's `:own` table alone or on a `:joined`
+    # one, where the rows of one record can have different values, so that DISTINCT
+    # does not merge them.
+    #
+    # It is nil for an order it cannot tell, such as an SQL expression. That is
+    # left to DISTINCT with all of its joins, as MySQL raises an error for a
+    # window ordered only by RAND() or a position like 1.
+    def order_columns_source # :nodoc:
+      sources = effective_order_values.flat_map do |order|
+        column = order
+        column = column.expr while column.is_a?(Arel::Nodes::Ordering)
+
+        if column.is_a?(Arel::Attributes::Attribute)
+          column.relation == table ? :own : :joined
+        else
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          order.split(",").map { |term| order_term_source(term) }
+        end
+      end
+
+      if sources.include?(:joined)
+        :joined
+      elsif sources.all?(:own)
+        :own
+      end
+    end
+
+    # Returns nil if the relation needs its joins. Without them, there is one row
+    # per record already.
+    def without_removable_joins(order_source = order_columns_source) # :nodoc:
+      if order_source == :own && removable_joins?
+        except(:joins, :left_outer_joins, :distinct)
+      end
+    end
+
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
       ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
         limits_per_record: !skip_limits_per_record_value)
@@ -1652,6 +1687,48 @@ module ActiveRecord
         joined_tables.map!(&:downcase)
 
         !(referenced_tables - joined_tables).empty?
+      end
+
+      # A term of an order that is only a column, with or without its table.
+      ORDER_COLUMN = /
+        \A\s*
+        (?:(?:["`\[]?(?<schema>[a-z_]\w*)["`\]]?\.)?["`\[]?(?<table>[a-z_]\w*)["`\]]?\.)?
+        ["`\[]?(?<column>[a-z_]\w*)["`\]]?
+        (?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?
+        \s*\z
+      /ix
+      private_constant :ORDER_COLUMN
+
+      def order_term_source(term)
+        table_name = table.name.downcase
+
+        if match = ORDER_COLUMN.match(term)
+          own =
+            if match[:schema]
+              table_name == "#{match[:schema]}.#{match[:table]}".downcase
+            elsif match[:table]
+              table_name.split(".").last == match[:table].downcase
+            else
+              model.column_names.any? { |name| name.casecmp?(match[:column]) }
+            end
+
+          own ? :own : :joined
+        elsif (tables_in_string(term) - [table_name, *table_name.split(".")]).any?
+          :joined
+        end
+      end
+
+      # Whether the joins can only repeat the rows of the relation's own table.
+      # It is all of the joins or none: with only some left out, the database
+      # can pick a worse plan for the others.
+      def removable_joins?
+        where_clause.references_only?(table) &&
+          # A FROM clause can repeat the records by itself.
+          from_clause.empty? &&
+          group_values.empty? && having_clause.empty? &&
+          # These are on the tables the query was written with.
+          !lock_value && optimizer_hints_values.empty? &&
+          build_joins([]).all?(Arel::Nodes::OuterJoin)
       end
 
       def tables_in_string(string)

@@ -2197,8 +2197,8 @@ module ActiveRecord
     end
 
     # Returns the Arel object associated with the relation.
-    def arel(aliases = nil) # :nodoc:
-      @arel ||= build_arel(aliases)
+    def arel(aliases = nil, tables = nil) # :nodoc:
+      @arel ||= build_arel(aliases, tables)
     end
 
     def construct_join_dependency(associations, join_type) # :nodoc:
@@ -2376,11 +2376,11 @@ module ActiveRecord
         raise UnmodifiableRelation if @loaded || @arel
       end
 
-      def build_arel(aliases)
+      def build_arel(aliases, tables)
         arel = Arel::SelectManager.new(table)
 
         join_orders = []
-        build_joins(arel.join_sources, aliases, join_orders)
+        build_joins(arel.join_sources, aliases, join_orders, tables)
 
         arel.where(where_clause.ast) unless where_clause.empty?
         arel.having(having_clause.ast) unless having_clause.empty?
@@ -2537,7 +2537,7 @@ module ActiveRecord
         JoinBuckets.new(leading_joins, named_joins, stashed_joins, join_nodes, Arel::Nodes::InnerJoin)
       end
 
-      def build_joins(join_sources, aliases = nil, orders = nil)
+      def build_joins(join_sources, aliases = nil, orders = nil, tables = nil)
         return join_sources if joins_values.empty? && left_outer_joins_values.empty?
 
         buckets = build_join_buckets
@@ -2552,6 +2552,7 @@ module ActiveRecord
           join_dependency = construct_join_dependency(buckets.named_joins, buckets.join_type)
           join_sources.concat(join_dependency.join_constraints(buckets.stashed_joins, alias_tracker, references_values))
           orders&.concat(alias_tracker.orders)
+          tables&.merge!(alias_tracker.tables)
         end
 
         join_sources.concat(join_nodes) unless join_nodes.empty?

@@ -75,8 +75,12 @@ module ActiveRecord
             end
 
             # A `has_one` reads one of the records its scope orders, which the
-            # subquery picks with a `LIMIT` of its own, an `offset` and all.
-            scope.limit!(1) if partition && !scope.limit_value && reflection.reads_one_record?
+            # subquery picks with a `LIMIT` of its own, an `offset` and all. A
+            # source reads it for each record in between.
+            if partition
+              reader = in_between ? self.reflection.source_reflection : reflection
+              scope.limit!(1) if reader.reads_one_record?
+            end
 
             # A link of the chain reads one record of its owner's, which the
             # join cannot say: a query of its own matches the one it reads.
@@ -169,7 +173,7 @@ module ActiveRecord
               end
 
               number = table["__row_number"]
-              numbered = number_rows(scope, inside.map(&:left), aliases, number.name, owners)
+              numbered = number_rows(scope, inside.map(&:left), number.name, owners)
 
               # A join does not keep the order a subquery of its own reads in,
               # so the query around it orders by the numbers, where more than
@@ -187,7 +191,8 @@ module ActiveRecord
               reusable = reusable_table(scope, klass, chain[index - 1]) if index > 0 && !others.empty?
               aliases[reusable.name] = 0 if reusable
 
-              arel = scope.arel(aliases)
+              tables = {}
+              arel = scope.arel(aliases, tables)
               nodes = arel.constraints.first
 
               if reused_join
@@ -205,14 +210,24 @@ module ActiveRecord
 
               unless others.empty?
                 join_sources = arel.join_sources
-                joins.concat join_sources
+                # Of the links that read the same table, the conditions are on the last one joined.
+                links = chain.drop(index + 1).reverse.to_h { |link, link_table| [link.klass.table_name, link_table] }
+                others = others.replace_tables(links.merge(tables).except(klass.table_name))
+                tables.each { |name, joined_table| alias_tracker.add_table(name, joined_table) }
                 alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
 
                 if reusable
-                  reused_join = join_sources.find do |join|
+                  reused_index = join_sources.index do |join|
                     Arel::Table === join.left && join.left.name == reusable.name
                   end
+                  reused_join = join_sources[reused_index] if reused_index
+
+                  # `joins` leaves out the owners without a record, even if the scope has an outer join.
+                  if reused_join.is_a?(Arel::Nodes::OuterJoin) && join_type == Arel::Nodes::InnerJoin
+                    reused_join = join_sources[reused_index] = join_type.new(reused_join.left, reused_join.right)
+                  end
                 end
+                joins.concat join_sources
 
                 if reused_join && reused_join.equal?(join_sources.last)
                   # The next link replaces the `ON` clause of the join it claims,
@@ -271,9 +286,9 @@ module ActiveRecord
             source_reflection = next_reflection.source_reflection
             return unless source_reflection
 
-            reused = scope.joins_values.any? do |value|
-              joins_association?(value, klass, source_reflection)
-            end
+            values = scope.joins_values + scope.left_outer_joins_values
+            values += scope.eager_load_values | scope.includes_values unless scope.references_values.empty?
+            reused = values.any? { |value| joins_association?(value, klass, source_reflection) }
 
             next_table if reused
           end
@@ -303,7 +318,9 @@ module ActiveRecord
           # owner's rows for the join to pick from. Without either the join
           # drops its `LIMIT` as before.
           def partition_join(scope, alias_tracker, applies, own:)
-            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reflection, scope))
+            # The source picks a record for each record in between, not each owner.
+            reader = applies == :source ? reflection.source_reflection : reflection
+            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reader, scope))
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.
@@ -365,7 +382,9 @@ module ActiveRecord
             # read: the key is matched to it as the one value it is.
             inner = inner.reselect(keys.map { |key| inner_table[key] }).limit(1)
             inner.drop_global_optimizer_hints!
-            scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+            # Keep the scope's joins from hiding the outer table.
+            aliases = Hash.new(0).merge!(table.name => 1)
+            scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel(aliases).ast)))
           end
 
           # A `belongs_to` matches a key, so an order picks nothing there.

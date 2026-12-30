@@ -4,6 +4,8 @@ require "cases/helper"
 require "models/author"
 require "models/post"
 require "models/comment"
+require "models/category"
+require "models/categorization"
 
 # Applying a `limit` or `offset` in an association's scope to each owner's own
 # records takes a `LATERAL` subquery, and so is opt-in per association. Both
@@ -1350,6 +1352,19 @@ end
 class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :posts, :comments
 
+  class SingularPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_one :first_comment, -> { order(:id) }, class_name: "Comment", foreign_key: :post_id,
+      limits_per_record: true
+    has_one :second_comment, -> { order(:id).offset(1) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+    has_one :limited_comment, -> { order(:id).limit(2) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+    has_one :any_comment, class_name: "Comment", foreign_key: :post_id, limits_per_record: true
+  end
+
   class SingularAuthor < ActiveRecord::Base
     self.table_name = "authors"
 
@@ -1369,6 +1384,12 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
     has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
       source: :comments, limits_per_record: true
     has_many :first_post_comments, through: :first_post, source: :comments
+    has_many :singular_posts, class_name: "AssociationScopeLimitSingularTest::SingularPost",
+      foreign_key: :author_id
+    has_many :post_first_comments, through: :singular_posts, source: :first_comment
+    has_many :post_second_comments, through: :singular_posts, source: :second_comment
+    has_many :post_limited_comments, through: :singular_posts, source: :limited_comment
+    has_many :post_any_comments, through: :singular_posts, source: :any_comment
     belongs_to :ordered_address, -> { order(:id) }, class_name: "AuthorAddress",
       foreign_key: :author_address_id
 
@@ -1523,6 +1544,58 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
         # One query reads them, whichever way the database picks one per owner.
         assert_equal 1, queries.count { |sql| sql.match?(/ROW_NUMBER|__preload_owners/) }
       end
+    end
+
+    def test_a_has_one_source_reads_one_record_of_each_record_in_between
+      author = SingularAuthor.order(:id).detect { |it| it.singular_posts.many? }
+      assert_not_nil author
+      expected = author.singular_posts.filter_map { |post| post.first_comment&.id }.sort
+      assert_not_equal expected, Comment.where(post_id: author.singular_posts.map(&:id)).ids.sort
+
+      assert_equal expected, author.post_first_comments.map(&:id).sort
+      [:preload, :eager_load].each do |strategy|
+        loaded = SingularAuthor.public_send(strategy, :post_first_comments).find(author.id)
+        assert_equal expected, loaded.post_first_comments.map(&:id).sort, strategy.inspect
+      end
+    end
+
+    def test_a_has_one_source_reads_the_record_its_offset_leaves
+      author = SingularAuthor.order(:id).detect { |it| it.singular_posts.many? }
+      expected = author.singular_posts.filter_map { |post| post.second_comment&.id }.sort
+      assert_predicate expected, :any?
+
+      assert_equal expected, author.post_second_comments.map(&:id).sort
+      [:preload, :eager_load].each do |strategy|
+        loaded = SingularAuthor.public_send(strategy, :post_second_comments).find(author.id)
+        assert_equal expected, loaded.post_second_comments.map(&:id).sort, strategy.inspect
+      end
+    end
+
+    def test_a_has_one_source_reads_one_record_whatever_its_limit
+      author = SingularAuthor.order(:id).detect { |it| it.singular_posts.many? }
+      expected = author.singular_posts.filter_map { |post| post.limited_comment&.id }.sort
+      assert_predicate expected, :any?
+
+      assert_equal expected, author.post_limited_comments.map(&:id).sort
+      [:preload, :eager_load].each do |strategy|
+        loaded = SingularAuthor.public_send(strategy, :post_limited_comments).find(author.id)
+        assert_equal expected, loaded.post_limited_comments.map(&:id).sort, strategy.inspect
+      end
+    end
+
+    def test_preload_reads_one_record_of_a_has_one_source_for_each_record_in_between
+      queries = capture_sql { SingularAuthor.preload(:post_first_comments).order(:id).to_a }
+
+      assert_equal 1, queries.count { |sql| sql.match?(/ROW_NUMBER|__preload_owners/) }
+    end
+
+    # Without an order it reads whichever record the join reaches, so there is
+    # none for a query of its own to pick.
+    def test_a_has_one_source_without_an_order_picks_no_record
+      author = SingularAuthor.order(:id).first
+
+      assert_no_match(/_picked|ROW_NUMBER|LATERAL/, author.post_any_comments.to_sql)
+      assert_no_match(/ROW_NUMBER|LATERAL/, SingularAuthor.eager_load(:post_any_comments).to_sql)
     end
 
     # A `has_one` in between reads one of its owner's records, which the chain
@@ -2242,4 +2315,199 @@ class AssociationScopeLimitQualifiedNameTest < ActiveRecord::TestCase
         ActiveRecord::Base.lease_connection.stub(:supports_lateral_joins?, false, &block)
       end
   end
+end
+
+class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts, :comments, :categories, :categorizations
+
+  class JoinsPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, foreign_key: :post_id
+    has_many :last_comments, -> { joins(:post).where("posts.id > 0").order(id: :desc).limit(1) },
+      foreign_key: :post_id, class_name: "Comment", limits_per_record: true
+    has_many :last_positive_comments, -> { where("comments.id > 0").order(id: :desc).limit(1) },
+      foreign_key: :post_id, class_name: "Comment", limits_per_record: true
+    has_many :positive_comments, -> { where("comments.id > 0") }, foreign_key: :post_id, class_name: "Comment"
+    has_many :categorizations, foreign_key: :post_id
+    has_many :named_categorizations, -> { joins(:category).where("categories.name": ["General", "Technology"]) },
+      foreign_key: :post_id, class_name: "Categorization"
+    has_many :included_categorizations, -> { includes(:category).where("categories.name": "General") },
+      foreign_key: :post_id, class_name: "Categorization"
+  end
+
+  class JoinsAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :posts, class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id
+    has_many :post_last_comments, through: :posts, source: :last_comments
+    has_many :post_last_positive_comments, through: :posts, source: :last_positive_comments
+    has_many :post_last_early_comments, -> { where(id: ..8).order(:id) },
+      through: :posts, source: :last_positive_comments
+    has_many :post_last_comments_by_post, -> { order("posts.id") },
+      through: :posts, source: :last_positive_comments
+    has_many :last_positive_comment, -> { order(id: :desc).limit(1) },
+      through: :posts, source: :positive_comments, limits_per_record: true
+    has_many :last_comment_on_other_posts, -> { where.not("posts.id": 5).order(id: :desc).limit(1) },
+      through: :posts, source: :comments, limits_per_record: true
+    has_many :last_named_categorization, -> { order(id: :desc).limit(1) },
+      through: :posts, source: :named_categorizations, limits_per_record: true
+    has_many :last_included_categorization, -> { order(id: :desc).limit(1) },
+      through: :posts, source: :included_categorizations, limits_per_record: true
+
+    has_many :later_posts, ->(author) { where("posts.id > ?", author.id) },
+      class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id
+    has_many :last_positive_comment_on_later_posts, -> { order(id: :desc).limit(1) },
+      through: :later_posts, source: :positive_comments, limits_per_record: true
+
+    has_one :last_commented_post, -> { joins(comments: :post).order(id: :desc) },
+      class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id, limits_per_record: true
+    has_many :last_commented_post_comments, through: :last_commented_post, source: :comments
+  end
+
+  class LinkJoinsAuthor < Author
+    has_many :first_general_posts, -> { order(:id).limit(1) },
+      through: :general_categorizations, source: :post, limits_per_record: true
+    has_many :first_general_categories, -> { order(:id).limit(1) },
+      through: :general_categorizations, source: :category, limits_per_record: true
+    has_many :last_general_post_comments, -> { order(id: :desc).limit(1) },
+      through: :general_posts, source: :comments, limits_per_record: true
+    has_many :first_written_join_posts, -> { joins("INNER JOIN categories ON categories.id = 1").order(:id).limit(1) },
+      through: :general_categorizations, source: :post, limits_per_record: true
+
+    has_many :included_categorizations, -> { includes(:category).where("categories.name": "General") },
+      class_name: "Categorization", foreign_key: :author_id
+    has_many :first_included_posts, -> { order(:id).limit(1) },
+      through: :included_categorizations, source: :post, limits_per_record: true
+
+    has_many :uncategorized_posts, -> { left_joins(:categorizations).where("categorizations.id": nil) },
+      class_name: "Post", foreign_key: :author_id
+    has_many :first_uncategorized_post_comments, -> { order(:id).limit(1) },
+      through: :uncategorized_posts, source: :comments, limits_per_record: true
+
+    has_many :later_posts, -> { where("posts.id > 1") }, class_name: "Post", foreign_key: :author_id
+    has_many :first_later_post_comments, -> { order(:id).limit(1) },
+      through: :later_posts, source: :comments, limits_per_record: true
+
+    def self.name
+      "LinkJoinsAuthor"
+    end
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_window_functions?
+    def test_a_scope_joining_the_table_of_its_owner
+      expected = JoinsPost.order(:id).map { |post| Comment.where(post_id: post.id).order(id: :desc).limit(1).ids }
+
+      assert_reads expected, JoinsPost, :last_comments
+    end
+
+    def test_a_source_scope_joining_the_table_in_between
+      assert_reads last_comment_ids, JoinsAuthor, :post_last_comments
+    end
+
+    def test_a_source_scope_with_conditions
+      assert_reads last_comment_ids, JoinsAuthor, :post_last_positive_comments
+      assert_reads last_comment_ids(Comment.where(id: ..8)), JoinsAuthor, :post_last_early_comments
+    end
+
+    def test_a_limit_on_a_through_association_whose_source_scope_has_conditions
+      assert_reads last_id_per_author(Comment.all), JoinsAuthor, :last_positive_comment
+    end
+
+    def test_a_limit_on_a_through_association_whose_source_scope_joins_a_table_with_conditions
+      categories = Category.where(name: ["General", "Technology"])
+
+      assert_reads last_id_per_author(Categorization.where(category_id: categories.ids)), JoinsAuthor, :last_named_categorization
+    end
+
+    def test_a_limit_on_a_through_association_with_conditions_on_the_table_in_between
+      assert_reads last_id_per_author(Comment.where.not(post_id: 5)), JoinsAuthor, :last_comment_on_other_posts
+    end
+
+    def test_a_link_scope_joining_its_own_table
+      expected = JoinsAuthor.order(:id).map do |author|
+        post_ids = JoinsPost.where(author_id: author.id).ids
+        Comment.where(post_id: Comment.where(post_id: post_ids).maximum(:post_id)).ids.sort
+      end
+
+      assert_reads expected, JoinsAuthor, :last_commented_post_comments
+    end
+
+    def test_preload_through_a_link_scope_with_a_condition_on_a_table_it_joins
+      assert_preloads [[1], [2], []], :first_general_posts
+      assert_preloads [[1], [2], []], :first_included_posts
+      assert_preloads [[5], [11], []], :first_uncategorized_post_comments
+    end
+
+    def test_preload_through_a_link_scope_joining_the_table_of_the_source
+      assert_preloads [[1], [1], []], :first_general_categories
+    end
+
+    def test_preload_through_a_link_scope_with_a_condition_on_a_table_it_joins_further_in
+      assert_preloads [[2], [3], []], :last_general_post_comments
+    end
+
+    def test_preload_a_scope_that_writes_a_join_of_a_table_a_link_scope_joins
+      assert_preloads [[1], [2], [8]], :first_written_join_posts
+    end
+
+    def test_preload_through_a_link_scope_with_a_condition_on_its_own_table
+      assert_preloads [[3], [11], []], :first_later_post_comments
+    end
+  end
+
+  # The query that loads the source can't read the table that orders it here.
+  def test_preload_a_source_scope_with_conditions_ordered_by_the_table_in_between
+    assert_nothing_raised { JoinsAuthor.preload(:post_last_comments_by_post).to_a }
+  end
+
+  # The query that loads the source can't eager load the table of the conditions.
+  def test_preload_a_limit_on_a_through_association_whose_source_scope_includes_a_table_with_conditions
+    assert_nothing_raised { JoinsAuthor.preload(:last_included_categorization).to_a }
+  end
+
+  # The query that loads the source reads the links for all of the owners.
+  def test_preload_a_limit_on_a_through_association_whose_link_scope_takes_the_owner
+    assert_nothing_raised { JoinsAuthor.preload(:last_positive_comment_on_later_posts).to_a }
+  end
+
+  private
+    def last_id_per_author(records)
+      JoinsAuthor.order(:id).map { |author| [records.where(post_id: JoinsPost.where(author_id: author.id).ids).maximum(:id)].compact }
+    end
+
+    def last_comment_ids(comments = Comment.all)
+      JoinsAuthor.order(:id).map do |author|
+        JoinsPost.where(author_id: author.id).filter_map { |post| comments.where(post_id: post.id).maximum(:id) }.sort
+      end
+    end
+
+    def assert_preloads(expected, name)
+      read = -> relation { relation.order(:id).map { |author| author.public_send(name).map(&:id) } }
+
+      assert_equal expected, read.(LinkJoinsAuthor.all), "reader"
+
+      connection = ActiveRecord::Base.lease_connection
+      [true, false].each do |lateral|
+        connection.stub(:supports_lateral_joins?, lateral && connection.supports_lateral_joins?) do
+          assert_equal expected, read.(LinkJoinsAuthor.preload(name)), "preload, lateral: #{lateral}"
+        end
+      end
+    end
+
+    def assert_reads(expected, model, name)
+      assert_predicate expected.flatten, :many?
+
+      read = -> relation { relation.order(:id).map { |record| record.public_send(name).map(&:id).sort } }
+
+      [true, false].each do |lateral|
+        connection = ActiveRecord::Base.lease_connection
+        connection.stub(:supports_lateral_joins?, lateral && connection.supports_lateral_joins?) do
+          assert_equal expected, read.(model.all), "reader, lateral: #{lateral}"
+          assert_equal expected, read.(model.preload(name)), "preload, lateral: #{lateral}"
+          assert_equal expected, read.(model.eager_load(name)), "eager_load, lateral: #{lateral}"
+        end
+      end
+    end
 end

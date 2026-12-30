@@ -8,16 +8,22 @@ module ActiveRecord
       end
 
       # Returns the maximum length of a table name.
+      #
+      #: () -> Integer
       def table_name_length
         max_identifier_length
       end
 
       # Returns the maximum length of a table alias.
+      #
+      #: () -> Integer
       def table_alias_length
         max_identifier_length
       end
 
       # Returns the maximum length of an index name.
+      #
+      #: () -> Integer
       def index_name_length
         max_identifier_length
       end
