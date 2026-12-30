@@ -259,6 +259,10 @@ module ActiveRecord
             columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
             relation = relation.distinct_without_removable_joins(columns) || relation
           end
+        elsif (operation == "minimum" || operation == "maximum") && group_values.empty?
+          relation.order_values = []
+          relation.fallback_order_values = []
+          relation = relation.distinct_without_removable_joins([column_name]) || relation
         end
 
         relation.calculate(operation, column_name)

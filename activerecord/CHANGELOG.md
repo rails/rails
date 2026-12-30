@@ -1,3 +1,19 @@
+*   Leave unreferenced joins out of `maximum` and `minimum` on relations with
+    `eager_load` or `includes`.
+
+    ```ruby
+    Post.eager_load(:comments).maximum(:id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT MAX(posts.id) FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT MAX(posts.id) FROM posts
+    ```
+
+    *Ryuta Kamizono*
+
 *   Find a record by its primary key in one query on relations with `eager_load`.
 
     ```ruby
