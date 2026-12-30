@@ -349,9 +349,33 @@ module ActiveRecord
                 scope.order_values = reflection_scope.order_values
                 scope.fallback_order_values = reflection_scope.fallback_order_values
               end
+
+              read_aliased_source(scope, source_type_reflection || source_reflection)
             end
 
             cascade_strict_loading(scope)
+          end
+
+          # The query of the records in between has the joins of their own scope
+          # too. If one of those takes the name of the source table, the source is
+          # joined under an alias, so read our conditions and order from there.
+          def read_aliased_source(scope, source)
+            through_klass = through_reflection.klass
+            through_query = through_klass.scope_for_association
+              .merge!(self.class.reflection_scope_for(through_reflection, through_klass, owners.first))
+            return unless through_query.joins_tables?
+
+            table = through_query.merge!(scope).eager_loaded_table(source.name)
+            return if table.name == klass.table_name
+
+            # The name of the source table is that of the other join, which alone
+            # doesn't make the query eager load the source.
+            scope.references!(table.name)
+
+            tables = { klass.table_name => table }
+            scope.where_clause = scope.where_clause.replace_tables(tables)
+            scope.order_values = Relation::WhereClause.replace_tables(reflection_scope.order_values, tables)
+            scope.fallback_order_values = Relation::WhereClause.replace_tables(reflection_scope.fallback_order_values, tables)
           end
       end
     end

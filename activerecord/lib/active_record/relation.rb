@@ -1400,6 +1400,18 @@ module ActiveRecord
       @values == model.unscoped.values
     end
 
+    def joins_tables? # :nodoc:
+      [joins_values, left_outer_joins_values, eager_load_values, includes_values].any?(&:any?)
+    end
+
+    # The table that the eager loaded association is joined as, maybe an alias.
+    def eager_loaded_table(name) # :nodoc:
+      apply_join_dependency(eager_loading: false) do |relation, join_dependency|
+        relation.arel
+        join_dependency.table_for(name)
+      end
+    end
+
     def has_limit_or_offset? # :nodoc:
       limit_value || offset_value
     end
