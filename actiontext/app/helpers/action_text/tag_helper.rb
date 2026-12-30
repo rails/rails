@@ -52,9 +52,12 @@ module ActionView::Helpers
   class Tags::ActionText < Tags::Base
     include Tags::Placeholderable
 
+    delegate :dom_id, to: ActionView::RecordIdentifier
+
     def render(&block)
       options = @options.stringify_keys
       add_default_name_and_field(options)
+      options["input"] ||= dom_id(object, "#{options["id"]}_trix_input") if options["id"] && object.respond_to?(:to_model)
       html_tag = @template_object.rich_textarea_tag(options.delete("name"), options.fetch("value") { value }, options.except("value"), &block)
       error_wrapping(html_tag)
     end
