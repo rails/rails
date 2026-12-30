@@ -171,6 +171,21 @@ class TagHelperTest < ActionView::TestCase
     assert_dom_equal "<section></section>", tag.section(headingreset: false)
   end
 
+  def test_tag_builder_options_converts_customelementregistry_and_switch_boolean_options
+    assert_equal '<div customelementregistry="customelementregistry"></div>', tag.div(customelementregistry: true)
+    assert_equal "<div></div>", tag.div(customelementregistry: false)
+    assert_equal '<input type="checkbox" switch="switch">', tag.input(type: "checkbox", switch: true)
+    assert_equal '<input type="checkbox">', tag.input(type: "checkbox", switch: false)
+  end
+
+  def test_tag_builder_options_converts_boolean_options_from_html_extensions
+    assert_equal '<input type="file" webkitdirectory="webkitdirectory">', tag.input(type: "file", webkitdirectory: true)
+    assert_equal '<input type="file">', tag.input(type: "file", webkitdirectory: false)
+    assert_equal '<video disablepictureinpicture="disablepictureinpicture" disableremoteplayback="disableremoteplayback"></video>',
+      tag.video(disablepictureinpicture: true, disableremoteplayback: true)
+    assert_equal "<video></video>", tag.video(disablepictureinpicture: false, disableremoteplayback: false)
+  end
+
   def test_tag_builder_options_hidden_with_keyword_value
     assert_equal '<tr hidden="until-found"></tr>', tag.tr(hidden: "until-found")
     assert_equal '<tr hidden="until-found"></tr>', tag.tr(hidden: :"until-found")
