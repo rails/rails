@@ -522,7 +522,7 @@ module ActiveRecord
     end
 
     protected
-      def distinct_relation_for_primary_key
+      def distinct_relation_for_primary_key # :nodoc:
         limited_ids = skip_query_cache_if_necessary do
           model.with_connection do |conn|
             order_source = order_columns_source
