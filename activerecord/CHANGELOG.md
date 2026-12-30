@@ -1,3 +1,22 @@
+*   Fix `eager_load` and `left_outer_joins` dropping the records without a match
+    when the association scope joins another table.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :flagged, -> { joins(:user).where(users: { flag: 1 }) }, class_name: "Comment"
+    end
+
+    Post.eager_load(:flagged)
+    # Before: the posts without a flagged comment were missing
+    # After: every post, with `flagged` empty for those posts, as with `preload`
+    ```
+
+    Use `joins` to load only the records that have a match. If a SQL string or an
+    Arel node joins the scope to a table outside of it, such as the one of the
+    owner, the records without a match are still dropped.
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `IN` subqueries on relations with
     `eager_load`.
 
