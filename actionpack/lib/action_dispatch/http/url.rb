@@ -353,6 +353,7 @@ module ActionDispatch
           # allocates a String and a MatchData even when nothing matches.
           raw.include?(":") ? raw.sub(/:\d+$/, "") : raw
         end
+        @host.dup
       end
 
       # Returns a host:port string for this request, such as "example.com" or
