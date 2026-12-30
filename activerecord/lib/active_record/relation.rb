@@ -502,28 +502,29 @@ module ActiveRecord
           timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
         end
       else
-        collection = if distinct_on_values.any?
+        query = if distinct_on_values.any?
           # The timestamp column doesn't have to be in a custom select, and
           # the select doesn't change which rows DISTINCT ON keeps.
           except(:select).distinct_on_subquery
         elsif eager_loading?
           subquery_without_joins || distinct_joined_records
         else
-          self
+          spawn
         end
+
+        query.order_values = query.fallback_order_values = [] unless query.has_limit_or_offset?
 
         with_connection do |c|
           column = c.visitor.compile(table[timestamp_column])
           select_values = "COUNT(*) AS #{model.adapter_class.quote_column_name("size")}, MAX(%s) AS timestamp"
 
-          if collection.has_limit_or_offset? || (eager_loading? && collection.distinct_value)
-            query = collection.select("#{column} AS collection_cache_key_timestamp")
-            query._select!(table[Arel.star]) if distinct_value && collection.select_values.empty?
+          if query.has_limit_or_offset? || distinct_merges_rows?(query)
+            query._select!(table[Arel.star]) if distinct_value && query.select_values.empty?
+            query._select!("#{column} AS collection_cache_key_timestamp")
             subquery_alias = "subquery_for_cache_key"
             subquery_column = "#{subquery_alias}.collection_cache_key_timestamp"
             arel = query.build_subquery(subquery_alias, select_values % subquery_column)
           else
-            query = collection.except(:order, :fallback_order)
             query.select_values = [select_values % column]
             arel = query.arel
           end
@@ -1562,12 +1563,19 @@ module ActiveRecord
         relation.arel
       end
 
+      # Each row is distinct already if it is a whole record of the table.
+      def distinct_merges_rows?(relation)
+        return false if !relation.distinct_value || (group_values.any? && !eager_loading?)
+
+        primary_key.nil? || !relation.from_clause.empty? || relation.select_values.any? ||
+          relation.joins_values.any? || relation.left_outer_joins_values.any?
+      end
+
       # The joined rows of a record are one record once loaded.
       def distinct_joined_records
         relation = apply_join_dependency
 
         if primary_key && group_values.empty? && !relation.has_limit_or_offset?
-          relation.order_values = relation.fallback_order_values = []
           relation.select_values = Array(primary_key)
           relation.distinct!
         end

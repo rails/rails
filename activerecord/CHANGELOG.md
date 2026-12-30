@@ -1,3 +1,23 @@
+*   Fix the size in the collection cache version with `distinct`.
+
+    The rows were counted before `DISTINCT` merged them unless the relation was
+    loaded, so the version changed once it was loaded. Cache entries of the
+    affected relations are invalidated once.
+
+    ```ruby
+    developers = Developer.joins(:projects).distinct
+
+    # Before
+    developers.cache_version      # => "4-20261230180050660361"
+    developers.load.cache_version # => "3-20261230180050660361"
+
+    # After
+    developers.cache_version      # => "3-20261230180050660361"
+    developers.load.cache_version # => "3-20261230180050660361"
+    ```
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `distinct.sum`, `distinct.average`, and
     `count`, `maximum` and `minimum` with `group` on relations with `eager_load`,
     if they only use columns of the model's own table.
