@@ -92,6 +92,16 @@ class ActionText::AttachmentTest < ActiveSupport::TestCase
     assert_not_nil trix_attachment.attributes["content"]
   end
 
+  test "editor content partial with strict locals doesn't have to declare in_editor" do
+    attachable = people(:alice)
+
+    attachable.stub(:to_editor_content_attachment_partial_path, "people/strict_locals") do
+      attachment = ActionText::Attachment.from_attachable(attachable).to_editor_attachment
+
+      assert_equal "<span>Alice</span>", attachment.node["content"].strip
+    end
+  end
+
   test "converts to plain text" do
     assert_equal "[Vroom vroom]", ActionText::Attachment.from_attachable(attachable, caption: "Vroom vroom").to_plain_text
     assert_equal "[racecar.jpg]", ActionText::Attachment.from_attachable(attachable).to_plain_text

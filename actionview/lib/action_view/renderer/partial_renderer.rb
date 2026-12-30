@@ -314,7 +314,7 @@ module ActionView
           layout: layout && layout.virtual_path,
           locals: locals
         ) do |payload|
-          content = template.render(view, locals, add_to_stack: !block) do |*name|
+          content = template.render(view, locals, implicit_locals: @options[:implicit_locals], add_to_stack: !block) do |*name|
             view._layout_for(*name, &block)
           end
 
