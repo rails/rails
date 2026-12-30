@@ -655,11 +655,10 @@ module ActiveRecord
       # Number the joined rows in the order of the relation and put each record
       # at the position of its first row, so that the limit counts records.
       def distinct_by_row_number
-        primary_keys = Array(primary_key)
         global_hints, local_hints = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
 
         ast = except(:distinct, :limit, :offset, :optimizer_hints)
-          .reselect(*primary_keys.map { |column| table[column] }).optimizer_hints!(*local_hints).arel.ast
+          .reselect!(*primary_key).optimizer_hints!(*local_hints).arel.ast
 
         window = Arel::Nodes::Window.new
         window.orders = ast.orders
@@ -668,10 +667,9 @@ module ActiveRecord
 
         # Not named after the table, as an alias can't be qualified with a schema.
         joined_rows = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), "joined_rows")
-        ids = primary_keys.map { |column| joined_rows[column] }
 
-        Relation.create(model).from(joined_rows).select(*ids).group(*ids)
-          .order(joined_rows["__row_number"].minimum).limit(limit_value).offset(offset_value)
+        Relation.create(model, table: joined_rows)._select!(*primary_key).group!(*primary_key)
+          .order!(joined_rows["__row_number"].minimum).limit!(limit_value).offset!(offset_value)
           .optimizer_hints!(*global_hints)
       end
 
