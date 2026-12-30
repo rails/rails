@@ -1056,6 +1056,24 @@ class DirtyTest < ActiveRecord::TestCase
     assert_equal [1050, 1400], record_with_defaults.previous_changes[:virtual_stored_number]
   end if current_adapter?(:PostgreSQLAdapter) && supports_virtual_columns?
 
+  def test_update_does_not_load_a_virtual_column_that_was_not_selected
+    id = Default.create!(random_number: 105).id
+    record = Default.select(:id, :random_number).find(id)
+    record.update!(random_number: 140)
+
+    assert_equal ["random_number"], record.saved_changes.keys
+    assert_not record.has_attribute?(:virtual_stored_number)
+  end if current_adapter?(:PostgreSQLAdapter) && supports_virtual_columns?
+
+  def test_touch_does_not_load_a_virtual_column_that_was_not_selected
+    id = Default.create!(random_number: 105).id
+    record = Default.select(:id, :modified_time).find(id)
+    record.touch(:modified_time)
+
+    assert_equal ["modified_time"], record.saved_changes.keys
+    assert_not record.has_attribute?(:virtual_stored_number)
+  end if current_adapter?(:PostgreSQLAdapter) && supports_virtual_columns?
+
   test "freezing a clone after a dirty check preserves in-place and forced changes" do
     pirate = Pirate.create!(catchphrase: "arrr")
     reloaded = Pirate.find(pirate.id)
