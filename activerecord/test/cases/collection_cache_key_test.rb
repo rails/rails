@@ -145,6 +145,43 @@ module ActiveRecord
       end
     end
 
+    test "cache_key with joins and distinct counts each record once" do
+      developers = Developer.joins(:projects).distinct
+
+      [
+        developers,
+        developers.order(:name),
+        developers.select("developers.*", "projects.name AS project_name"),
+        developers.eager_load(:projects),
+      ].each do |relation|
+        assert_equal relation.spawn.load.cache_key, relation.cache_key
+      end
+    end
+
+    test "cache_key with distinct and an order on a joined table" do
+      developers = Developer.joins(:projects).distinct
+
+      assert_equal developers.cache_key[/-\d+-\d+\z/], developers.order("projects.name").cache_key[/-\d+-\d+\z/]
+    end
+
+    test "cache_key with distinct and without joins doesn't need a subquery" do
+      with_collection_cache_versioning do
+        [Developer.distinct, Developer.distinct.includes(:projects)].each do |relation|
+          queries = capture_sql { relation.cache_version }
+
+          assert_equal 1, queries.size
+          assert_no_match(/subquery_for_cache_key/, queries.first)
+          assert_equal relation.spawn.load.cache_version, relation.cache_version
+        end
+      end
+    end
+
+    test "cache_key with distinct and group" do
+      developers = Developer.select(:salary).group(:salary).distinct
+
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers.cache_key)
+    end
+
     test "insert_all will update cache_key" do
       skip unless supports_insert_on_duplicate_skip?
 
