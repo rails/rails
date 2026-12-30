@@ -1,3 +1,16 @@
+*   Fix `exists?`, `any?` and `empty?` with an `offset` and an eager loaded
+    collection.
+
+    The offset was applied to the joined rows, so a page after the last record
+    could look like it had records:
+
+    ```ruby
+    # There are 2 posts with 3 comments each.
+    Post.eager_load(:comments).limit(2).offset(2).any? # => false (was true)
+    ```
+
+    *Tejas*
+
 *   Dump only the current environment's databases in `bin/rails db:prepare`.
 
     In development, `db:prepare` also dumped the test database, overwriting the

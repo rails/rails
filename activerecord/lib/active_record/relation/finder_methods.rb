@@ -457,8 +457,15 @@ module ActiveRecord
       end
 
       if eager_loading?
-        relation = apply_join_dependency(eager_loading: false)
-        return relation.exists?(conditions)
+        return apply_join_dependency(eager_loading: false) do |relation, join_dependency|
+          if offset_value && group_values.empty? && limit_needs_distinct_records?(join_dependency)
+            # The joins can return several rows for a record, but the offset skips records.
+            relation.select_values = Array(primary_key)
+            relation.distinct!
+          end
+
+          relation.exists?(conditions)
+        end
       end
 
       relation = construct_relation_for_exists(conditions)

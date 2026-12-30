@@ -370,6 +370,19 @@ class FinderTest < ActiveRecord::TestCase
     assert_not Post.eager_load(:comments).distinct.offset(11).merge(Comment.order(post_id: :asc)).exists?
   end
 
+  def test_exists_with_offset_and_eager_load
+    assert_predicate Post.eager_load(:comments).offset(10), :exists?
+    assert_not Post.eager_load(:comments).offset(11).exists?
+  end
+
+  def test_exists_with_offset_and_eager_load_and_group
+    posts = Post.eager_load(:comments).group(:author_id)
+    groups = Post.distinct.pluck(:author_id).size
+
+    assert_predicate posts.offset(groups - 1), :exists?
+    assert_not posts.offset(groups).exists?
+  end
+
   # Ensure +exists?+ runs without an error by excluding distinct value.
   # See https://github.com/rails/rails/pull/26981.
   def test_exists_with_order_and_distinct
