@@ -1,3 +1,18 @@
+*   Fix `update_all` and `delete_all` raising `NoMethodError` on MySQL for models
+    with a composite primary key, for example with an `offset`, with `group` and
+    `having`, or with joins and an `order`.
+
+    ```ruby
+    class Order < ActiveRecord::Base
+      self.primary_key = [:shop_id, :id]
+    end
+
+    Order.order(:created_at).offset(10).delete_all
+    # Before: undefined method 'name' for an instance of Array (NoMethodError)
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `limit` and `offset` with an eager loaded collection on models with a
     composite primary key.
 

@@ -25,6 +25,18 @@ module Arel
         _(sql).must_be_like "SELECT FROM DUAL LIMIT 18446744073709551615 OFFSET 1"
       end
 
+      it "selects every column of a composite key in the subselect of a DELETE" do
+        table = Table.new(:users)
+        manager = Arel::DeleteManager.new(table)
+        manager.key = [table[:shop_id], table[:id]]
+        manager.take(1)
+        manager.offset(1)
+
+        _(compile(manager.ast)).must_be_like <<~SQL
+          DELETE FROM "users" WHERE ("users"."shop_id", "users"."id") IN (SELECT "shop_id", "id" FROM (SELECT "users"."shop_id", "users"."id" FROM "users" LIMIT 1 OFFSET 1) AS __active_record_temp)
+        SQL
+      end
+
       it "should escape LIMIT" do
         sc = Arel::Nodes::UpdateStatement.new
         sc.relation = Table.new(:users)
