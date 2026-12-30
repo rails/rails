@@ -1,3 +1,20 @@
+*   Leave unreferenced joins out of `distinct.sum`, `distinct.average`, and
+    `count`, `maximum` and `minimum` with `group` on relations with `eager_load`,
+    if they only use columns of the model's own table.
+
+    ```ruby
+    Post.eager_load(:comments).group(:author_id).maximum(:id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT MAX(posts.id), posts.author_id FROM posts LEFT OUTER JOIN comments ON ... GROUP BY posts.author_id
+    -- After
+    SELECT MAX(posts.id), posts.author_id FROM posts GROUP BY posts.author_id
+    ```
+
+    *Ryuta Kamizono*
+
 *   Run a single query for `pick` on relations with `eager_load`, if the joins
     are not needed or the condition or the order refers to the joined tables.
 

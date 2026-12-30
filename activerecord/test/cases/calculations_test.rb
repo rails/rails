@@ -1605,6 +1605,50 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_distinct_sum_and_average_with_eager_load_leave_out_unreferenced_joins
+    posts = Post.eager_load(:comments).distinct
+
+    queries = capture_sql do
+      assert_equal Post.distinct.sum(:author_id), posts.sum(:author_id)
+      assert_equal Post.distinct.average(:author_id), posts.average(:author_id)
+    end
+
+    assert_equal 4, queries.size
+    queries.each { |sql| assert_no_match(/JOIN/, sql) }
+  end
+
+  def test_sum_with_eager_load_adds_a_value_for_each_joined_row
+    posts = Post.eager_load(:comments)
+
+    assert_equal posts.pluck(:id).sum, posts.sum(:id)
+    assert_not_equal Post.sum(:id), posts.sum(:id)
+  end
+
+  def test_grouped_calculations_with_eager_load_leave_out_unreferenced_joins
+    posts = Post.group(:author_id)
+    eager_loaded = posts.eager_load(:comments)
+
+    queries = capture_sql do
+      assert_equal posts.count, eager_loaded.count
+      assert_equal posts.distinct.count(:type), eager_loaded.distinct.count(:type)
+      assert_equal posts.maximum(:id), eager_loaded.maximum(:id)
+      assert_equal posts.minimum(:id), eager_loaded.minimum(:id)
+      assert_equal posts.distinct.sum(:id), eager_loaded.distinct.sum(:id)
+      assert_equal posts.order(:author_id).limit(1).count, eager_loaded.order(:author_id).limit(1).count
+    end
+
+    assert_equal 12, queries.size
+    queries.each { |sql| assert_no_match(/JOIN/, sql) }
+  end
+
+  def test_grouped_calculations_with_eager_load_keep_joins_that_the_query_refers_to
+    posts = Post.eager_load(:comments)
+
+    assert_equal Comment.group(:type).maximum(:post_id), posts.where.not(comments: { id: nil }).group("comments.type").maximum(:id)
+    assert_equal Comment.group(:post_id).having("COUNT(*) > 1").count.keys.sort,
+      posts.group(:id).having("COUNT(comments.id) > 1").maximum(:id).keys.sort
+  end
+
   def test_distinct_pluck_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments).distinct
     author_ids = Post.all.map(&:author_id).uniq.sort
