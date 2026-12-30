@@ -122,7 +122,7 @@ group :storage do
 
   gem "image_processing", "~> 2.0"
   gem "ruby-vips", "~> 2.3"
-  gem "mini_magick", "~> 5.0"
+  gem "mini_magick", "~> 5.1"
 end
 
 # Action Mailbox

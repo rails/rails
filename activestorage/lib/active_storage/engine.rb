@@ -117,7 +117,7 @@ module ActiveStorage
           when /image_processing/
             ActiveStorage.logger.warn <<~WARNING.squish
               Generating image variants require the image_processing gem.
-              Please add `gem "image_processing", "~> 1.2"` to your Gemfile
+              Please add `gem "image_processing", "~> 2.0"` to your Gemfile
               or set `config.active_storage.variant_processor = :disabled`.
             WARNING
           when /ruby-vips/

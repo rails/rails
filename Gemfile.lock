@@ -714,7 +714,7 @@ DEPENDENCIES
   libxml-ruby
   listen (~> 3.3)
   mdl (!= 0.13.0)
-  mini_magick (~> 5.0)
+  mini_magick (~> 5.1)
   minitest (~> 6.0)
   minitest-mock
   minitest-retry
