@@ -79,7 +79,7 @@ module ActiveRecord
             # source reads it for each record in between.
             if partition
               reader = in_between ? self.reflection.source_reflection : reflection
-              scope.limit!(1) if reader.reads_one_record?
+              scope.limit!(1) if reader.has_one?
             end
 
             # A link of the chain reads one record of its owner's, which the

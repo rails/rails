@@ -1383,6 +1383,8 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       limits_per_record: true
     has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
       source: :comments, limits_per_record: true
+    has_one :second_comment, -> { order(:id).offset(1) }, through: :first_post,
+      source: :comments, limits_per_record: true
     has_many :first_post_comments, through: :first_post, source: :comments
     has_many :singular_posts, class_name: "AssociationScopeLimitSingularTest::SingularPost",
       foreign_key: :author_id
@@ -1609,6 +1611,17 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
         assert_equal expected, authors.map { |author| [author.id, author.latest_comment&.id] },
           strategy.inspect
       end
+    end
+
+    def test_eager_load_with_an_offset_through_a_record_in_between_reads_one_row_for_each_owner
+      posts(:welcome).comments.create!(body: "Third")
+      authors = SingularAuthor.order(:id)
+      assert_equal authors.ids, authors.eager_load(:second_comment).pluck(:id)
+
+      expected = authors.map { |author| [author.id, author.second_comment&.id] }
+      assert_predicate expected.filter_map(&:last), :any?
+      loaded = authors.eager_load(:second_comment).map { |author| [author.id, author.second_comment&.id] }
+      assert_equal expected, loaded
     end
   end
 
