@@ -57,6 +57,17 @@ module Arel # :nodoc: all
           end
         end
 
+        def visit_Arel_Nodes_Equality(o, collector)
+          right = o.right
+          # PostgreSQL uses ~= for point equality, but supports the usual <> for inequality.
+          if right.is_a?(ActiveRecord::Relation::QueryAttribute) &&
+              right.type.is_a?(ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Point) && !right.nil?
+            infix_value o, collector, " ~= "
+          else
+            super
+          end
+        end
+
         def visit_Arel_Nodes_Matches(o, collector)
           op = o.case_sensitive ? " LIKE " : " ILIKE "
           collector = infix_value o, collector, op
