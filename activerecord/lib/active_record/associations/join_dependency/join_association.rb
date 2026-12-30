@@ -45,6 +45,7 @@ module ActiveRecord
           # more sense in this context), so we reverse. The index is kept so that a
           # link can look at the one the chain is about to join next.
           reused_join = reused_constraints = nil
+          outer_orders = alias_tracker.orders.dup
 
           (chain.length - 1).downto(0) do |index|
             reflection, table = chain[index]
@@ -135,6 +136,9 @@ module ActiveRecord
             # names nothing else behind the way a join leaves it.
             scope = scope.except(:select) if partition && scope.selected_columns
             scope.drop_global_optimizer_hints! if partition
+
+            # The query around the subquery cannot read the numbers of the links in it.
+            alias_tracker.orders.replace(outer_orders) if partition && !in_between
 
             if partition == :lateral
               # The chain's links are joined to the owner's table, outside this
@@ -369,7 +373,7 @@ module ActiveRecord
                 # An order picks the one record of the chain it reads for the owner.
                 :own
               end
-            elsif index == length - 1 && link.limits_own_records?
+            elsif index == length - 1 && link.limits_per_record?
               :own
             end
           end
@@ -434,8 +438,13 @@ module ActiveRecord
 
             match_one_record(scope, reflection, table, owner_table, owner_klass)
 
-            join = joins.find { |node| node.left.equal?(table) }
-            join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
+            if join = joins.find { |node| node.left.equal?(table) }
+              join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
+            else
+              # A link with a limit is joined as a subquery, with its scope inside.
+              join = joins.find { |node| node.left.is_a?(Arel::Nodes::TableAlias) && node.left.name == table.name }
+              join.right.expr = Arel::Nodes::And.new(join.right.expr.children - tie + within.to_a)
+            end
             tie
           end
 
