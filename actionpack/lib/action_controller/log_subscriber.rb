@@ -90,7 +90,8 @@ module ActionController
     def csrf_token_fallback(event)
       warn do
         payload = event[:payload]
-        "Falling back to CSRF token verification for #{payload[:controller]}##{payload[:action]}"
+        action = "##{payload[:action]}" if payload[:action]
+        "Falling back to CSRF token verification for #{payload[:controller]}#{action}"
       end
     end
     event_log_level :csrf_token_fallback, :warn, if: -> { ActionController::Base.log_warning_on_csrf_failure }
