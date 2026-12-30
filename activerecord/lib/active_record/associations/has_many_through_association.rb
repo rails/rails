@@ -67,9 +67,7 @@ module ActiveRecord
       end
 
       def ids_reader
-        return super unless target_in_memory?
-
-        (target.empty? ? records_in_memory : records).pluck(*reflection.association_primary_key)
+        target_in_memory? ? pluck_in_memory(*reflection.association_primary_key) : super
       end
 
       private

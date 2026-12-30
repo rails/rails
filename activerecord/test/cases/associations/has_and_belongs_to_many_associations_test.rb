@@ -769,6 +769,17 @@ class HasAndBelongsToManyAssociationsTest < ActiveRecord::TestCase
     assert_equal [projects(:active_record).name], developer.projects.pluck(:name)
   end
 
+  def test_pluck_and_ids_on_new_record_keep_records_inserted_after_save_visible
+    [[:pluck, :name], [:ids]].each do |read|
+      developer = Developer.new("name" => "Joe")
+      developer.projects.public_send(*read)
+      developer.save!
+      projects(:active_record).developers << Developer.find(developer.id)
+
+      assert_equal [projects(:active_record)], developer.projects
+    end
+  end
+
   def test_assign_ids
     developer = Developer.new("name" => "Joe")
     developer.project_ids = projects(:active_record, :action_controller).map(&:id)

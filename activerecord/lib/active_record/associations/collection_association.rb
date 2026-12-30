@@ -284,6 +284,11 @@ module ActiveRecord
         target
       end
 
+      # Load only if there are records that a read during the save could drop.
+      def pluck_in_memory(*column_names)
+        (target.empty? ? records_in_memory : records).pluck(*column_names)
+      end
+
       def add_to_target(record, skip_callbacks: false, replace: false, &block)
         replace_on_target(record, skip_callbacks, replace: replace || association_scope.distinct_value, &block)
       end

@@ -2517,6 +2517,17 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal [], firm.clients.pluck(:name)
   end
 
+  def test_pluck_and_ids_on_new_record_keep_records_inserted_after_save_visible
+    [[:pluck, :name], [:ids]].each do |read|
+      firm = Firm.new(name: "Startup")
+      firm.clients.public_send(*read)
+      firm.save!
+      Client.insert!({ name: "Inserted", firm_id: firm.id, type: "Client" })
+
+      assert_equal ["Inserted"], firm.clients.map(&:name)
+    end
+  end
+
   def test_ids_reader_cache_should_be_cleared_when_collection_is_deleted
     firm = companies(:first_firm)
     assert_equal [2, 3, 11], firm.client_ids
