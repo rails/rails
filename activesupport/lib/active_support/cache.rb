@@ -870,7 +870,7 @@ module ActiveSupport
         # this method to translate a pattern that matches names into one that
         # matches namespaced keys.
         def key_matcher(pattern, options) # :doc:
-          prefix = options[:namespace].is_a?(Proc) ? options[:namespace].call : options[:namespace]
+          prefix = resolve_namespace(options)
           if prefix
             source = pattern.source
             if source.start_with?("^")
@@ -882,6 +882,27 @@ module ActiveSupport
           else
             pattern
           end
+        end
+
+        def resolve_namespace(options)
+          namespace = options[:namespace]
+          namespace.respond_to?(:call) ? namespace.call : namespace
+        end
+
+        def instrument_delete_matched(matcher, options)
+          namespace = resolve_namespace(options)
+          prefix = "#{namespace}:" if namespace
+          instrument(:delete_matched, matcher.inspect, namespace ? { namespace: namespace } : nil) do
+            yield prefix
+          end
+        end
+
+        def match_key?(key, matcher, prefix)
+          if prefix
+            return false unless key.start_with?(prefix)
+            key = key.delete_prefix(prefix)
+          end
+          key.match?(matcher)
         end
 
         # Reads an entry from the cache implementation. Subclasses must implement
