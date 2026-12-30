@@ -1,3 +1,18 @@
+*   Fix `Enumerable#pick` to read all keys from the first element.
+
+    Previously it iterated the enumerable more than once, so on streaming
+    enumerables like `CSV` it returned values from different elements.
+
+    ```ruby
+    rows = CSV.new("id,name\n1,Ada\n2,Bob\n3,Eve\n", headers: true)
+    rows.pick("id", "name") # => ["1", "Ada"] (was ["2", "Eve"])
+    ```
+
+    It also returns `nil` when the first element is `nil` or `false`, even if
+    other elements follow, instead of raising `NoMethodError`.
+
+    *Daniele Pestilli*
+
 *   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
 
     *Rafael Mendonça França*

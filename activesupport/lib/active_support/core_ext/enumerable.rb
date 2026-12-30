@@ -182,12 +182,13 @@ module Enumerable
   # # => [1, "David"]
   # ```
   def pick(*keys)
-    return if none?
+    element = first
+    return unless element
 
     if keys.many?
-      keys.map { |key| first[key] }
+      keys.map { |key| element[key] }
     else
-      first[keys.first]
+      element[keys.first]
     end
   end
 
