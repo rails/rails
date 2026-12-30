@@ -253,13 +253,13 @@ module ActiveRecord
 
             if attribute_changed?(attr_name)
               changes[attr_name] = _read_attribute(attr_name)
-              _write_attribute(attr_name, attribute_was(attr_name))
+              @attributes.write_from_user(attr_name, attribute_was(attr_name))
               clear_attribute_change(attr_name)
             end
           end
 
           changes_applied
-          changes.each { |attr_name, value| _write_attribute(attr_name, value) }
+          changes.each { |attr_name, value| @attributes.write_from_user(attr_name, value) }
 
           affected_rows
         end
