@@ -688,6 +688,17 @@ class StringConversionsTest < ActiveSupport::TestCase
     end
   end
 
+  def test_string_to_time_with_day_omitted
+    with_env_tz "Europe/Moscow" do # use timezone which does not observe DST.
+      Time.stub(:now, Time.local(2012, 1, 31)) do
+        assert_equal Time.local(2012, 2, 1), "Feb".to_time
+        assert_equal Time.local(2005, 2, 1), "Feb 2005".to_time
+        assert_equal Time.utc(2005, 2, 1), "Feb 2005".to_time(:utc)
+        assert_equal Time.local(2005, 2, 2), "2 Feb 2005".to_time
+      end
+    end
+  end
+
   def test_standard_time_string_to_time_when_current_time_is_standard_time
     with_env_tz "US/Eastern" do
       Time.stub(:now, Time.local(2012, 1, 1)) do
