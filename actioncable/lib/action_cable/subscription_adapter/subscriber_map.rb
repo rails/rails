@@ -17,14 +17,7 @@ module ActionCable
           @subscribers[channel] << subscriber
 
           if new_channel
-            begin
-              add_channel channel, on_success
-            rescue Exception
-              # The channel was not added, so forget its only subscriber. The
-              # next subscriber to the channel then adds it again.
-              @subscribers.delete channel
-              raise
-            end
+            add_channel channel, on_success
           elsif on_success
             on_success.call
           end
