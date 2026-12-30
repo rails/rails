@@ -9,6 +9,14 @@ class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
   if supports_optimizer_hints?
     fixtures :authors, :author_addresses, :posts, :comments
 
+    class PostWithWelcomes < ActiveRecord::Base
+      self.table_name = "posts"
+      self.inheritance_column = nil
+
+      has_many :welcomes, -> { where(id: Comment.where(body: "Thank you for the welcome").select(:id)) }, class_name: "Comment", foreign_key: :post_id
+      has_many :special_comments, foreign_key: :post_id
+    end
+
     class AuthorWithCommentedPosts < ActiveRecord::Base
       self.table_name = "authors"
 
@@ -18,6 +26,8 @@ class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
       has_many :posts_by_id, -> { where(id: Comment.instance_exec(&welcome).select(:post_id)) }, class_name: "Post", foreign_key: :author_id
       has_many :hinted_posts, -> { where(id: Comment.instance_exec(&welcome).select(:post_id).optimizer_hints("SEMIJOIN(FIRSTMATCH)")) },
         class_name: "Post", foreign_key: :author_id
+      has_many :welcomed_posts, -> { joins(:welcomes).left_joins(:special_comments).where(special_comments: { id: nil }) },
+        class_name: "OptimizerHintsTest::PostWithWelcomes", foreign_key: :author_id
       has_many :limited_posts, -> { where(id: Comment.instance_exec(&welcome).select(:post_id).limit(1)) }, class_name: "Post", foreign_key: :author_id
     end
 
@@ -93,6 +103,30 @@ class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
 
     def test_in_subquery_in_on_clause_of_outer_join_does_not_become_a_semijoin
       assert_eager_loads_like_preload(:posts_by_id, %r{IN \(SELECT /\*\+ NO_SEMIJOIN\(\) \*/ })
+    end
+
+    def test_in_subquery_in_on_clause_of_inner_join_nested_in_outer_join_does_not_become_a_semijoin
+      assert_eager_loads_like_preload(:welcomed_posts, %r{LEFT OUTER JOIN \(.* INNER JOIN .* IN \(SELECT /\*\+ NO_SEMIJOIN\(\) \*/ })
+
+      assert_no_match(%r{/\*\+}, AuthorWithCommentedPosts.joins(:welcomed_posts).to_sql)
+    end
+
+    def test_in_subquery_in_deeply_nested_inner_joins_does_not_become_a_semijoin
+      authors, posts, comments = [Author, Post, Comment].map(&:arel_table)
+      nest = ->(table, *joins) { Arel::Nodes::Grouping.new(Arel::Nodes::JoinSource.new(table, joins)) }
+      in_subquery = ->(table) { Arel::Nodes::On.new(table[:id].in(Comment.select(:post_id).arel)) }
+
+      inner = nest.(posts, Arel::Nodes::InnerJoin.new(comments, in_subquery.(comments)))
+      others = nest.(posts.alias("others"), Arel::Nodes::InnerJoin.new(comments.alias("replies"), in_subquery.(comments.alias("replies"))))
+      nested = nest.(inner, Arel::Nodes::InnerJoin.new(others, in_subquery.(posts)))
+
+      { Arel::Nodes::OuterJoin => 3, Arel::Nodes::InnerJoin => 0 }.each do |join_type, count|
+        arel = authors.project(Arel.star)
+        arel.join_sources << join_type.new(nested, Arel::Nodes::On.new(posts[:author_id].eq(authors[:id])))
+
+        # Compiling it again shows that the nodes were not changed.
+        2.times { assert_equal count, arel.to_sql.scan("/*+ NO_SEMIJOIN() */").size }
+      end
     end
 
     def test_in_subquery_in_on_clause_of_outer_join_keeps_its_own_semijoin_hint

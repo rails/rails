@@ -501,7 +501,7 @@ module ActiveRecord
         end
 
         def joined_names(joins)
-          joins.map(&:left).grep_v(String).map(&:name)
+          AliasTracker.unnest_joins(joins).map(&:left).grep_v(String).map(&:name)
         end
 
         def eval_scope(reflection, scope, owner)

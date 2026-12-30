@@ -7,6 +7,7 @@ module ActiveRecord
     # Keeps track of table aliases for ActiveRecord::Associations::JoinDependency
     class AliasTracker # :nodoc:
       def self.create(pool, initial_table, joins, aliases = nil, limits_per_record: true)
+        joins = unnest_joins(joins)
         pool.with_connection do |connection|
           if joins.empty?
             aliases ||= Hash.new(0)
@@ -22,7 +23,21 @@ module ActiveRecord
           end
           aliases[initial_table] = 1
           new(connection.table_alias_length, aliases, connection.supports_lateral_joins?,
-              connection.supports_window_functions?, limits_per_record)
+              connection.supports_window_functions?, limits_per_record,
+              connection.materializes_nested_joins?)
+        end
+      end
+
+      # Takes the joins that `JoinAssociation` nests in another one out of it, so
+      # that each of the joins returned reads one table.
+      def self.unnest_joins(joins)
+        joins.flat_map do |join|
+          if Arel::Nodes::Grouping === join.left && Arel::Nodes::JoinSource === join.left.expr
+            source = join.left.expr
+            unnest_joins([join.class.new(source.left, join.right), *source.right])
+          else
+            [join]
+          end
         end
       end
 
@@ -52,12 +67,14 @@ module ActiveRecord
 
       # table_joins is an array of arel joins which might conflict with the aliases we assign here
       def initialize(table_alias_length, aliases, supports_lateral_joins = false,
-                     supports_window_functions = false, limits_per_record = true)
+                     supports_window_functions = false, limits_per_record = true,
+                     materializes_nested_joins = false)
         @aliases = aliases
         @table_alias_length = table_alias_length
         @supports_lateral_joins = supports_lateral_joins
         @supports_window_functions = supports_window_functions
         @limits_per_record = limits_per_record
+        @materializes_nested_joins = materializes_nested_joins
         @orders = []
         @tables = {}
       end
@@ -71,6 +88,10 @@ module ActiveRecord
 
       def supports_window_functions?
         @supports_window_functions
+      end
+
+      def materializes_nested_joins?
+        @materializes_nested_joins
       end
 
       # A query that joins the association only to pick which owners it loads

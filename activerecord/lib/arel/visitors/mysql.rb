@@ -107,8 +107,22 @@ module Arel # :nodoc: all
         end
 
         def visit_Arel_Nodes_OuterJoin(o, collector)
-          o = o.class.new(o.left, Nodes::On.new(hint_in_subqueries(o.right.expr))) if Nodes::On === o.right
-          super
+          super(hint_join(o), collector)
+        end
+
+        def hint_join(join)
+          on = Nodes::On === join.right ? Nodes::On.new(hint_in_subqueries(join.right.expr)) : join.right
+          join.class.new(hint_nested_joins(join.left), on)
+        end
+
+        # The inner joins nested in an outer join have the same problem. An outer join
+        # nested there gets the hint when it is visited.
+        def hint_nested_joins(node)
+          return node unless Nodes::Grouping === node && Nodes::JoinSource === node.expr
+
+          source = node.expr
+          joins = source.right.map { |join| Nodes::InnerJoin === join ? hint_join(join) : join }
+          Nodes::Grouping.new(Nodes::JoinSource.new(hint_nested_joins(source.left), joins))
         end
 
         # If MySQL materializes the semijoin for a subquery in the `ON` clause of an outer

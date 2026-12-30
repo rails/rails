@@ -119,6 +119,110 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [taggings(:normal_comment_rating)], rating.taggings_with_no_tag
   end
 
+  def test_eager_load_with_scope_filtering_on_its_own_outer_joins
+    authors(:david).posts_missing_comments.each { |post| post.comments.create!(body: "Now with a comment") }
+
+    expected = Author.order(:id).to_h { |author| [author.id, author.posts_with_no_comments_2.map(&:id).sort] }
+    assert_includes expected.values, []
+    assert_not_empty expected.values.flatten
+
+    [
+      :posts_with_no_comments,
+      :posts_with_no_comments_2,
+      :posts_missing_comments,
+      :posts_with_no_comments_by_string_joins,
+      :posts_with_no_comments_by_arel_joins,
+    ].each do |association|
+      loaded = Author.eager_load(association).order(:id).to_h { |author| [author.id, author.association(association).target.map(&:id).sort] }
+      assert_equal expected, loaded, association
+    end
+
+    # Nested under another association, and with one of its own.
+    authors = Author.eager_load(posts_missing_comments: :taggings).order(:id).to_a
+    assert_equal expected.values, authors.map { |author| author.posts_missing_comments.map(&:id).sort }
+    addresses = AuthorAddress.eager_load(author: :posts_missing_comments).where.not(authors: { id: nil }).order("authors.id").to_a
+    assert_equal addresses.map { |address| expected[address.author.id] }, addresses.map { |address| address.author.posts_missing_comments.map(&:id).sort }
+  end
+
+  def test_eager_load_with_scope_filtering_on_several_joins_of_its_own
+    klass = Class.new(Author) do
+      has_many :untagged_posts, -> { left_joins(:comments, :taggings).where(comments: { id: nil }, taggings: { id: nil }) },
+        class_name: "Post", foreign_key: :author_id
+      has_many :categorized_untagged_posts, -> { joins(:categorizations).left_joins(:taggings).where(taggings: { id: nil }) },
+        class_name: "Post", foreign_key: :author_id
+
+      def self.name
+        "Author"
+      end
+    end
+    without_posts = klass.create!(name: "Without posts")
+    only_excluded = klass.create!(name: "Only excluded posts")
+    excluded = Post.create!(title: "Excluded", body: "Tagged", author_id: only_excluded.id)
+    excluded.taggings.create!(tag: tags(:general))
+    untagged = Post.create!(title: "Untagged", body: "No comments", author_id: authors(:mary).id)
+    [excluded, untagged].each { |post| post.categorizations.create!(category: categories(:general)) }
+
+    [:untagged_posts, :categorized_untagged_posts].each do |association|
+      expected = klass.preload(association).order(:id).to_h { |author| [author.id, author.public_send(association).map(&:id).uniq.sort] }
+      loaded = klass.eager_load(association).order(:id).to_h { |author| [author.id, author.public_send(association).map(&:id).sort] }
+
+      assert_equal expected, loaded, association
+      assert_not_empty expected.values.flatten, association
+      assert_empty expected.fetch(without_posts.id), association
+      assert_empty expected.fetch(only_excluded.id), association
+    end
+  end
+
+  def test_eager_load_with_scope_filtering_on_its_own_outer_joins_nests_them_unless_they_are_materialized
+    sql = Author.eager_load(:posts_missing_comments).to_sql
+
+    if Author.lease_connection.materializes_nested_joins?
+      assert_match(/EXISTS \(SELECT 1 FROM/, sql)
+      assert_no_match(/JOIN \(/, sql)
+    else
+      assert_no_match(/EXISTS/, sql)
+      assert_match(/JOIN \(/, sql)
+    end
+
+    # An inner join is not materialized.
+    assert_match(/JOIN \(/, Author.joins(:posts_missing_comments).to_sql)
+  end
+
+  def test_through_a_scope_filtering_on_its_own_outer_join_of_the_source_matches_it_once
+    klass = Class.new(Author) do
+      has_many :posts_without_other_comments, -> { left_joins(:comments).where(comments: { type: [nil, "SpecialComment"] }) },
+        class_name: "Post", foreign_key: :author_id
+      has_many :comments_of_those_posts, through: :posts_without_other_comments, source: :comments
+      has_many :posts_without_other_special_comments, -> { left_joins(:special_comments).where(comments: { type: [nil, "SpecialComment"] }) },
+        class_name: "Post", foreign_key: :author_id
+      has_many :special_comments_of_those_posts, through: :posts_without_other_special_comments, source: :special_comments
+
+      def self.name
+        "Author"
+      end
+    end
+    author = klass.create!(name: "Two posts without comments and one with two")
+    2.times { Post.create!(title: "Without comments", body: "Body", author_id: author.id) }
+    commented = Post.create!(title: "With comments", body: "Body", author_id: author.id)
+    comments = Array.new(2) { SpecialComment.create!(body: "Special", post: commented) }
+
+    [:comments_of_those_posts, :special_comments_of_those_posts].each do |association|
+      preloaded = klass.preload(association).find(author.id).public_send(association)
+      assert_equal comments, preloaded.uniq.sort_by(&:id), association
+      assert_equal comments, klass.eager_load(association).find(author.id).public_send(association).sort_by(&:id), association
+      assert_equal [author.id] * 2, klass.where(id: author.id).joins(association).pluck(:id), association
+
+      # A row for each comment and for each post without one.
+      left_joined = klass.where(id: author.id).left_joins(association)
+      assert_equal [author.id] * 4, left_joined.pluck(:id), association
+
+      sql = left_joined.to_sql.gsub(/EXISTS (\((?:[^()]|\g<1>)*\))/, "")
+      conditions = sql.scan(/[\w"`.]+ = [\w"`.']+/)
+      assert_not_empty conditions, association
+      assert_equal conditions.uniq, conditions, association
+    end
+  end
+
   def test_loading_with_scope_comparing_own_column_with_joined_table
     expected = [categorizations(:david_welcome_general)]
 

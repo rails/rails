@@ -128,6 +128,26 @@ module ActiveRecord
         end
       end
 
+      # A subquery is not looked into, so it counts as one that may.
+      def may_reference_tables?(names)
+        predicates.any? do |node|
+          operands(node).any? do |operand|
+            case operand
+            when Arel::Attributes::Attribute
+              names.include?(operand.relation.name)
+            when String
+              names.any? { |name| WhereClause.names_table?(operand, name) }
+            else
+              !plain_value?(operand)
+            end
+          end
+        end
+      end
+
+      def self.names_table?(sql, name)
+        /(?<!\w)#{Regexp.escape(name.split(".").last)}\W?\s*\./i.match?(sql)
+      end
+
       # Splits into the predicates only on `table` and the others, such as the
       # ones on other tables or SQL strings.
       def partition_by_table(table, outer_tables = nil)

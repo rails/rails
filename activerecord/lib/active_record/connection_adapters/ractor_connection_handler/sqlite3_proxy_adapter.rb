@@ -106,6 +106,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_virtual_columns?)
         end
 
+        def materializes_nested_joins?
+          pure_remote_dispatch(:materializes_nested_joins?)
+        end
+
         def supports_window_functions?
           pure_remote_dispatch(:supports_window_functions?)
         end

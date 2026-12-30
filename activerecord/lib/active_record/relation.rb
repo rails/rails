@@ -1686,7 +1686,7 @@ module ActiveRecord
         referenced_tables = references_values.map(&:to_s) - [table.name.downcase]
         return false if referenced_tables.empty?
 
-        joined_tables = build_joins([]).flat_map do |join|
+        joined_tables = Associations::AliasTracker.unnest_joins(build_joins([])).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
             tables_in_string(join.string)
           else
