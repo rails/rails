@@ -1531,6 +1531,32 @@ class TransactionTest < ActiveRecord::TestCase
     assert_nil topic.id
   end
 
+  def test_keep_assigned_id_after_failed_create
+    [true, false].each do |requires_new|
+      topic = Topic.new
+      topic.define_singleton_method(:valid?) { |*| false }
+
+      Topic.transaction do
+        assert_raises(ActiveRecord::RecordInvalid) do
+          Topic.transaction(requires_new: requires_new) { topic.update!(id: 1000) }
+        end
+        raise ActiveRecord::Rollback unless requires_new
+      end
+
+      assert_predicate topic, :new_record?
+      assert_equal 1000, topic.id
+    end
+  end
+
+  def test_keep_assigned_composite_id_after_failed_create
+    book = Cpk::Book.new
+    book.define_singleton_method(:valid?) { |*| false }
+
+    assert_raises(ActiveRecord::RecordInvalid) { book.update!(id: [1000, 2000]) }
+
+    assert_equal [1000, 2000], book.id
+  end
+
   def test_restore_custom_primary_key_after_rollback
     movie = Movie.new(name: "foo")
 

@@ -1,3 +1,25 @@
+*   Keep an assigned `id` when creating a record fails.
+
+    The `id` was reset with the rest of the record state, even if the record was
+    never inserted, while the other assigned attributes were kept.
+
+    ```ruby
+    post = Post.new
+    post.update(id: 1000, title: nil) # => false
+
+    # Before
+    post.id # => nil
+
+    # After
+    post.id # => 1000
+    ```
+
+    If creating the record failed because the `id` is already taken, saving it
+    again raises `ActiveRecord::RecordNotUnique` again, instead of inserting it
+    with a generated `id`.
+
+    *Ryuta Kamizono*
+
 *   Fix counter caches of namespaced models, and of models defined after the
     `belongs_to`, being written like other attributes.
 

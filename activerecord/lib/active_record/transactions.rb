@@ -542,6 +542,7 @@ module ActiveRecord
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
       def restore_transaction_record_state
         if restore_state = @_start_transaction_state
+          inserted = !@new_record
           @new_record = restore_state[:new_record]
           @previously_new_record = restore_state[:previously_new_record]
           @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
@@ -558,7 +559,8 @@ module ActiveRecord
           @mutations_before_last_save = nil
           columns = self.class.primary_key_definition.columns
           restored_id = Array(restore_state[:id])
-          if columns.map { |col| @attributes.fetch_value(col) } != restored_id
+          # An id assigned to a record that was never inserted is an unsaved change like any other.
+          if inserted && columns.map { |col| @attributes.fetch_value(col) } != restored_id
             columns.zip(restored_id).each do |col, val|
               @attributes.write_from_user(col, val)
             end
