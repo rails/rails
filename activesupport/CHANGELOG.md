@@ -1,3 +1,9 @@
+*   Honor `exclude_end?` in `Range#to_fs(:db)`.
+
+    Exclusive ranges were formatted with inclusive `BETWEEN` / `<=` bounds.
+    Exclusive ends now use `>= ... AND < ...` or `< ...`.
+
+    *Said Kaldybaev*
 *   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
 
     *Rafael Mendonça França*
