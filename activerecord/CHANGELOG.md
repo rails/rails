@@ -1,3 +1,23 @@
+*   Leave unreferenced joins out of `IN` subqueries on relations with
+    `eager_load`.
+
+    ```ruby
+    Comment.where(post_id: Post.eager_load(:author).where(published: true))
+    ```
+
+    ```sql
+    -- Before
+    SELECT comments.* FROM comments WHERE comments.post_id IN (
+      SELECT posts.id FROM posts LEFT OUTER JOIN authors ON ... WHERE posts.published = TRUE
+    )
+    -- After
+    SELECT comments.* FROM comments WHERE comments.post_id IN (
+      SELECT posts.id FROM posts WHERE posts.published = TRUE
+    )
+    ```
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `update_all` and `delete_all` on relations
     with `eager_load`.
 
