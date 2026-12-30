@@ -383,6 +383,43 @@ class FinderTest < ActiveRecord::TestCase
     assert_not posts.offset(groups).exists?
   end
 
+  def test_exists_with_eager_load_leaves_out_unreferenced_joins
+    assert_queries_count(1) do
+      assert_no_queries_match(/JOIN|DISTINCT/i) do
+        assert_predicate Post.eager_load(:comments).where(author_id: 1).order("comments.body"), :exists?
+      end
+    end
+  end
+
+  def test_exists_with_offset_and_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).order("comments.body")
+
+    assert_no_queries_match(/JOIN|DISTINCT/i) do
+      assert_predicate posts.offset(10), :exists?
+      assert_not posts.offset(11).exists?
+      assert_not posts.offset(10).exists?(author_id: 0)
+    end
+  end
+
+  def test_exists_with_eager_load_keeps_joins_that_conditions_refer_to
+    posts = Post.eager_load(:comments)
+    count = Comment.distinct.count(:post_id)
+
+    assert_queries_match(/LEFT OUTER JOIN/i, count: 5) do
+      assert_predicate posts.where.not(comments: { id: nil }).offset(count - 1), :exists?
+      assert_not posts.where.not(comments: { id: nil }).offset(count).exists?
+      assert posts.offset(count - 1).exists?(["comments.id IS NOT NULL"])
+      assert_not posts.offset(count).exists?(["comments.id IS NOT NULL"])
+      assert_not posts.exists?(comments: { id: 0 })
+    end
+  end
+
+  def test_exists_with_eager_load_keeps_inner_joins
+    assert_queries_match(/INNER JOIN/i, count: 1) do
+      assert_not Post.eager_load(:author).joins(:comments).where(id: Post.where.missing(:comments).select(:id)).exists?
+    end
+  end
+
   # Ensure +exists?+ runs without an error by excluding distinct value.
   # See https://github.com/rails/rails/pull/26981.
   def test_exists_with_order_and_distinct
