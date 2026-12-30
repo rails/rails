@@ -973,13 +973,23 @@ module ActionDispatch
         #
         # Routes can also be constrained to an IP or a certain range of IP addresses:
         #
-        #     constraints(ip: /192\.168\.\d+\.\d+/) do
+        #     constraints(remote_ip: /192\.168\.\d+\.\d+/) do
         #       resources :posts
         #     end
         #
         # Any user connecting from the 192.168.* range will be able to see this
         # resource, where as any user connecting outside of this range will be told
         # there is no such route.
+        #
+        # Use `remote_ip`, not `ip`, to restrict access. `remote_ip` is calculated by
+        # ActionDispatch::RemoteIp, which honors `config.action_dispatch.trusted_proxies`
+        # and has an IP spoofing check, on by default. `ip` comes from Rack, which
+        # ignores that setting and has no such check. In both cases, your proxies must
+        # strip or overwrite any forwarding headers they do not manage themselves.
+        #
+        # Set `trusted_proxies` to the addresses of your proxies. The default trusts
+        # every private address, so a client on a private network could choose its own
+        # `remote_ip`.
         #
         # ### Dynamic request matching
         #
