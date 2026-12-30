@@ -188,4 +188,50 @@ class DeleteAllTest < ActiveRecord::TestCase
     join_scope = Cpk::Order.joins(:order_agreements).where(order_agreements: { signature: agreement.signature })
     assert_equal 1, join_scope.delete_all
   end
+
+  def test_delete_all_composite_model_with_order_and_offset
+    create_order_tags
+    order_tags = Cpk::OrderTag.order(:attached_by).limit(2).offset(1)
+
+    assert_equal 2, order_tags.delete_all
+    assert_equal [[1, 1], [1, 2]], Cpk::OrderTag.order(:order_id, :tag_id).pluck(:order_id, :tag_id)
+  end
+
+  def test_delete_all_composite_model_with_joins_and_order_and_limit
+    create_order_tags
+    order_tags = Cpk::OrderTag.joins(:tag).order(:attached_by).limit(2)
+
+    assert_equal 2, order_tags.delete_all
+    assert_equal [[1, 2], [2, 1]], Cpk::OrderTag.order(:order_id, :tag_id).pluck(:order_id, :tag_id)
+  end
+
+  def test_delete_all_composite_model_with_eager_load_and_order_and_limit
+    create_order_tags
+    order_tags = Cpk::OrderTag.eager_load(:tag).where(cpk_tags: { name: ["one", "two"] }).order(:attached_by).limit(2)
+
+    assert_equal 2, order_tags.delete_all
+    assert_equal [[1, 2], [2, 1]], Cpk::OrderTag.order(:order_id, :tag_id).pluck(:order_id, :tag_id)
+  end
+
+  def test_delete_all_composite_model_with_group_and_having
+    create_order_tags
+    order_tags = Cpk::OrderTag.group(:order_id, :tag_id).having("MAX(attached_by) < 'c'")
+
+    assert_equal 2, order_tags.delete_all
+    assert_equal [[1, 2], [2, 1]], Cpk::OrderTag.order(:order_id, :tag_id).pluck(:order_id, :tag_id)
+  end
+
+  private
+    # The rows share the values of both key columns, so that comparing each
+    # column on its own would match more rows.
+    def create_order_tags
+      Cpk::Tag.insert_all!([{ id: 1, name: "one" }, { id: 2, name: "two" }])
+      Cpk::OrderTag.delete_all
+      Cpk::OrderTag.insert_all!([
+        { order_id: 1, tag_id: 1, attached_by: "a" },
+        { order_id: 2, tag_id: 2, attached_by: "b" },
+        { order_id: 2, tag_id: 1, attached_by: "c" },
+        { order_id: 1, tag_id: 2, attached_by: "d" },
+      ])
+    end
 end
