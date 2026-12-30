@@ -1007,7 +1007,7 @@ module ActiveRecord
       def _update_row_with_constraints(attribute_names, constraints)
         returning_columns = self.class.with_connection do |c|
           if c.supports_update_returning?
-            self.class._returning_columns_for_update(c)
+            self.class._returning_columns_for_update(c).select { |name| _has_attribute?(name) }
           else
             []
           end
