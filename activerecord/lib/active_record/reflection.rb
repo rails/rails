@@ -367,10 +367,14 @@ module ActiveRecord
       def keep_source_type_condition(scope, table) # :nodoc:
       end
 
-      # The condition of a `source_type:` on `table`, for a query that picks
-      # the records of a link to leave to the one around it.
       def source_type_clause(table) # :nodoc:
         Relation::WhereClause.empty
+      end
+
+      # Merging the scopes leaves one condition on the type, so the `source_type`
+      # cannot be told from the link's own condition afterwards.
+      def without_source_type # :nodoc:
+        self
       end
 
       def association_scope_cache(klass, routes, connection, &block)
@@ -1703,10 +1707,11 @@ module ActiveRecord
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
                :association_route, :association_route_for_join, :has_one?, to: :@reflection
 
-      def initialize(reflection, previous_reflection)
+      def initialize(reflection, previous_reflection, source_type: true)
         super()
         @reflection = reflection
         @previous_reflection = previous_reflection
+        @source_type = source_type
       end
 
       def join_scopes(table, predicate_builder = nil, klass = self.klass, record = nil) # :nodoc:
@@ -1714,7 +1719,8 @@ module ActiveRecord
         unless @previous_reflection.through_reflection?
           scopes += @previous_reflection.join_scopes(table, predicate_builder, klass, record)
         end
-        scopes << build_scope(table, predicate_builder, klass).instance_exec(record, &source_type_scope)
+        scopes << build_scope(table, predicate_builder, klass).instance_exec(record, &source_type_scope) if @source_type
+        scopes
       end
 
       def constraints
@@ -1755,6 +1761,10 @@ module ActiveRecord
 
       def source_type_clause(table) # :nodoc:
         build_scope(table).instance_exec(nil, &source_type_scope).where_clause
+      end
+
+      def without_source_type # :nodoc:
+        self.class.new(@reflection, @previous_reflection, source_type: false)
       end
 
       private

@@ -74,23 +74,23 @@ module ActiveRecord
               scope = reflection.join_scope(scope_table, foreign_table, foreign_klass)
             end
 
+            # A link picks its records among all of them, and the join around
+            # the subquery keeps the ones of the `source_type`.
+            source_type = nil
+            if partition && index > 0
+              type_clause = reflection.source_type_clause(table)
+              unless type_clause.empty?
+                scope = reflection.without_source_type.join_scope(scope_table, foreign_table, foreign_klass)
+                source_type = type_clause.ast
+              end
+            end
+
             # A `has_one` reads one of the records its scope orders, which the
             # subquery picks with a `LIMIT` of its own, an `offset` and all. A
             # source reads it for each record in between.
             if partition
               reader = in_between ? self.reflection.source_reflection : reflection
               scope.limit!(1) if reader.reads_one_record?
-            end
-
-            # A link picks its records among all of them, and the join around
-            # the subquery keeps the ones of the `source_type`.
-            source_type = nil
-            if partition && index > 0
-              type_clause = reflection.source_type_clause(scope_table)
-              unless type_clause.empty?
-                scope.where_clause -= type_clause
-                source_type = reflection.source_type_clause(table).ast
-              end
             end
 
             # A link of the chain reads one record of its owner's, which the
@@ -378,12 +378,8 @@ module ActiveRecord
             return if keys.empty?
 
             inner_table = reflection.klass.arel_table.alias("#{table.name}_one")
-            inner = reflection.join_scope(inner_table, foreign_table, foreign_klass)
+            inner = reflection.without_source_type.join_scope(inner_table, foreign_table, foreign_klass)
             return unless picks_one_record?(reflection, inner)
-
-            # It reads the first of them all, and the join around it keeps
-            # that one if it is of the `source_type`.
-            inner.where_clause -= reflection.source_type_clause(inner_table)
 
             # The owner's table is out of reach where this goes in a subquery
             # of its own, so the keys it is read by are taken off the row.

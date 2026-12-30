@@ -1650,6 +1650,25 @@ class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
       foreign_key: :tag_id, limits_per_record: true
     has_many :latest_taggings_posts, through: :latest_taggings, source: :taggable,
       source_type: "Post"
+
+    {
+      "Post" => "post",
+      ["Post", "Item"] => "post_or_item"
+    }.each do |types, name|
+      has_one :"latest_#{name}_tagging", -> { where(taggable_type: types).order(id: :desc) },
+        class_name: "Tagging", foreign_key: :tag_id, limits_per_record: true
+      has_many :"latest_#{name}_tagging_posts", through: :"latest_#{name}_tagging",
+        source: :taggable, source_type: "Post"
+      has_many :"latest_#{name}_taggings", -> { where(taggable_type: types).order(id: :desc).limit(2) },
+        class_name: "Tagging", foreign_key: :tag_id, limits_per_record: true
+      has_many :"latest_#{name}_taggings_posts", through: :"latest_#{name}_taggings",
+        source: :taggable, source_type: "Post"
+    end
+
+    has_one :latest_tagging_with_owner, ->(_tag) { order(id: :desc) }, class_name: "Tagging",
+      foreign_key: :tag_id, limits_per_record: true
+    has_many :latest_tagging_with_owner_posts, through: :latest_tagging_with_owner,
+      source: :taggable, source_type: "Post"
   end
 
   connection = ActiveRecord::Base.lease_connection
@@ -1679,9 +1698,37 @@ class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
 
       assert_source_type_applied_last expected, :latest_taggings_posts
     end
+
+    def test_a_link_keeps_its_own_condition_on_the_type_of_the_source
+      first, second, third = posts(:welcome, :thinking, :authorless).map(&:id)
+      TypedTag.where.not(id: create_tag("Post" => first).id).delete_all
+      create_tag({ "Post" => first }, { "Post" => second }, { "Post" => third }, { "Item" => 1 }, { "Other" => 1 })
+
+      assert_source_type_applied_last [[first], [third]], :latest_post_tagging_posts
+      assert_source_type_applied_last [[first], [second, third].sort], :latest_post_taggings_posts
+      assert_source_type_applied_last [[first], []], :latest_post_or_item_tagging_posts
+      assert_source_type_applied_last [[first], [third]], :latest_post_or_item_taggings_posts
+    end
+
+    def test_a_has_one_link_whose_scope_takes_the_owner_is_read_before_the_source_type_is_applied
+      post_id = posts(:welcome).id
+      TypedTag.where.not(id: create_tag("Post" => post_id).id).delete_all
+      create_tag({ "Post" => post_id }, { "Item" => 1 })
+
+      assert_source_type_applied_last [[post_id], []], :latest_tagging_with_owner_posts
+    end
   end
 
   private
+    def create_tag(*taggables)
+      TypedTag.create!(name: "typed").tap do |tag|
+        taggables.each do |taggable|
+          type, id = taggable.first
+          Tagging.insert!({ tag_id: tag.id, taggable_type: type, taggable_id: id })
+        end
+      end
+    end
+
     # A join reads a record once, however many of the link's records lead to it.
     def assert_source_type_applied_last(expected, name)
       assert_equal expected, TypedTag.order(:id).map { |tag| tag.public_send(name).map(&:id).uniq.sort }

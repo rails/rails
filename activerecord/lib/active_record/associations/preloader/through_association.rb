@@ -224,14 +224,15 @@ module ActiveRecord
           end
 
           # Whether the query that loads the records in between picks them: a
-          # limit does, and so does the order of a `has_one`.
+          # limit does, and so does the order of a `has_one`, which a scope that
+          # takes an argument is assumed to have.
           def picks_records_in_between?
             return false if through_scope_filters_source? || !limits_records_in_between?
             return true if through_reflection.limits_own_records?
 
             link_scope = through_reflection.klass_join_scope(through_reflection.klass.arel_table)
             if link = through_reflection.scope
-              return false unless link.arity == 0
+              return true unless link.arity == 0
               link_scope = through_reflection.scope_for(link_scope)
             end
             !link_scope.effective_order_values.empty?
