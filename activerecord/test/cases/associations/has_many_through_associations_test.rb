@@ -809,6 +809,29 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal 1, post.tags_count
   end
 
+  def test_removing_from_new_owner_with_counter_cache_incremented_in_memory
+    author = authors(:david)
+
+    [true, false].each do |partial_inserts|
+      Category.with(partial_inserts: partial_inserts) do
+        [
+          -> (category) { category.authors.clear },
+          -> (category) { category.authors.delete(author) },
+          -> (category) { category.authors = [] },
+        ].each do |remove|
+          category = CategoryWithThroughCounterCache.new(name: "New", authors: [author])
+          assert_equal 1, category.categorizations_count
+
+          remove.call(category)
+          category.save!
+
+          assert_empty category.reload.authors
+          assert_equal 0, category.categorizations_count.to_i
+        end
+      end
+    end
+  end
+
   def test_does_not_update_source_counter_cache_on_removing_from_new_owner
     category = categories(:general)
     Category.reset_counters(category.id, :categorizations)
