@@ -34,6 +34,44 @@ class UpdateAllTest < ActiveRecord::TestCase
     after_update { |topic| topic.class.topic_count = topic.class.count }
   end
 
+  def test_update_all_with_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).where(author_id: 1)
+    count = Post.where(author_id: 1).count
+
+    assert_queries_match(/\AUPDATE((?!JOIN).)*\z/, count: 1) do
+      assert_equal count, posts.update_all(title: "Updated")
+    end
+    assert_equal count, Post.where(title: "Updated").count
+  end
+
+  def test_update_all_with_eager_load_and_limit
+    ids = Post.order(:id).limit(3).ids
+
+    assert_equal 3, Post.eager_load(:comments).order(:id).limit(3).update_all(title: "Updated")
+    assert_equal ids, Post.where(title: "Updated").order(:id).ids
+  end
+
+  def test_update_all_with_eager_load_keeps_joins_that_conditions_refer_to
+    ids = Comment.where(id: 1..4).distinct.pluck(:post_id).sort
+
+    Post.eager_load(:comments).where(comments: { id: 1..4 }).update_all(title: "Updated")
+
+    assert_equal ids, Post.where(title: "Updated").order(:id).ids
+  end
+
+  def test_update_all_with_eager_load_keeps_joins_that_updates_refer_to
+    comment = Comment.create!(post: Post.create!(title: "Title", body: "Body"), body: "From the comment")
+    posts = Post.eager_load(:comments).where(id: comment.post_id)
+    column = Comment.arel_table[:body]
+
+    ["title = comments.body", { title: column }, { title: Arel.sql("comments.body") }].each do |updates|
+      Post.where(id: comment.post_id).update_all(title: "Title")
+      posts.update_all(updates)
+
+      assert_equal "From the comment", Post.find(comment.post_id).title
+    end
+  end
+
   def test_update_all_with_scope
     tag = Tag.first
     Post.tagged_with(tag.id).update_all(title: "rofl")

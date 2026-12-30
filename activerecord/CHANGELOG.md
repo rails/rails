@@ -1,3 +1,24 @@
+*   Leave unreferenced joins out of `update_all` and `delete_all` on relations
+    with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).where(author_id: 1).delete_all
+    ```
+
+    ```sql
+    -- Before
+    DELETE FROM posts WHERE posts.id IN (
+      SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.author_id = 1
+    )
+    -- After
+    DELETE FROM posts WHERE posts.author_id = 1
+    ```
+
+    `update_all` keeps the joins if the updates have SQL, as it can refer to the
+    joined tables.
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `maximum` and `minimum` on relations with
     `eager_load` or `includes`.
 
