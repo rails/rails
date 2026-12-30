@@ -34,11 +34,15 @@ module ActiveRecord
         record
       end
 
-      # Records found in memory aren't kept in `@target`, since autosave would
-      # build a second through record for each of them.
       def records
         super
-        return target unless target_in_memory?
+        records_in_memory
+      end
+
+      # Records found in memory aren't kept in `@target`, since autosave would
+      # build a second through record for each of them.
+      def records_in_memory
+        return super unless target_in_memory?
 
         records = difference(find_target_in_memory, target)
         return target if records.empty?
@@ -55,15 +59,17 @@ module ActiveRecord
       end
 
       def size
-        target_in_memory? ? records.size : super
+        target_in_memory? ? records_in_memory.size : super
       end
 
       def include?(record)
-        target_in_memory? ? records.include?(record) : super
+        target_in_memory? ? records_in_memory.include?(record) : super
       end
 
       def ids_reader
-        target_in_memory? ? records.pluck(*reflection.association_primary_key) : super
+        return super unless target_in_memory?
+
+        (target.empty? ? records_in_memory : records).pluck(*reflection.association_primary_key)
       end
 
       private
@@ -101,6 +107,12 @@ module ActiveRecord
         end
 
         def read_records(association)
+          # Loading an association of a new record would hide rows inserted after the save.
+          if association.null_scope?
+            return association.records_in_memory if association.reflection.collection?
+            return association.target if association.instance_of?(HasOneAssociation)
+          end
+
           association.reflection.collection? ? association.records : association.load_target
         end
 

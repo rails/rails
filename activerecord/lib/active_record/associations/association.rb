@@ -257,6 +257,10 @@ module ActiveRecord
         false
       end
 
+      def null_scope?
+        owner.new_record? && !foreign_key_present?
+      end
+
       private
         # Reader and writer methods call this so that consistent errors are presented
         # when the association target class does not exist.

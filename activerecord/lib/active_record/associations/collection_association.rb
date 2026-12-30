@@ -279,6 +279,11 @@ module ActiveRecord
         load_target
       end
 
+      # Like #records for a new owner, without marking the association as loaded.
+      def records_in_memory
+        target
+      end
+
       def add_to_target(record, skip_callbacks: false, replace: false, &block)
         replace_on_target(record, skip_callbacks, replace: replace || association_scope.distinct_value, &block)
       end
@@ -301,10 +306,6 @@ module ActiveRecord
         scope.none! if null_scope?
         scope.fallback_order!(options[:fallback_order]) if options[:fallback_order].present?
         scope
-      end
-
-      def null_scope?
-        owner.new_record? && !foreign_key_present?
       end
 
       def find_from_target?
