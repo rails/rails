@@ -799,6 +799,16 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_replacing_built_records_of_new_owner_with_counter_cache
+    post = Post.new(title: "Tagged", body: "Body")
+    post.taggings.build(tag: tags(:general))
+    post.tags = [tags(:misc)]
+    post.save!
+
+    assert_equal [tags(:misc)], post.reload.tags
+    assert_equal 1, post.tags_count
+  end
+
   def test_does_not_update_source_counter_cache_on_removing_from_new_owner
     category = categories(:general)
     Category.reset_counters(category.id, :categorizations)

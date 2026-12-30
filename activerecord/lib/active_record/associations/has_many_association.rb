@@ -100,7 +100,10 @@ module ActiveRecord
 
         def update_counter(difference, reflection = reflection())
           if reflection.has_cached_counter?
-            owner.increment!(reflection.counter_cache_column, difference)
+            counter = reflection.counter_cache_column
+            return if difference.zero? && owner.new_record? && owner.read_attr(counter).to_i.zero?
+
+            owner.increment!(counter, difference)
           end
         end
 
