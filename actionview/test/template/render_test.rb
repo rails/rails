@@ -467,8 +467,9 @@ module RenderTestCases
     end
 
     assert_deprecated "without options", ActionView.deprecator do
-      @view.render renderable
+      @view.render renderable, name: "Renderable"
     end
+    assert_not_deprecated(ActionView.deprecator) { @view.render renderable }
   end
 
   def test_render_renderable_object_with_block_without_options_deprecated
@@ -477,7 +478,28 @@ module RenderTestCases
     end
 
     assert_deprecated "without options", ActionView.deprecator do
-      @view.render renderable
+      @view.render renderable, name: "Renderable"
+    end
+    assert_not_deprecated(ActionView.deprecator) { @view.render renderable }
+  end
+
+  def test_render_renderable_object_delegating_to_render_in_without_options
+    renderable = Object.new
+    def renderable.render_in(view_context)
+      "Hello, World!"
+    end
+
+    assert_equal "Hello, World!", @view.render(SimpleDelegator.new(renderable))
+  end
+
+  def test_render_renderable_object_without_options_raising_argument_error
+    renderable = Object.new
+    def renderable.render_in(view_context)
+      raise ArgumentError, "from render_in"
+    end
+
+    assert_not_deprecated(ActionView.deprecator) do
+      assert_raises(ArgumentError, match: "from render_in") { @view.render renderable }
     end
   end
 

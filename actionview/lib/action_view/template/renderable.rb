@@ -18,11 +18,12 @@ module ActionView
       private_constant :KERNEL_METHOD
 
       def render(context, locals)
-        @renderable.render_in(context, locals: locals, &@block)
+        options = locals.blank? ? {} : { locals: locals }
+        @renderable.render_in(context, **options, &@block)
       rescue ArgumentError
         render_in_method = KERNEL_METHOD.bind_call(@renderable, :render_in)
 
-        if render_in_method.arity == 1
+        if options.any? && render_in_method.arity == 1
           ActionView.deprecator.warn <<~WARN
             Action View support for #render_in without options is deprecated.
 
