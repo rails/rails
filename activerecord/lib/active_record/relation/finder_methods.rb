@@ -678,15 +678,19 @@ module ActiveRecord
       end
 
       # An `IN` subquery loads nothing from the joined tables, so unless it refers
-      # to them, it can have the limit itself.
-      def limited_relation_without_joins
-        return unless has_limit_or_offset? && distinct_on_values.empty? &&
-          group_values.empty? && selects_only_own_columns?
+      # to them, it can do without them, and have the limit itself.
+      def subquery_without_joins
+        return unless distinct_on_values.empty? && group_values.empty? && selects_only_own_columns?
 
         join_dependency = construct_join_dependency(
           eager_load_values | includes_values, Arel::Nodes::OuterJoin
         )
-        except(:includes, :eager_load, :preload).joins!(join_dependency).without_removable_joins
+        relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
+
+        # Without a limit, the order doesn't change which records there are.
+        relation.order_values = relation.fallback_order_values = [] unless has_limit_or_offset?
+
+        relation.without_removable_joins
       end
 
       def selects_only_own_columns?

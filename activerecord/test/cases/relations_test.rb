@@ -302,6 +302,42 @@ class RelationTest < ActiveRecord::TestCase
     assert_empty Comment.where(id: ids)
   end
 
+  def test_subquery_with_eager_loading_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).where(author_id: 1)
+    ids = Post.where(author_id: 1).ids.sort
+
+    [
+      posts,
+      posts.select(:id).distinct,
+      posts.order(:title),
+      posts.order("comments.id"),
+      Post.includes(:comments).references(:comments).where(author_id: 1),
+    ].each do |subquery|
+      queries = capture_sql { assert_equal ids, Post.where(id: subquery).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/JOIN/, queries.first)
+      assert_equal Post.where.not(id: ids).ids.sort, Post.where.not(id: subquery).ids.sort
+    end
+  end
+
+  def test_subquery_with_eager_loading_keeps_joins_that_it_refers_to
+    posts = Post.eager_load(:comments)
+    ids = Comment.distinct.pluck(:post_id).sort
+
+    [
+      posts.where("comments.id > 0"),
+      posts.where.not(comments: { id: nil }),
+      posts.select("comments.post_id"),
+      Post.eager_load(:author).joins(:comments),
+    ].each do |subquery|
+      queries = capture_sql { assert_equal ids, Post.where(id: subquery).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_match(/JOIN/, queries.first)
+    end
+  end
+
   def test_subquery_with_limited_eager_loading_does_not_read_the_ids_first
     limited = Post.eager_load(:comments, :taggings).where(author_id: 1).order(id: :desc)
     expected = Post.where(author_id: 1).order(id: :desc)
