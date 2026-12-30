@@ -59,9 +59,9 @@ class TestReleaser < Minitest::Test
     assert_equal "pre", releaser.npm_tag
   end
 
-  def test_npm_tag_returns_the_latest_tag_for_a_pre_release
+  def test_npm_tag_returns_the_stable_branch_tag_for_a_release
     releaser = Releaser.new(__dir__, "2.0.0")
-    assert_equal "latest", releaser.npm_tag
+    assert_equal "8-0-stable", releaser.npm_tag
   end
 
   def test_npm_version_transforms_version_with_rc_to_npm_format
