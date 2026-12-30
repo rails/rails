@@ -222,6 +222,15 @@ module ActiveRecord
       end
     end
 
+    def initialize_dup(other) # :nodoc:
+      super
+
+      # The copy has no associated records yet, so reset their counters.
+      self.class._counter_cache_columns.each do |name|
+        @attributes[name] = self.class._default_attributes[name].deep_dup if @attributes.key?(name)
+      end
+    end
+
     private
       def _create_record(attribute_names = self.attribute_names)
         id = super

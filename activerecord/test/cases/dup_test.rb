@@ -156,6 +156,9 @@ module ActiveRecord
       # clear topic timestamp values
       topic.send(:clear_timestamp_attributes)
 
+      # duped has no counter cache values
+      topic.replies_count = 0
+
       assert_equal topic.changes, duped.changes
     end
 
