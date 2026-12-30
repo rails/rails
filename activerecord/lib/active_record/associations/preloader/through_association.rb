@@ -226,8 +226,11 @@ module ActiveRecord
             # owners of those, which this chain cannot reach back to.
             return false if through_reflection.through_reflection?
 
-            through_reflection.limits_own_records? ||
-              (through_reflection.limits_per_record? && through_reflection.reads_one_record?)
+            return false unless through_reflection.limits_per_record?
+
+            # A scope that takes the owner is loaded for each of them.
+            through_reflection.reads_one_record? || through_reflection.scope&.arity&.nonzero? ||
+              through_reflection.limits_own_records?
           end
 
           # Whether the query that loads the records in between picks them: a

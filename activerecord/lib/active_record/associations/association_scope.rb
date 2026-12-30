@@ -274,7 +274,7 @@ module ActiveRecord
         # The records the chain's last link reads for the owner, read by a
         # query of its own: the join around it stands for every record it has.
         def match_limited_records(scope, reflection, owner)
-          return scope unless reflection.limits_own_records?
+          return scope unless reflection.limits_own_records?(owner: owner)
 
           keys = reflection.key_columns
           return scope if keys.empty?

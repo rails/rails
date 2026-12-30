@@ -513,14 +513,14 @@ module ActiveRecord
 
       # Whether the scope picks the records this reads for each owner of its
       # own, which a chain reading through it reaches no further than.
-      def limits_own_records?(klass = nil)
+      def limits_own_records?(klass = nil, owner: nil)
         return false unless limits_per_record?
         # One that takes the owner reads a different limit for each of them.
-        return false unless scope && scope.arity == 0
+        return false unless scope && (scope.arity == 0 || owner)
 
         # Read after the guards: a polymorphic one has no class to read here.
         klass ||= self.klass
-        scope_for(klass.unscoped).has_limit_or_offset?
+        scope_for(klass.unscoped, owner).has_limit_or_offset?
       end
 
       # Whether the source association picks the records it reads for each

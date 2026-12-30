@@ -373,7 +373,7 @@ module ActiveRecord
                 # An order picks the one record of the chain it reads for the owner.
                 :own
               end
-            elsif index == length - 1 && link.limits_own_records?
+            elsif index == length - 1 && link.limits_per_record?
               :own
             end
           end

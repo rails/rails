@@ -2399,9 +2399,11 @@ class AssociationScopeLimitThroughLimitedLinkTest < ActiveRecord::TestCase
       has_many :later_posts, -> { order(:id).offset(1) }
       has_one :last_post, -> { order(id: :desc) }
       has_one :second_last_post, -> { order(id: :desc).offset(1) }
+      has_many :last_posts_with_owner, ->(_author) { order(id: :desc).limit(2) }
+      has_many :last_posts_by_owner, ->(author) { order(id: :desc).limit(author.name.size) }
     end
 
-    [:last_posts, :later_posts, :last_post, :second_last_post].each do |link|
+    [:last_posts, :later_posts, :last_post, :second_last_post, :last_posts_with_owner, :last_posts_by_owner].each do |link|
       has_many :"#{link}_comments", through: link, source: :comments
       has_many :"#{link}_first_comments", -> { order(:id).limit(3) }, through: link,
         source: :comments, limits_per_record: true
@@ -2413,8 +2415,8 @@ class AssociationScopeLimitThroughLimitedLinkTest < ActiveRecord::TestCase
   end
 
   setup do
-    @authors = [[2, 2, 2], [1, 0, 3], [4], []].map do |counts|
-      Author.create!(name: "An author").tap do |author|
+    @authors = { "ab" => [2, 2, 2], "c" => [1, 0, 3], "de" => [4], "f" => [] }.map do |name, counts|
+      Author.create!(name: name).tap do |author|
         counts.each do |count|
           post = Post.create!(author_id: author.id, title: "A post", body: "A body")
           comments = Array.new(count) { Comment.create!(post_id: post.id, body: "A comment") }
@@ -2428,7 +2430,19 @@ class AssociationScopeLimitThroughLimitedLinkTest < ActiveRecord::TestCase
 
   if connection.supports_window_functions? ||
     connection.supports_lateral_joins? && connection.supports_values_table?
-    [:last_posts, :later_posts, :last_post, :second_last_post].each do |link|
+    def test_a_limit_of_a_link_whose_scope_takes_the_owner
+      assert_reads(:last_posts_with_owner_comments) { |author| comment_ids(author, :last_posts_with_owner) }
+    end
+
+    # A join has no owner to read the limit of.
+    def test_a_limit_that_a_link_reads_off_the_owner
+      assert_reads(:last_posts_by_owner_comments, eager_load: false) { |author| comment_ids(author, :last_posts_by_owner) }
+      assert_reads(:last_posts_by_owner_first_comments, eager_load: false) do |author|
+        comment_ids(author, :last_posts_by_owner).first(3)
+      end
+    end
+
+    [:last_posts, :later_posts, :last_post, :second_last_post, :last_posts_with_owner].each do |link|
       define_method(:"test_a_limit_through_#{link}_picks_among_the_records_the_link_leads_to") do
         assert_reads(:"#{link}_first_comments") { |author| comment_ids(author, link).first(3) }
         assert_reads(:"#{link}_later_comments") { |author| comment_ids(author, link).drop(1) }
@@ -2447,7 +2461,7 @@ class AssociationScopeLimitThroughLimitedLinkTest < ActiveRecord::TestCase
       Array(author.public_send(link)).flat_map { |post| post.comments.ids }.sort
     end
 
-    def assert_reads(name, &block)
+    def assert_reads(name, eager_load: true, &block)
       authors = Author.where(id: @authors).order(:id)
       expected = authors.map(&block)
       assert_predicate expected.flatten, :any?
@@ -2461,7 +2475,7 @@ class AssociationScopeLimitThroughLimitedLinkTest < ActiveRecord::TestCase
       laterals.each do |lateral|
         connection.stub(:supports_lateral_joins?, lateral) do
           assert_equal expected, read.(authors.preload(name)), "preload, lateral: #{lateral}"
-          assert_equal expected, read.(authors.eager_load(name)), "eager_load, lateral: #{lateral}"
+          assert_equal expected, read.(authors.eager_load(name)), "eager_load, lateral: #{lateral}" if eager_load
         end
       end
     end
