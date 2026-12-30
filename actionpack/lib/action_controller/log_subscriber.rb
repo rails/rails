@@ -88,22 +88,22 @@ module ActionController
     event_log_level :unpermitted_parameters, :debug
 
     def csrf_token_fallback(event)
-      warn do
+      warn_on_csrf_failure(event) do
         payload = event[:payload]
         "Falling back to CSRF token verification for #{payload[:controller]}##{payload[:action]}"
       end
     end
-    event_log_level :csrf_token_fallback, :warn, if: -> { ActionController::Base.log_warning_on_csrf_failure }
+    event_log_level :csrf_token_fallback, :warn
 
     def csrf_request_blocked(event)
-      warn { event[:payload][:message] }
+      warn_on_csrf_failure(event) { event[:payload][:message] }
     end
-    event_log_level :csrf_request_blocked, :warn, if: -> { ActionController::Base.log_warning_on_csrf_failure }
+    event_log_level :csrf_request_blocked, :warn
 
     def csrf_javascript_blocked(event)
-      warn { event[:payload][:message] }
+      warn_on_csrf_failure(event) { event[:payload][:message] }
     end
-    event_log_level :csrf_javascript_blocked, :warn, if: -> { ActionController::Base.log_warning_on_csrf_failure }
+    event_log_level :csrf_javascript_blocked, :warn
 
     def fragment_cache(event)
       key        = event[:payload][:key]
@@ -118,6 +118,12 @@ module ActionController
     end
 
     private
+      def warn_on_csrf_failure(event, &)
+        if event[:payload].fetch(:log_warning_on_csrf_failure) { ActionController::Base.log_warning_on_csrf_failure }
+          warn(&)
+        end
+      end
+
       def redirect_source_location
         backtrace_cleaner.first_clean_frame
       end

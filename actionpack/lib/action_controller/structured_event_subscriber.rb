@@ -118,6 +118,7 @@ module ActionController
         controller: payload[:controller],
         action: payload[:action],
         sec_fetch_site: payload[:sec_fetch_site],
+        log_warning_on_csrf_failure: payload[:log_warning_on_csrf_failure],
         message: payload[:message]
     end
 
