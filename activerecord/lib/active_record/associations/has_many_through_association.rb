@@ -162,6 +162,23 @@ module ActiveRecord
           attributes.except!(*except_keys)
         end
 
+        # `IN` lists aren't attributes for a new join record, but they still restrict
+        # which join records to delete.
+        def through_scope_in_lists(through_records)
+          table_name = through_association.reflection.klass.table_name
+          # In a self-join, the conditions are on the target.
+          return Relation::WhereClause.empty if table_name == klass.table_name
+
+          # A list applied before the through association picks its own records for
+          # each owner could make it pick a different one.
+          if through_records.has_limit_or_offset? &&
+              !through_reflection.belongs_to? && through_reflection.limits_per_record?
+            return Relation::WhereClause.empty
+          end
+
+          (through_scope || scope).where_clause.in_lists(table_name)
+        end
+
         def save_through_record(record)
           association = build_through_record(record)
           if association.changed?
@@ -233,6 +250,7 @@ module ActiveRecord
             scope.where! construct_join_attributes(*records, query: true)
           end
           scope = scope.where(through_scope_attributes)
+          scope.where_clause += through_scope_in_lists(scope)
 
           case method
           when :destroy

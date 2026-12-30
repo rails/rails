@@ -954,6 +954,25 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     has_many :skimming_readers, -> { where(skimmer: [true, false]) }, class_name: "::Reader", foreign_key: :post_id
     has_many :skimming_people, through: :skimming_readers, source: :person, class_name: "::Person"
+
+    has_many :readers, class_name: "::Reader", foreign_key: :post_id
+    has_many :people_with_skimmer_set, -> { where(readers: { skimmer: [true, false] }) }, through: :readers, source: :person
+
+    has_many :second_readers, -> { order(:id).offset(1).limit(1) }, class_name: "::Reader", foreign_key: :post_id, limits_per_record: true
+    has_many :second_people_with_skimmer_set, -> { where(readers: { skimmer: [true, false] }) }, through: :second_readers, source: :person
+
+    has_many :offset_readers, -> { order(:id).offset(1).limit(1) }, class_name: "::Reader", foreign_key: :post_id, limits_per_record: false
+    has_many :offset_people_with_skimmer_set, -> { where(readers: { skimmer: [true, false] }) }, through: :offset_readers, source: :person
+
+    has_many :skimmers, -> { where(::Reader.arel_table[:skimmer].eq(true).and(::Reader.arel_table[:skimmer])) }, through: :readers, source: :person
+  end
+
+  class ArrayWherePerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    belongs_to :number1_fan, class_name: name
+    has_many :agents, class_name: name, foreign_key: :primary_contact_id
+    has_many :fans_with_gender, -> { where(gender: ["M", "F"]) }, through: :agents, source: :number1_fan
   end
 
   def test_through_record_does_not_receive_array_where_values_from_through_scope
@@ -964,6 +983,63 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     reader = Reader.where(post_id: post.id, person_id: person.id).last
     assert_not_nil reader
     assert_equal false, reader.skimmer
+  end
+
+  def test_delete_keeps_through_records_outside_array_where_values
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    post.readers.create!(person: person, skimmer: true)
+    other_reader = post.readers.create!(person: person, skimmer: nil)
+
+    post.people_with_skimmer_set.delete(person)
+
+    assert_equal [other_reader], post.readers.reload
+  end
+
+  def test_delete_with_array_where_values_through_an_offset
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    first_reader = post.readers.create!(person: person, skimmer: nil)
+    post.readers.create!(person: person, skimmer: true)
+
+    assert_equal [person], post.second_people_with_skimmer_set
+    post.second_people_with_skimmer_set.delete(person)
+
+    assert_equal [first_reader], post.readers.reload
+  end
+
+  def test_delete_with_array_where_values_through_an_offset_not_per_record
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    post.readers.create!(person: person, skimmer: true)
+    other_reader = post.readers.create!(person: person, skimmer: nil)
+
+    post.offset_people_with_skimmer_set.delete(person)
+
+    assert_includes post.readers.reload, other_reader
+  end
+
+  def test_delete_with_array_where_values_on_the_target_of_a_self_join
+    person = ArrayWherePerson.create!(first_name: "person")
+    fan = ArrayWherePerson.create!(first_name: "fan", gender: "F")
+    agent = person.agents.create!(first_name: "agent", number1_fan: fan)
+
+    assert_equal [fan], person.fans_with_gender
+    person.fans_with_gender.delete(fan)
+
+    assert_not ArrayWherePerson.exists?(agent.id)
+    assert ArrayWherePerson.exists?(fan.id)
+  end
+
+  def test_delete_with_an_attribute_as_a_condition_in_the_scope
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    post.readers.create!(person: person, skimmer: true)
+    other_reader = post.readers.create!(person: person, skimmer: false)
+
+    post.skimmers.delete(person)
+
+    assert_equal [other_reader], post.readers.reload
   end
 
   def test_associate_with_create_and_no_options

@@ -66,6 +66,14 @@ module ActiveRecord
         end
       end
 
+      def in_lists(table_name)
+        lists = equalities(predicates, false).select do |node|
+          node.left.try(:relation)&.name == table_name &&
+            Array === node.right && node.right.all? { |value| plain_value?(value) }
+        end
+        WhereClause.new(lists)
+      end
+
       def ast
         if predicates.size == 1 && (node = predicates.first) && !node.eql?("")
           wrap_sql_literal(node)
@@ -290,7 +298,7 @@ module ActiveRecord
         end
 
         def equality_node?(node)
-          !node.is_a?(String) && node.equality?
+          !node.is_a?(String) && node.respond_to?(:equality?) && node.equality?
         end
 
         def invert_predicate(node)
