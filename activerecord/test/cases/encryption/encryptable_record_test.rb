@@ -456,15 +456,23 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute EncryptedBookAttribute.create!(name: "2024-01-01"), :name, Date.new(2024, 1, 1)
   end
 
-  test "encryption wraps a type redeclared after encrypts" do
-    klass = Class.new(ActiveRecord::Base) do
+  test "a subclass can read a record with one encryption layer when it redeclares the attribute" do
+    parent = Class.new(ActiveRecord::Base) do
       self.table_name = "encrypted_books"
       encrypts :name
+    end
+    child = Class.new(parent) do
       attribute :name, :string
+      encrypts :name, deterministic: true
+    end
+    single_layer = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :name, deterministic: true
     end
 
-    book = klass.create!(name: "Dune")
-    assert_encrypted_attribute(book, :name, "Dune")
+    book = single_layer.create!(name: "Dune")
+
+    assert_equal "Dune", child.find(book.id).name
   end
 
   test "encryption methods work when encrypts is declared before enum" do

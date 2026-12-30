@@ -120,14 +120,6 @@
 
     *Miles McGuire*
 
-*   Keep encryption on an attribute whose type is declared after `encrypts`.
-
-    `attribute :name, :string` after `encrypts :name` replaced the encrypted
-    type, so the attribute was stored in plaintext. The new type now goes
-    under the encryption.
-
-    *Rafael Mendonça França*
-
 *   Fix a pinned connection staying connected when an interrupt such as
     `Timeout.timeout` or `Thread#raise` lands while it is thrown away.
 
@@ -277,17 +269,6 @@
     of those blocks did not undo them.
 
     *Rafael Mendonça França*
-
-*   Save nested autosave changes of records added to an autosave `has_and_belongs_to_many`
-    or `has_many :through` collection.
-
-    An existing record without changes of its own lost the changes of its autosave
-    associations when it was added to such a collection of a new record. They are now
-    saved with the owner.
-
-    Fixes #32476.
-
-    *Édipo Féderle* and *Rafael Mendonça França*
 
 *   Keep the enclosing `prevent_writes` when `connected_to` or `connected_to_all_shards`
     swaps only the shard.

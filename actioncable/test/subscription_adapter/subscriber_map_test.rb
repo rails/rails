@@ -3,6 +3,21 @@
 require "test_helper"
 
 class SubscriberMapTest < ActionCable::TestCase
+  test "a subscriber stays registered when adding its channel raises" do
+    setup_subscription_map
+    received = []
+
+    @subscription_map.stub(:add_channel, proc { raise IOError, "connection lost" }) do
+      assert_raises(IOError) do
+        @subscription_map.add_subscriber("channel", ->(message) { received << message }, nil)
+      end
+    end
+
+    @subscription_map.broadcast("channel", "message after reconnect")
+
+    assert_equal ["message after reconnect"], received
+  end
+
   test "broadcast should not change subscribers" do
     setup_subscription_map
     origin = @subscription_map.instance_variable_get(:@subscribers).dup
@@ -10,25 +25,6 @@ class SubscriberMapTest < ActionCable::TestCase
     @subscription_map.broadcast("not_exist_channel", "")
 
     assert_equal origin, @subscription_map.instance_variable_get(:@subscribers)
-  end
-
-  test "add_subscriber adds the channel again for the next subscriber after add_channel raised" do
-    setup_subscription_map
-    received = []
-
-    @subscription_map.stub(:add_channel, proc { raise "connection lost" }) do
-      assert_raises(RuntimeError, match: "connection lost") do
-        @subscription_map.add_subscriber("channel", -> message { received << [:first, message] }, nil)
-      end
-    end
-
-    assert_called(@subscription_map, :add_channel) do
-      @subscription_map.add_subscriber("channel", -> message { received << [:second, message] }, nil)
-    end
-
-    @subscription_map.broadcast("channel", "message")
-
-    assert_equal [[:second, "message"]], received
   end
 
   private

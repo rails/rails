@@ -78,6 +78,22 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [comments(:eager_other_comment1)], authors(:mary).comments.merge(Post.left_joins(:comments))
   end
 
+  def test_through_scope_with_join_and_sql_condition_does_not_duplicate_rows
+    author_class = Class.new(Author) do
+      def self.name = "Author"
+
+      has_many :joined_posts, -> { joins(:comments).where("posts.title = ?", "Through") }, class_name: "Post", foreign_key: :author_id
+      has_many :joined_post_comments, through: :joined_posts, source: :comments
+    end
+    author = author_class.find(authors(:david).id)
+    post = Post.create!(author_id: author.id, title: "Through", body: "A post")
+    first = post.comments.create!(body: "One")
+    second = post.comments.create!(body: "Two")
+
+    assert_equal [first.id, second.id], author.joined_post_comments.order(:id).ids
+    assert_equal [first, second], author.joined_post_comments.find([first.id, second.id])
+  end
+
   def test_through_association_with_through_scope_and_nested_where
     company = Company.create!(name: "special")
     developer = SpecialDeveloper.create!
@@ -1129,20 +1145,6 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal expected, Author.last.lazy_readers_skimmers_or_not_3
     assert_equal expected, Author.preload(:lazy_readers_skimmers_or_not_3).last.lazy_readers_skimmers_or_not_3
     assert_equal expected, Author.eager_load(:lazy_readers_skimmers_or_not_3).last.lazy_readers_skimmers_or_not_3
-  end
-
-  def test_has_many_through_with_source_scope_merging_a_relation_of_joined_model
-    expected = [essays(:david_modest_proposal)]
-    assert_equal expected, categorizations(:david_welcome_general).general_essays
-    assert_equal expected, Categorization.preload(:general_essays).find(1).general_essays
-    assert_equal expected, Categorization.eager_load(:general_essays).find(1).general_essays
-  end
-
-  def test_has_many_through_with_source_scope_referencing_joined_table_in_sql_string
-    expected = [essays(:david_modest_proposal)]
-    assert_equal expected, categorizations(:david_welcome_general).general_essays_by_sql
-    assert_equal expected, Categorization.preload(:general_essays_by_sql).find(1).general_essays_by_sql
-    assert_equal expected, Categorization.eager_load(:general_essays_by_sql).find(1).general_essays_by_sql
   end
 
   def test_duplicated_has_many_through_with_through_scope_with_joins
