@@ -1,3 +1,11 @@
+*   Report a `SyntaxError` raised during a request as itself.
+
+    Previously, the error reporter raised an `ArgumentError` for it, which hid
+    the syntax error in development and tests, and replaced the 500 page in
+    production.
+
+    *Thomas Klemm*
+
 *   `request.accepts` returns an empty array if the request has no `Accept` or `Content-Type` headers.
 
     Previously, it returned `[nil]`.
