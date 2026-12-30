@@ -16,16 +16,12 @@ class ActiveStorage::AnalyzeJobTest < ActiveJob::TestCase
     end
   end
 
-  test "ignores blob whose file is missing" do
+  test "raises when the blob's file is missing" do
     blob = create_file_blob(filename: "racecar.jpg")
     blob.service.delete(blob.key)
 
-    perform_enqueued_jobs do
-      assert_nothing_raised do
-        ActiveStorage::AnalyzeJob.perform_later blob
-      end
+    assert_raises(ActiveStorage::FileNotFoundError) do
+      ActiveStorage::AnalyzeJob.perform_now blob
     end
-
-    assert_not blob.reload.analyzed?
   end
 end
