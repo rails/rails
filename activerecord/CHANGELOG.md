@@ -1,3 +1,14 @@
+*   Dump only the current environment's databases in `bin/rails db:prepare`.
+
+    In development, `db:prepare` also dumped the test database, overwriting the
+    development dump when both use the same schema file. It still creates and
+    migrates the test database, but no longer dumps it.
+
+    To update a schema file used only by the test environment, run
+    `RAILS_ENV=test bin/rails db:migrate`.
+
+    *Yasuo Honda*
+
 *   Fix loading a `has_many :through` when the scope of an association it goes
     through joins the table of its source, and has a condition on that table.
 
