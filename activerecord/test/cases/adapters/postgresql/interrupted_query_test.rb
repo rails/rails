@@ -59,6 +59,29 @@ module ActiveRecord
       pool&.disconnect!
     end
 
+    def test_reap_does_not_wait_for_the_query_of_a_dead_thread_in_a_transaction
+      pool = new_pool(reaping_frequency: nil)
+      backend_pid = Queue.new
+      thread = Thread.new do
+        connection = pool.checkout
+        connection.begin_transaction
+        backend_pid << connection.select_value("SELECT pg_backend_pid()")
+        connection.execute("SELECT pg_sleep(5)")
+      end
+      pid = backend_pid.pop
+      wait_for(message: "the query never started") { query_running?(pid, "pg_sleep(5)") }
+      thread.kill.join
+
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      pool.reap
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+
+      assert_operator elapsed, :<, 1, "reap waited for the abandoned query"
+      assert_empty pool.connections
+    ensure
+      pool&.disconnect!
+    end
+
     def test_query_after_using_the_raw_connection_keeps_the_connection
       pool = new_pool(reaping_frequency: nil)
       pool.with_connection do |connection|

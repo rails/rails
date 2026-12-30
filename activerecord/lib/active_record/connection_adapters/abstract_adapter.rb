@@ -1348,17 +1348,29 @@ module ActiveRecord
         # run outside any transaction: put them back, so its next query
         # reconnects and restores them, or raises.
         #
-        # As ThreadMonitor#synchronize does, the failure is only interruptible
-        # inside the block, so no interrupt lands before they are back.
-        def keep_transactions_on_failure(restore_transactions, &block)
+        # Inherit the caller's interrupt mask while reconnecting. Defer
+        # interrupts only while putting the transactions back.
+        def keep_transactions_on_failure(restore_transactions)
           return yield unless restore_transactions && @transaction_manager.restorable?
 
           transactions = @transaction_manager
-          Thread.handle_interrupt(Object => :never) do
-            Thread.handle_interrupt(Object => :immediate, &block)
-          rescue Exception
-            @transaction_manager = transactions
-            raise
+          completed = false
+          begin
+            result = yield
+            completed = true
+            result
+          ensure
+            begin
+              unless completed
+                Thread.handle_interrupt(Object => :never) { @transaction_manager = transactions }
+              end
+            rescue Exception
+              # Interrupted before the repair was masked. The write is idempotent.
+              Thread.handle_interrupt(Object => :never) do
+                @transaction_manager = transactions unless completed
+              end
+              raise
+            end
           end
         end
 

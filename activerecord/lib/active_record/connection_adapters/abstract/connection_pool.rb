@@ -725,7 +725,8 @@ module ActiveRecord
         end
 
         stale_connections.each do |conn|
-          if conn.active?
+          # Inside a transaction, active? can wait for a query in progress.
+          if !conn.query_in_progress? && conn.active?
             conn.reset!
             checkin conn
           else
