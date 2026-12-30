@@ -1,3 +1,20 @@
+*   Don't copy counter cache columns in `dup`.
+
+    `dup` doesn't copy the associations, but the copy kept their counters, so
+    its counter was wrong once saved.
+
+    ```ruby
+    topic.replies_count # => 1
+
+    copy = topic.dup
+    copy.save!
+    copy.reload.replies.size
+    # Before: 1
+    # After:  0
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `update_all` and `delete_all` raising `NoMethodError` on MySQL for models
     with a composite primary key, for example with an `offset`, with `group` and
     `having`, or with joins and an `order`.
