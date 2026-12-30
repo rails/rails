@@ -2549,6 +2549,43 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal [readers(:michael_welcome).id], posts(:welcome).readers_with_person_ids
   end
 
+  def test_get_ids_with_eager_load_returns_each_record_once
+    [
+      -> { eager_load(:comments).order(:id) },
+      -> { eager_load(:comments).order(:id).limit(2) },
+      -> { eager_load(:comments).where.not(comments: { id: nil }).order(:id) },
+      -> { eager_load(:comments).order("comments.id DESC") },
+      -> { includes(:comments).order(:id) },
+    ].each do |scope|
+      author_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "authors"
+        def self.name; "Author"; end
+        has_many :posts, scope, foreign_key: :author_id
+      end
+
+      author = author_class.find(authors(:david).id)
+      post_ids = author_class.find(author.id).posts.load.map(&:id)
+
+      assert_equal post_ids, author.post_ids
+      assert_equal post_ids.size, author.posts.size
+      assert_not_predicate author.posts, :loaded?
+    end
+  end
+
+  def test_get_ids_with_eager_load_leaves_out_unreferenced_joins
+    author_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+      def self.name; "Author"; end
+      has_many :posts, -> { eager_load(:comments) }, foreign_key: :author_id
+    end
+    author = author_class.find(authors(:david).id)
+
+    queries = capture_sql { author.post_ids }
+
+    assert_equal 1, queries.size
+    assert_no_match(/JOIN/, queries.first)
+  end
+
   def test_get_ids_for_ordered_association
     assert_equal [companies(:another_first_firm_client).id, companies(:second_client).id, companies(:first_client).id], companies(:first_firm).clients_ordered_by_name_ids
   end

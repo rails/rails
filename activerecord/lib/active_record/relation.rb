@@ -1475,6 +1475,12 @@ module ActiveRecord
       end
     end
 
+    # Unlike #pluck, returns each record's key once, not once for each joined row.
+    def pluck_from_records(*column_names) # :nodoc:
+      relation = eager_loading? ? without_eager_load : except(:includes)
+      relation ? relation.pluck(*column_names) : pluck(*column_names).uniq
+    end
+
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
       ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
         limits_per_record: !skip_limits_per_record_value)
