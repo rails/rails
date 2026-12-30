@@ -257,12 +257,11 @@ module ActiveRecord
 
           if relation.distinct_value
             columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
-            relation = relation.distinct_without_removable_joins(columns) || relation
+            relation = aggregate_without_removable_joins(relation, columns) || relation
           end
-        elsif (operation == "minimum" || operation == "maximum") && group_values.empty?
-          relation.order_values = []
-          relation.fallback_order_values = []
-          relation = relation.distinct_without_removable_joins([column_name]) || relation
+        elsif operation == "minimum" || operation == "maximum" || distinct_value
+          relation.order_values = relation.fallback_order_values = [] if group_values.empty?
+          relation = aggregate_without_removable_joins(relation, [column_name]) || relation
         end
 
         relation.calculate(operation, column_name)
@@ -511,6 +510,15 @@ module ActiveRecord
         elsif !offset_value && !distinct_value
           relation
         end
+      end
+
+      # The rows of a record are all in the same group if the groups are of the
+      # relation's own columns.
+      def aggregate_without_removable_joins(relation, column_names)
+        groups = relation.group_values
+        relation = relation.except(:group).distinct_without_removable_joins(column_names + groups)
+        relation.group_values = groups if relation
+        relation
       end
 
       def has_include?(column_name)
