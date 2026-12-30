@@ -1,3 +1,11 @@
+*   Keep the fractional seconds of `datetime` and `time` defaults in `schema.rb`.
+
+    A default of `"9999-12-31 23:59:59.999999"` was dumped as
+    `"9999-12-31 23:59:59"`, so databases created from the schema had a
+    different default.
+
+    *Mansur Akhmadi*
+
 *   Leave unreferenced joins out of `distinct.pluck` on relations with
     `eager_load`, if only columns of the model's own table are plucked.
 
