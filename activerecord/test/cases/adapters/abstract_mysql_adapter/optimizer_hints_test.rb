@@ -1,12 +1,25 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "models/post"
+require "models/author"
 require "models/comment"
+require "models/post"
 
 class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
   if supports_optimizer_hints?
-    fixtures :posts, :comments
+    fixtures :authors, :author_addresses, :posts, :comments
+
+    class AuthorWithCommentedPosts < ActiveRecord::Base
+      self.table_name = "authors"
+
+      welcome = -> { where(body: "Thank you for the welcome") }
+      has_many :associated_posts, -> { where.associated(:comments, &welcome) }, class_name: "Post", foreign_key: :author_id
+      has_many :missing_posts, -> { where.missing(:comments, &welcome) }, class_name: "Post", foreign_key: :author_id
+      has_many :posts_by_id, -> { where(id: Comment.instance_exec(&welcome).select(:post_id)) }, class_name: "Post", foreign_key: :author_id
+      has_many :hinted_posts, -> { where(id: Comment.instance_exec(&welcome).select(:post_id).optimizer_hints("SEMIJOIN(FIRSTMATCH)")) },
+        class_name: "Post", foreign_key: :author_id
+      has_many :limited_posts, -> { where(id: Comment.instance_exec(&welcome).select(:post_id).limit(1)) }, class_name: "Post", foreign_key: :author_id
+    end
 
     def test_optimizer_hints
       assert_queries_match(%r{\ASELECT /\*\+ NO_RANGE_OPTIMIZATION\(posts index_posts_on_author_id\) \*/}) do
@@ -78,6 +91,24 @@ class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
       end
     end
 
+    def test_in_subquery_in_on_clause_of_outer_join_does_not_become_a_semijoin
+      assert_eager_loads_like_preload(:posts_by_id, %r{IN \(SELECT /\*\+ NO_SEMIJOIN\(\) \*/ })
+    end
+
+    def test_in_subquery_in_on_clause_of_outer_join_keeps_its_own_semijoin_hint
+      assert_eager_loads_like_preload(:hinted_posts, %r{IN \(SELECT /\*\+ SEMIJOIN\(FIRSTMATCH\) \*/ })
+    end
+
+    def test_other_subqueries_get_no_hint
+      [:missing_posts, :limited_posts].each do |name|
+        assert_eager_loads_like_preload(name, %r{\A(?!.*/\*\+)})
+      end
+
+      assert_no_match(%r{/\*\+}, AuthorWithCommentedPosts.left_joins(:associated_posts).to_sql)
+      assert_no_match(%r{/\*\+}, AuthorWithCommentedPosts.joins(:posts_by_id).to_sql)
+      assert_no_match(%r{/\*\+}, Post.left_joins(:author).where(id: Comment.select(:post_id)).to_sql)
+    end
+
     def test_optimizer_hints_is_sanitized
       assert_queries_match(%r{\ASELECT /\*\+ NO_RANGE_OPTIMIZATION\(posts index_posts_on_author_id\) \*/}) do
         posts = Post.optimizer_hints("/*+ NO_RANGE_OPTIMIZATION(posts index_posts_on_author_id) */")
@@ -120,5 +151,16 @@ class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
       assert_equal 1, queries.length
       assert_not_includes queries.first, "NO_ICP(posts)"
     end
+
+    private
+      def assert_eager_loads_like_preload(name, pattern)
+        authors = AuthorWithCommentedPosts.order(:id)
+        read = ->(relation) { relation.map { |author| [author.id, author.association(name).target.map(&:id).sort] } }
+        expected = read.(authors.preload(name))
+
+        assert_queries_match(pattern, count: 1) do
+          assert_equal expected, read.(authors.eager_load(name))
+        end
+      end
   end
 end

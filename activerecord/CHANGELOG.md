@@ -1,3 +1,26 @@
+*   Fix `eager_load` and `left_outer_joins` returning wrong records on MySQL if
+    the scope of the association has a subquery as a condition.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :flagged_posts, -> {
+        where(id: Comment.where(flagged: true).select(:post_id))
+      }, class_name: "Post"
+    end
+
+    Author.eager_load(:flagged_posts)
+    # Before: could also load posts whose comments are not flagged
+    # After:  loads only the posts with a flagged comment, like `preload`
+    ```
+
+    This works around a bug in MySQL, which can lose the conditions of a
+    subquery in the `ON` clause of an outer join. An `IN` subquery there now
+    gets the optimizer hint `NO_SEMIJOIN()`. `where.associated` with a block
+    uses `EXISTS`, which would get slow without an index, so add
+    `optimizer_hints("NO_SEMIJOIN()")` in the block if you need it there.
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `exists?`, `any?` and `empty?` on relations
     with `eager_load`.
 

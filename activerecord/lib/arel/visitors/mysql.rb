@@ -106,6 +106,41 @@ module Arel # :nodoc: all
           o.class.new(o.left, Arel::SelectManager.new(records).project(Arel.star).ast)
         end
 
+        def visit_Arel_Nodes_OuterJoin(o, collector)
+          o = o.class.new(o.left, Nodes::On.new(hint_in_subqueries(o.right.expr))) if Nodes::On === o.right
+          super
+        end
+
+        # If MySQL materializes the semijoin for a subquery in the `ON` clause of an outer
+        # join, it loses the conditions of the subquery: https://bugs.mysql.com/bug.php?id=113718
+        # Without the semijoin, it can still materialize an `IN` subquery on its own. It cannot
+        # do so for an `EXISTS`, which would get slow without an index, so that gets no hint.
+        def hint_in_subqueries(node)
+          case node
+          when Nodes::And
+            Nodes::And.new(node.children.map { |child| hint_in_subqueries(child) })
+          when Nodes::Grouping
+            Nodes::Grouping.new(hint_in_subqueries(node.expr))
+          when Nodes::In
+            Nodes::In.new(node.left, hint_no_semijoin(node.right))
+          else
+            node
+          end
+        end
+
+        def hint_no_semijoin(subquery)
+          # One with a limit is not turned into a semijoin.
+          return subquery unless Nodes::SelectStatement === subquery && !subquery.limit && !subquery.offset
+          return subquery unless @connection.supports_optimizer_hints?
+
+          hints = subquery.cores.last.optimizer_hints&.expr || []
+          return subquery if hints.any? { |hint| hint.match?(/SEMIJOIN/i) }
+
+          subquery = subquery.clone
+          subquery.cores.last.optimizer_hints = Nodes::OptimizerHints.new(hints + ["NO_SEMIJOIN()"])
+          subquery
+        end
+
         def emulate_distinct_on(o)
           unless @connection.supports_window_functions?
             raise NotImplementedError, "DISTINCT ON requires window functions, which this version of MySQL does not support"
