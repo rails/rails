@@ -1,3 +1,19 @@
+*   Fix `TimeWithZone#seconds_since_midnight` and
+    `#seconds_until_end_of_day` on days when DST starts or ends.
+
+    Both ignored the hour that was skipped or repeated, unlike the same methods
+    on `Time`.
+
+    ```ruby
+    Time.zone = "Eastern Time (US & Canada)"
+
+    # DST starts on this day, so it is 23 hours long
+    Time.zone.local(2026, 3, 8).seconds_until_end_of_day # => 86399 (before)
+    Time.zone.local(2026, 3, 8).seconds_until_end_of_day # => 82799 (after)
+    ```
+
+    *benjibeeptan*
+
 *   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
 
     *Rafael Mendonça França*
