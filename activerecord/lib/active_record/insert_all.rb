@@ -17,7 +17,8 @@ module ActiveRecord
 
     def initialize(relation, connection, inserts, on_duplicate:, update_only: nil, returning: nil, unique_by: nil, record_timestamps: nil)
       @relation = relation
-      @model, @connection, @inserts = relation.model, connection, inserts.map(&:stringify_keys)
+      @model, @connection = relation.model, connection
+      @inserts = normalize_inserts(inserts)
       @on_duplicate, @update_only, @returning, @unique_by = on_duplicate, update_only, returning, unique_by
       @record_timestamps = record_timestamps.nil? ? model.record_timestamps : record_timestamps
 
@@ -28,7 +29,6 @@ module ActiveRecord
         @keys = []
       else
         resolve_sti
-        resolve_attribute_aliases
         @keys = @inserts.first.keys
       end
 
@@ -108,8 +108,18 @@ module ActiveRecord
     end
 
     private
-      def has_attribute_aliases?(attributes)
-        attributes.keys.any? { |attribute| model.attribute_alias?(attribute) }
+      def normalize_inserts(inserts)
+        aliases = model.attribute_aliases
+        if aliases.empty?
+          inserts.map(&:stringify_keys)
+        else
+          inserts.map do |attributes|
+            attributes.transform_keys do |attribute|
+              key = attribute.to_s
+              aliases[key] || key
+            end
+          end
+        end
       end
 
       def resolve_sti
@@ -121,19 +131,9 @@ module ActiveRecord
         end
       end
 
-      def resolve_attribute_aliases
-        return unless has_attribute_aliases?(@inserts.first)
-
-        @inserts = @inserts.map do |insert|
-          insert.transform_keys { |attribute| resolve_attribute_alias(attribute) }
-        end
-
-        @update_only = Array(@update_only).map { |attribute| resolve_attribute_alias(attribute) } if @update_only
-        @unique_by = Array(@unique_by).map { |attribute| resolve_attribute_alias(attribute) } if @unique_by
-      end
-
       def resolve_attribute_alias(attribute)
-        model.attribute_alias(attribute) || attribute
+        key = attribute.to_s
+        model.attribute_aliases[key] || key
       end
 
       def configure_on_duplicate_update_logic
@@ -142,7 +142,7 @@ module ActiveRecord
         end
 
         if update_only.present?
-          @updatable_columns = Array(update_only).map(&:to_s)
+          @updatable_columns = Array(update_only).map { |attribute| resolve_attribute_alias(attribute) }
           @on_duplicate = :update
         elsif custom_update_sql_provided?
           @update_sql = on_duplicate
@@ -165,12 +165,19 @@ module ActiveRecord
 
         name_or_columns = unique_by || model.primary_key
         match = Array(name_or_columns).map(&:to_s)
-        sorted_match = match.sort
+        indexes = unique_indexes
 
-        if index = unique_indexes.find { |i| match.include?(i.name) || Array(i.columns).sort == sorted_match }
+        if match.size == 1 && (index = indexes.find { |i| i.name == match.first })
+          return index
+        end
+
+        resolved_match = match.map { |attribute| resolve_attribute_alias(attribute) }
+        sorted_match = resolved_match.sort
+
+        if index = indexes.find { |i| Array(i.columns).sort == sorted_match }
           index
-        elsif match == primary_keys
-          unique_by.nil? ? nil : ActiveRecord::ConnectionAdapters::IndexDefinition.new(model.table_name, "#{model.table_name}_primary_key", true, match)
+        elsif resolved_match == primary_keys
+          unique_by.nil? ? nil : ActiveRecord::ConnectionAdapters::IndexDefinition.new(model.table_name, "#{model.table_name}_primary_key", true, resolved_match)
         else
           raise ArgumentError, "No unique index found for #{name_or_columns}"
         end

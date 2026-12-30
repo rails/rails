@@ -1,3 +1,18 @@
+*   Resolve attribute aliases consistently in `insert_all` and `upsert_all`.
+
+    Previously, `update_only`, `unique_by`, and subsequent rows skipped alias
+    resolution whenever the first row used physical column names.
+
+    ```ruby
+    class Book < ActiveRecord::Base
+      alias_attribute :title, :name
+    end
+
+    Book.upsert_all([{ id: 1, name: "Edited" }], update_only: [:title])
+    ```
+
+    *Daniele Pestilli*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was
