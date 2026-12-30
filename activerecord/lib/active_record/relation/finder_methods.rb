@@ -456,19 +456,12 @@ module ActiveRecord
         return distinct_on_subquery.exists?(conditions)
       end
 
-      if eager_loading?
-        return apply_join_dependency(eager_loading: false) do |relation, join_dependency|
-          if offset_value && group_values.empty? && limit_needs_distinct_records?(join_dependency)
-            # The joins can return several rows for a record, but the offset skips records.
-            relation.select_values = Array(primary_key)
-            relation.distinct!
-          end
-
-          relation.exists?(conditions)
+      relation =
+        if eager_loading?
+          construct_eager_loading_relation_for_exists(conditions)
+        else
+          construct_relation_for_exists(self, conditions)
         end
-      end
-
-      relation = construct_relation_for_exists(conditions)
       return false if relation.where_clause.contradiction?
 
       skip_query_cache_if_necessary do
@@ -529,13 +522,36 @@ module ActiveRecord
     end
 
     private
-      def construct_relation_for_exists(conditions)
+      def construct_eager_loading_relation_for_exists(conditions)
+        apply_join_dependency(eager_loading: false) do |relation, join_dependency|
+          offset_skips_records = offset_value && group_values.empty? && limit_needs_distinct_records?(join_dependency)
+
+          if offset_skips_records
+            # The joins can return several rows for a record, but the offset skips records.
+            relation.select_values = Array(primary_key)
+            relation.distinct!
+          end
+
+          # The conditions can refer to the joined tables, so add them before
+          # looking at whether the joins are needed.
+          relation = construct_relation_for_exists(relation, conditions)
+
+          if offset_skips_records || !offset_value
+            # The order does not matter here, and has been removed already.
+            relation.without_removable_joins(:own) || relation
+          else
+            relation
+          end
+        end
+      end
+
+      def construct_relation_for_exists(relation, conditions)
         conditions = sanitize_forbidden_attributes(conditions)
 
-        if distinct_value && offset_value
-          relation = except(:order, :fallback_order).limit!(1)
+        if relation.distinct_value && relation.offset_value
+          relation = relation.except(:order, :fallback_order).limit!(1)
         else
-          relation = except(:select, :distinct, :order, :fallback_order)._select!(ONE_AS_ONE_LITERAL).limit!(1)
+          relation = relation.except(:select, :distinct, :order, :fallback_order)._select!(ONE_AS_ONE_LITERAL).limit!(1)
         end
 
         case conditions

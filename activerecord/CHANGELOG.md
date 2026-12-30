@@ -1,3 +1,19 @@
+*   Leave unreferenced joins out of `exists?`, `any?` and `empty?` on relations
+    with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).limit(20).offset(20).any?
+    ```
+
+    ```sql
+    -- Before
+    SELECT DISTINCT posts.id FROM posts LEFT OUTER JOIN comments ON ... LIMIT 1 OFFSET 20
+    -- After
+    SELECT posts.id FROM posts LIMIT 1 OFFSET 20
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `merge`, `rewhere`, and `unscope(where:)` not recognizing the column of a
     `where.not` condition with a range such as `1..2`, or with an array that
     contains `nil` or a range.
