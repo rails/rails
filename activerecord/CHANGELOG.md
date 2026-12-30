@@ -1,3 +1,18 @@
+*   Leave unreferenced joins out of `ids` on relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).order(:title).limit(20).ids
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... GROUP BY posts.id ORDER BY posts.title LIMIT 20
+    -- After
+    SELECT posts.id FROM posts ORDER BY posts.title LIMIT 20
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `eager_load` and `left_outer_joins` returning wrong records on MySQL if
     the scope of the association has a subquery as a condition.
 

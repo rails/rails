@@ -406,7 +406,9 @@ module ActiveRecord
     #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
-        return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
+        relation = apply_join_dependency(eager_loading: false)
+        own = relation.without_removable_joins if distinct_on_values.empty?
+        return (own || relation.group!(*primary_key)).pluck(*primary_key)
       end
 
       pluck(*primary_key)
