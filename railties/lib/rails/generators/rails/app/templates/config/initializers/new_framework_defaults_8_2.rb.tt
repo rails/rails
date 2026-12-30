@@ -199,7 +199,8 @@
 # `ActiveSupport::MessageVerifier::InvalidSignature`.
 #
 # Before enabling, replace `signed_id` with `attachable_signed_id` in forms and JavaScript which
-# submit it back to attach a blob, and upgrade the `@rails/activestorage` npm package if you use it.
+# submit it back to attach a blob, and upgrade the `@rails/activestorage` and
+# `@rails/actiontext` npm packages if you use them.
 #++
 # Rails.application.config.active_storage.require_attachable_signed_id = true
 

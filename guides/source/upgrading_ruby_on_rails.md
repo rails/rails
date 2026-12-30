@@ -222,7 +222,7 @@ to their own records. With `config.load_defaults 8.2`, attaching a blob using it
 
 Custom JavaScript which submits the result of a direct upload has to use `blob.attachable_signed_id` instead of
 `blob.signed_id`. File fields with `direct_upload: true` do this already, but if you use the `@rails/activestorage`
-npm package you need to upgrade it as well.
+or `@rails/actiontext` npm packages you need to upgrade them as well.
 
 `attachable_signed_id` works with either value of `config.active_storage.require_attachable_signed_id`, so you can
 deploy these changes first and enable the setting afterwards. Forms which were rendered, and direct uploads which
