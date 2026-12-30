@@ -36,6 +36,18 @@ module Arel
         SQL
       end
 
+      test "selects every column of a composite key in the subselect of a DELETE" do
+        table = Table.new(name: :users)
+        manager = Arel::DeleteManager.new(table)
+        manager.key = [table[:shop_id], table[:id]]
+        manager.take(1)
+        manager.offset(1)
+
+        assert_like <<~SQL, compile(manager.ast)
+          DELETE FROM "users" WHERE ("users"."shop_id", "users"."id") IN (SELECT "shop_id", "id" FROM (SELECT "users"."shop_id", "users"."id" FROM "users" LIMIT 1 OFFSET 1) AS __active_record_temp)
+        SQL
+      end
+
       test "does not nest an IN subquery without a limit" do
         table = Table.new(name: :users)
 
