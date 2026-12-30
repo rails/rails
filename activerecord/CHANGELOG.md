@@ -1,3 +1,21 @@
+*   Leave unreferenced joins out of `count`, `size`, `many?` and `one?` on
+    relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).count
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(DISTINCT posts.id) FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT COUNT(*) FROM posts
+    ```
+
+    With a `limit`, this takes one query instead of two.
+
+    *Ryuta Kamizono*
+
 *   Keep the fractional seconds of `datetime` and `time` defaults in `schema.rb`.
 
     A default of `"9999-12-31 23:59:59.999999"` was dumped as

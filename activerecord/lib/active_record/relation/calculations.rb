@@ -238,6 +238,10 @@ module ActiveRecord
       if distinct_on_values.any?
         distinct_on_aggregation.calculate(operation, column_name)
       elsif has_include?(column_name)
+        if operation == "count" && own = records_to_count_without_joins(column_name)
+          return own.calculate(operation, :all)
+        end
+
         relation = apply_join_dependency
 
         if operation == "count"
@@ -249,6 +253,11 @@ module ActiveRecord
           if group_values.empty?
             relation.order_values = []
             relation.fallback_order_values = []
+          end
+
+          if relation.distinct_value
+            columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
+            relation = relation.distinct_without_removable_joins(columns) || relation
           end
         end
 
@@ -462,6 +471,24 @@ module ActiveRecord
 
       def all_attributes?(column_names)
         (column_names.map(&:to_s) - model.attribute_names - model.attribute_aliases.keys).empty?
+      end
+
+      def records_to_count_without_joins(column_name)
+        return unless primary_key
+
+        counts_records =
+          if column_name.nil? || column_name == :all
+            distinct_value ? select_values.empty? : !distinct_select?(select_for_count(references: false))
+          else
+            column_name.to_s == primary_key
+          end
+
+        if counts_records
+          # An order on a joined table doesn't change how many records there are.
+          relation = apply_join_dependency(eager_loading: false).without_removable_joins(:own)
+          relation.select_values = [] if relation
+          relation
+        end
       end
 
       def has_include?(column_name)
