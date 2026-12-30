@@ -967,6 +967,27 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     has_many :skimmers, -> { where(::Reader.arel_table[:skimmer].eq(true).and(::Reader.arel_table[:skimmer])) }, through: :readers, source: :person
   end
 
+  class JoinConditionPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :readers, class_name: "::Reader", foreign_key: :post_id
+
+    first_post_id = ::Reader.arel_table[:first_post_id]
+    SCOPES = {
+      with_nil_in_list: -> { where(readers: { first_post_id: [1, nil] }) },
+      with_range: -> { where(readers: { first_post_id: 1..2 }) },
+      with_beginless_range: -> { where(readers: { first_post_id: ..2 }) },
+      with_not: -> { where.not(readers: { first_post_id: 3 }) },
+      with_not_in_list: -> { where.not(readers: { first_post_id: [3, 4] }) },
+      with_or: -> { where(readers: { first_post_id: 1 }).or(where(readers: { first_post_id: 2 })) },
+      with_target_condition: -> { where(first_post_id.lt(3).and(::Person.arel_table[:id].not_eq(nil))) },
+    }.freeze
+    SCOPES.each do |name, scope|
+      has_many :"people_#{name}", scope, through: :readers, source: :person
+    end
+  end
+
   class ArrayWherePerson < ActiveRecord::Base
     self.table_name = "people"
 
@@ -994,6 +1015,20 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     post.people_with_skimmer_set.delete(person)
 
     assert_equal [other_reader], post.readers.reload
+  end
+
+  JoinConditionPost::SCOPES.each_key do |name|
+    define_method(:"test_delete_keeps_through_records_outside_the_scope_#{name}") do
+      post = JoinConditionPost.create!(title: "title", body: "body")
+      person = people(:david)
+      post.readers.create!(person: person, first_post_id: 1)
+      other_reader = post.readers.create!(person: person, first_post_id: 3)
+
+      assert_equal [person], post.association(:"people_#{name}").reader
+      post.association(:"people_#{name}").reader.delete(person)
+
+      assert_equal [other_reader], post.readers.reload
+    end
   end
 
   def test_delete_with_array_where_values_through_an_offset
