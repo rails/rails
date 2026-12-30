@@ -571,6 +571,26 @@ class StoreTest < ActiveRecord::TestCase
     assert_not_includes model.new.as_json.keys, "homepage"
   end
 
+  test "an accessor added to a loaded model keeps the attribute methods of existing records" do
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "admin_users"
+      store :settings
+      def name = super.upcase
+    end
+    user = model.find(@john.id)
+    model.store_accessor :settings, :scratch
+
+    assert_equal "JOHN DOE", user.name
+  end
+
+  test "an accessor added to a loaded model can't share its name with an encrypted attribute" do
+    model = Class.new(Admin::User) { encrypts :name }
+    model.new
+    model.store_accessor :settings, :name
+
+    assert_raises(ActiveRecord::Encryption::Errors::Configuration) { model.new }
+  end
+
   test "an accessor on a singleton class" do
     user = Admin::User.new
     user.singleton_class.store_accessor :settings, :scratch
