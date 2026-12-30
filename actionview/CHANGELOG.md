@@ -1,3 +1,16 @@
+*   Keep `false` and `nil` values matched by a `Proc` in
+    `options_from_collection_for_select`.
+
+    Previously, passing a `Proc` for `selected:` or `disabled:` dropped matched
+    items whose value was `false` or `nil`.
+
+    ```ruby
+    options_from_collection_for_select([true, false], :itself, :to_s, selected: ->(v) { v == false })
+    # Previously omitted selected="selected" on the false option
+    ```
+
+    *Daniele Pestilli*
+
 *   Treat `customelementregistry`, `disablepictureinpicture`,
     `disableremoteplayback`, `switch` and `webkitdirectory` as boolean
     attributes in the tag helpers.
