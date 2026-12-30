@@ -570,6 +570,42 @@ module RenderTestCases
       @view.render(partial: "test/customer", spacer_template: "test/partial_only", collection: [ Customer.new("david"), Customer.new("mary") ])
   end
 
+  def test_render_partial_collection_with_early_return
+    view = ActionView::Base.with_empty_template_cache.with_view_paths([ActionView::FixtureResolver.new(
+      "test/_item.erb" => "<li>é<% return if item == 2 %><% return render('test/other') if item == 3 %><%= item %></li>",
+      "test/_other.erb" => "<li>other</li>"
+    )])
+
+    assert_equal "<li>é1</li><li>other</li><li>é4</li>", view.render(partial: "test/item", collection: [1, 2, 3, 4])
+  end
+
+  def test_render_partial_collection_with_early_return_of_tags
+    view = ActionView::Base.with_empty_template_cache.with_view_paths([ActionView::FixtureResolver.new(
+      "test/_item.erb" => '<% return item.map { |name| tag.span("Hi", title: name) } if true %>',
+      "test/_spacer.erb" => "<hr>"
+    )])
+
+    assert_equal '<span title="Ada Lovelace">Hi</span><hr><span title="John Doe">Hi</span>',
+      view.render(partial: "test/item", collection: [["Ada Lovelace", "John Doe"]], spacer_template: "test/spacer")
+  end
+
+  def test_render_partial_collection_with_a_partial_that_returns_its_output_as_a_string
+    view = ActionView::Base.with_empty_template_cache.with_view_paths([ActionView::FixtureResolver.new(
+      "test/_item.erb" => "<%= item %><% return output_buffer.to_s if true %>"
+    )])
+
+    assert_equal "123", view.render(partial: "test/item", collection: [1, 2, 3])
+  end
+
+  def test_render_partial_collection_with_early_return_in_the_spacer_template
+    view = ActionView::Base.with_empty_template_cache.with_view_paths([ActionView::FixtureResolver.new(
+      "test/_item.erb" => "<%= item %>",
+      "test/_spacer.erb" => "<hr><% return if true %>"
+    )])
+
+    assert_equal "12", view.render(partial: "test/item", collection: [1, 2], spacer_template: "test/spacer")
+  end
+
   def test_render_partial_collection_inside_a_template_and_with_nested_partials
     single = @view.render(partial: "test/partial_with_partial")
     rendered = @view.render(inline: "[<%= render partial: 'test/partial_with_partial', collection: [1, 2] %>]")
