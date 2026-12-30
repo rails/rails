@@ -86,6 +86,15 @@ module ActiveRecord
             end
           end
 
+          def picked_link_records
+            if through_reflection.through_reflection?
+              records = through_preloaders.map { |loader| loader.picked_link_records }
+              records.flatten.uniq(&:__id__) if records.all?
+            elsif limits_records_in_between?
+              middle_records
+            end
+          end
+
           def through_scope_filters_source?
             !reflection.options[:disable_joins] &&
               through_reflection.klass.table_name != klass.table_name &&
@@ -151,7 +160,7 @@ module ActiveRecord
                 if limits_by_middle_records?
                   loaders.each(&:limits_per_record!)
                 else
-                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
+                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners, picked_link_records) }
                 end
               elsif !reflection.source_limits_own_records?
                 # These keys are the records in between, not the owners here, so
