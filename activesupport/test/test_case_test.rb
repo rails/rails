@@ -255,6 +255,16 @@ class AssertionsTest < ActiveSupport::TestCase
     assert_equal "Object Changed.\n`@object.num` didn't change by 1, but by 0.\nExpected: 1\n  Actual: 0", error.message
   end
 
+  def test_assert_difference_message_with_proc_without_iseq
+    # A Proc made from a Method has no instruction sequence of its own.
+    callable = @object.method(:num).to_proc
+    error = assert_raises Minitest::Assertion do
+      assert_difference(callable, 1) do
+      end
+    end
+    assert_equal "`#{callable}` didn't change by 1, but by 0.\nExpected: 1\n  Actual: 0", error.message
+  end
+
   def test_assert_difference_with_non_callable
     error = assert_raises ArgumentError do
       assert_difference @object.num, +1 do # Should have been `-> { @object.num }`!
