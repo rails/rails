@@ -990,7 +990,7 @@ module ActiveRecord
       def association_class; raise NotImplementedError; end
 
       def polymorphic?
-        options[:polymorphic]
+        !!options[:polymorphic]
       end
 
       def polymorphic_name

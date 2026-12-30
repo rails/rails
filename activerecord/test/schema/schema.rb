@@ -796,6 +796,25 @@ ActiveRecord::Schema.define do
   create_table :magazines, force: true do |t|
   end
 
+  create_table :mapped_type_entries, force: true do |t|
+    t.string   :entryable_type, null: false
+    t.integer  :entryable_id, null: false
+    t.integer  :account_id, null: false
+    t.datetime :updated_at
+  end
+
+  create_table :mapped_type_links, force: true do |t|
+    t.string  :subject_type
+    t.integer :subject_id
+    t.integer :owner_type
+    t.integer :owner_id
+  end
+
+  create_table :mapped_type_vehicles, force: true do |t|
+    t.integer :type
+    t.string  :name
+  end
+
   create_table :mateys, id: false, force: true do |t|
     t.column :pirate_id, :integer
     t.column :target_id, :integer

@@ -236,6 +236,18 @@ module ActiveRecord
     # @entry.access_notice_message?
     # ```
     #
+    # To store a value of your own for each type instead of its class name, so a class can be
+    # renamed without changing the data, pass a Hash. It's given to `belongs_to` as its
+    # `polymorphic:` map, and the methods above are defined for its keys:
+    #
+    # ```
+    # class Entry < ApplicationRecord
+    #   delegated_type :entryable, types: { "Message" => 1, "Comment" => 2 }
+    # end
+    #
+    # Entry.entryable_types # => ["Message", "Comment"]
+    # ```
+    #
     # #### Options
     #
     # The `options` are passed directly to the `belongs_to` call, so this is where you declare `dependent` etc.
@@ -268,8 +280,8 @@ module ActiveRecord
     # @entry.comment_uuid # => returns entryable_uuid, when entryable_type == "Comment", otherwise nil
     # ```
     def delegated_type(role, types:, **options)
-      belongs_to role, options.delete(:scope), **options, polymorphic: true
-      define_delegated_type_methods role, types: types, options: options
+      belongs_to role, options.delete(:scope), **options, polymorphic: types.is_a?(Hash) ? types : true
+      define_delegated_type_methods role, types: types.is_a?(Hash) ? types.keys : types, options: options
     end
 
     private
@@ -279,6 +291,8 @@ module ActiveRecord
         role_id   = options[:foreign_key] || "#{role}_id"
         role_class = :"#{role}_class"
 
+        # A `polymorphic:` map's enum defines this method too, returning the map.
+        singleton_class.silence_redefinition_of_method "#{role}_types"
         define_singleton_method "#{role}_types" do
           types.map(&:to_s)
         end

@@ -1832,6 +1832,15 @@ module ActiveRecord
         #   Specify this association is a polymorphic association by passing +true+.
         #   Note: Since polymorphic associations rely on storing class names in the database, make sure to update the class names in the
         #   <tt>*_type</tt> polymorphic type column of the corresponding rows.
+        #
+        #   Pass a Hash instead to store a value of your own for each class the association may hold, a string or a
+        #   number, so a class can be renamed without changing the data:
+        #
+        #     belongs_to :imageable, polymorphic: { "Employee" => "employee", "Product" => "product" }
+        #
+        #   The keys are the classes' +polymorphic_name+s. The map is an enum on the <tt>*_type</tt> column, without
+        #   scopes or instance methods, and validated, so a record of a class the map leaves out is invalid. The column
+        #   reads as the class name, and queries, +has_many+ <tt>:as</tt>, joins and preloading go through the map.
         # [+:validate+]
         #   When set to +true+, validates new objects added to association when saving the parent object. +false+ by default.
         #   If you want to ensure associated objects are revalidated on every update, use +validates_associated+.

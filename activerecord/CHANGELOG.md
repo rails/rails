@@ -1,3 +1,36 @@
+*   Store values of your own in polymorphic and single-table inheritance type
+    columns, instead of class names.
+
+    `belongs_to` takes a Hash as `polymorphic:`, mapping each class the
+    association may hold to the value its type column stores, a string or a
+    number. `delegated_type` takes the same Hash as `types:`.
+
+    ```ruby
+    class Picture < ActiveRecord::Base
+      belongs_to :imageable, polymorphic: { "Employee" => "employee", "Product" => "product" }
+    end
+    ```
+
+    `inheritance_types` does the same for a single-table inheritance hierarchy,
+    and the base class's records store their own value too.
+
+    ```ruby
+    class Vehicle < ActiveRecord::Base
+      inheritance_types "Vehicle" => 1, "Car" => 2, "Truck" => 3
+    end
+    ```
+
+    Each map is an enum on the type column, without scopes or instance methods,
+    and validated. The column still reads as the class name, so a class can be
+    renamed or namespaced by changing its key, without changing the data.
+
+    Rows already holding class names are not converted: convert them in the
+    migration that adds the map. Values compare by the column's collation, so
+    with MySQL's case-insensitive default, `"message"` also matches a row still
+    holding `"Message"` until it is converted.
+
+    *Ritikesh*
+
 *   Fix `merge`, `rewhere`, and `unscope(where:)` not recognizing the column of a
     `where.not` condition with a range such as `1..2`, or with an array that
     contains `nil` or a range.
