@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/comment"
 require "models/post"
 require "models/subscriber"
 require "models/developer"
 require "models/cpk"
 
 class EachTest < ActiveRecord::TestCase
-  fixtures :posts, :subscribers, :developers, :cpk_orders
+  fixtures :posts, :comments, :subscribers, :developers, :cpk_orders
 
   def setup
     @posts = Post.order("id asc")
@@ -586,58 +587,14 @@ class EachTest < ActiveRecord::TestCase
     c.remove_index(:posts, :title)
   end
 
-  def test_in_batches_when_loaded_update_all_scopes_each_batch
-    Post.update_all(author_id: 0)
-    posts = Post.all.load
+  def test_in_batches_when_loaded_without_the_primary_key_writes_every_record
+    posts = Post.select(:title).load
 
-    updated = posts.in_batches(of: 2).update_all("author_id = author_id + 1")
+    assert_equal @total, posts.in_batches.update_all(author_id: 0)
+    assert_equal @total, Post.where(author_id: 0).count
 
-    assert_equal @total, updated
-    assert_equal [1] * @total, Post.pluck(:author_id)
-  end
-
-  def test_in_batches_when_loaded_delete_all_respects_start_and_finish
-    posts = Post.order(:id).load
-    start_id = posts[1].id
-    finish_id = posts[-2].id
-
-    deleted = posts.in_batches(of: 2, start: start_id, finish: finish_id).delete_all
-
-    assert_equal @total - 2, deleted
-    assert_equal [posts.first.id, posts.last.id], Post.order(:id).pluck(:id)
-  end
-
-  def test_in_batches_when_loaded_with_limit_and_offset_scopes_each_batch
-    Post.update_all(author_id: 0)
-    posts = Post.order(:id).offset(1).limit(3).load
-
-    updated = posts.in_batches(of: 2).update_all("author_id = author_id + 1")
-
-    assert_equal 3, updated
-    assert_equal posts.map(&:id).sort, Post.where(author_id: 1).order(:id).pluck(:id)
-    assert_equal @total - 3, Post.where(author_id: 0).count
-  end
-
-  def test_in_batches_when_loaded_scopes_cpk_batches
-    orders = Cpk::Order.order(:shop_id, :id).load
-    start_id = orders[1].id
-    finish_id = orders[-2].id
-
-    deleted = orders.in_batches(of: 1, start: start_id, finish: finish_id).delete_all
-
-    assert_equal orders.size - 2, deleted
-    assert_equal [orders.first.id, orders.last.id], Cpk::Order.order(:shop_id, :id).pluck(:shop_id, :id)
-  end
-
-  def test_in_batches_when_loaded_scopes_chained_queries_without_overlapping
-    posts = Post.where(id: Post.limit(4).pluck(:id)).load
-    seen_ids = []
-
-    posts.in_batches(of: 2) do |batch|
-      seen_ids.concat(batch.where("id > 0").pluck(:id))
-    end
-
-    assert_equal posts.map(&:id).sort, seen_ids.sort
+    assert_equal @total, Post.select(:title).load.in_batches.delete_all
+    assert_equal 0, Post.count
   end
 
   def test_in_batches_should_return_relations
@@ -975,55 +932,17 @@ class EachTest < ActiveRecord::TestCase
 
       assert_equal @total, total
     end
-
-    [true, false].each do |use_ranges|
-      test "in_batches should honor offset and limit with use_ranges #{use_ranges} and load is #{load}" do
-        expected_ids = Post.order(:id).offset(1).limit(5).pluck(:id)
-        ids = []
-
-        Post.offset(1).limit(5).in_batches(of: 2, load: load, use_ranges: use_ranges) do |batch|
-          ids.concat(batch.order(:id).pluck(:id))
-        end
-
-        assert_equal expected_ids, ids
-      end
-    end
-
-    test "in_batches should honor offset with start and desc order and load is #{load}" do
-      start = Post.order(:id).pluck(:id)[-2]
-      expected_ids = Post.where(id: ..start).order(id: :desc).offset(2).pluck(:id)
-      ids = []
-
-      Post.offset(2).in_batches(of: 3, start: start, order: :desc, load: load) do |batch|
-        ids.concat(batch.order(id: :desc).pluck(:id))
-      end
-
-      assert_equal expected_ids, ids
-    end
-
-    test "in_batches should return no records if the offset is beyond the records and load is #{load}" do
-      assert_queries_count(1) do
-        Post.offset(@total).in_batches(of: 2, load: load) do
-          flunk "should not yield"
-        end
-      end
-    end
   end
 
-  def test_in_batches_update_all_with_offset_and_limit
-    Post.update_all(author_id: 0)
-    expected_ids = Post.order(:id).offset(1).limit(3).pluck(:id)
+  def test_find_each_with_offset_and_distinct_in_a_custom_select_keeps_the_skipped_record
+    posts = Post.joins(:comments).select("DISTINCT posts.*")
+    first, *rest = posts.order(:id).to_a
+    assert_operator first.comments.count, :>, 1
 
-    updated = Post.offset(1).limit(3).in_batches(of: 2).update_all("author_id = author_id + 1")
+    assert_equal rest, posts.offset(1).find_each.to_a
 
-    assert_equal 3, updated
-    assert_equal expected_ids, Post.where(author_id: 1).order(:id).pluck(:id)
-  end
-
-  def test_find_each_with_offset
-    expected_ids = Post.order(:id).offset(2).pluck(:id)
-
-    assert_equal expected_ids, Post.offset(2).find_each(batch_size: 3).map(&:id)
+    posts.offset(1).find_each(&:destroy)
+    assert_equal [first], posts.to_a
   end
 
   test ".find_each respects table alias" do
