@@ -56,7 +56,7 @@ module ActiveRecord
               raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
             end
 
-            applies = applied_limits(reflection, index, chain.length)
+            applies = applied_limits(reflection, index, chain.length, scope)
             partition = partition_join(scope, alias_tracker, applies, own: index.zero?)
 
             # The source association picks its records for each record in
@@ -359,12 +359,15 @@ module ActiveRecord
           # Which records the limit merged in here picks for, if any: the
           # association's own and the chain's last link pick for the owners, and
           # the source for each record in between. One further in reaches neither.
-          def applied_limits(link, index, length)
+          def applied_limits(link, index, length, scope)
             if index.zero?
               if reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
                 :own
               elsif reflection.source_limits_own_records?
                 :source
+              elsif reflection.limits_per_record? && reflection.has_one? && !scope.has_limit_or_offset?
+                # An order picks the one record of the chain it reads for the owner.
+                :own
               end
             elsif index == length - 1 && link.limits_own_records?
               :own
@@ -374,6 +377,8 @@ module ActiveRecord
           # The record a `has_one` link reads, matched by a query of its own:
           # the join around it stands for every record its owner has.
           def match_one_record(scope, reflection, table, foreign_table, foreign_klass)
+            return unless reflection.reads_one_record?
+
             keys = reflection.key_columns
             return if keys.empty?
 
@@ -400,7 +405,7 @@ module ActiveRecord
 
           # A `belongs_to` matches a key, so an order picks nothing there.
           def picks_one_record?(reflection, scope)
-            reflection.limits_per_record? && reflection.reads_one_record? &&
+            reflection.limits_per_record? && reflection.has_one? &&
               !scope.effective_order_values.empty?
           end
 
