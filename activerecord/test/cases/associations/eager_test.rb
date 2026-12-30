@@ -1363,6 +1363,34 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_no_match(/ROW_NUMBER/, queries.first)
   end
 
+  def test_limited_eager_load_in_random_order_returns_as_many_records_as_the_limit
+    random = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "RAND()" : "RANDOM()"
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+    count = posts.count
+
+    [
+      [Arel.sql(random)],
+      [Arel.sql("#{random} DESC")],
+      [Arel.sql(random).desc],
+      [:author_id, Arel.sql(random)],
+      [Arel.sql("posts.author_id DESC, #{random}")],
+    ].each do |order|
+      10.times { assert_equal count, posts.order(*order).limit(count).to_a.size }
+    end
+
+    author_ids = posts.order(:author_id, Arel.sql(random)).limit(count).map(&:author_id)
+    assert_equal author_ids.sort, author_ids
+  end
+
+  def test_limited_eager_load_in_random_order_leaves_out_unreferenced_joins
+    random = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "RAND()" : "RANDOM()"
+    queries = capture_sql do
+      assert_equal 5, Post.eager_load(:comments).order(Arel.sql(random)).limit(5).to_a.size
+    end
+
+    assert_no_match(/JOIN|DISTINCT|GROUP BY/, queries.first)
+  end
+
   def test_limited_eager_with_order_on_own_column_or_no_column_does_not_number_rows
     random = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "RAND()" : "RANDOM()"
 
