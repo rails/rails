@@ -146,6 +146,11 @@ module ActiveRecord
         WhereClause.new(replace_tables_in(predicates, tables))
       end
 
+      # The same for the nodes of another clause, such as the order.
+      def self.replace_tables(nodes, tables)
+        EMPTY.send(:replace_tables_in, nodes, tables)
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }

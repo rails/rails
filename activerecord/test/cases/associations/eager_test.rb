@@ -202,6 +202,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :named_categorizations, -> { joins(:category).where("categories.name": ["General", "Technology"]) },
       class_name: "Categorization", foreign_key: :post_id
     has_many :general_authors, -> { where(categorizations: { category_id: 1 }) }, through: :categorizations, source: :author
+    has_many :authored_categorizations, -> { where(author_id: Author.select(:id)) },
+      class_name: "Categorization", foreign_key: :post_id
   end
 
   class ScopeJoinsAuthor < ActiveRecord::Base
@@ -213,6 +215,11 @@ class EagerAssociationTest < ActiveRecord::TestCase
       has_many :joined_posts, -> { joins(:categorizations).where("categorizations.category_id": 1) }
       has_many :included_posts, -> { includes(:categorizations).where("categorizations.category_id": 1) }
       has_many :left_joined_posts, -> { left_joins(:categorizations).where("categorizations.category_id": 1) }
+      has_many :included_authored_posts, -> { includes(:authored_categorizations).where("categorizations.category_id": 1) }
+      has_many :left_joined_authored_posts, -> {
+        left_joins(:authored_categorizations).where(authored_categorizations: { category_id: [nil, 1] })
+      }
+      has_many :general_posts_of_owner, ->(author) { joins(:categories).where("categorizations.category_id": 1, author_id: author.id) }
       has_many :named_posts, -> { joins(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
       has_many :included_named_posts, -> { includes(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
       has_many :twice_joined_posts, -> {
@@ -250,6 +257,15 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :joined_post_categorizations, through: :joined_posts, source: :categorizations
     has_many :included_post_categorizations, through: :included_posts, source: :categorizations
     has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
+
+    has_many :left_joined_authored_categorizations, through: :left_joined_authored_posts, source: :authored_categorizations
+    with_options source: :categorizations do
+      has_many :categorized_post_technology_categorizations, -> { where(category_id: 2) }, through: :categorized_posts
+      has_many :included_post_technology_categorizations, -> { where(category_id: 2) }, through: :included_authored_posts
+      has_many :owner_post_technology_categorizations, -> { where(category_id: 2) }, through: :general_posts_of_owner
+      has_many :categorized_post_ordered_categorizations, -> { where(category_id: [1, 2]).order(category_id: :desc, id: :asc) },
+        through: :categorized_posts
+    end
   end
 
   def test_loading_through_a_scope_with_conditions_by_the_name_of_an_association
@@ -287,6 +303,32 @@ class EagerAssociationTest < ActiveRecord::TestCase
       joined = ScopeJoinsAuthor.order(:id).map { |a| a.public_send(association).joins(:category, :post).distinct.ids.sort }
       assert_equal expected, joined, association
     end
+  end
+
+  def test_preloading_a_filtered_association_through_a_scope_that_joins_the_source_table
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+
+    %i[
+      left_joined_authored_categorizations
+      categorized_post_technology_categorizations
+      included_post_technology_categorizations
+      owner_post_technology_categorizations
+    ].each do |association|
+      read = ->(authors) { authors.order(:id).map { |a| a.public_send(association).map(&:id).uniq.sort } }
+      expected = read.(ScopeJoinsAuthor.all)
+
+      assert_not_empty expected.flatten, association
+      assert_equal expected, read.(ScopeJoinsAuthor.preload(association)), association
+    end
+  end
+
+  def test_preloading_an_ordered_association_through_a_scope_that_joins_the_source_table
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+    read = ->(relation) { relation.find(authors(:david).id).categorized_post_ordered_categorizations.map(&:id) }
+    expected = read.(ScopeJoinsAuthor)
+
+    assert_equal [2, 1, 1], Categorization.find(expected).map(&:category_id)
+    assert_equal expected, read.(ScopeJoinsAuthor.preload(:categorized_post_ordered_categorizations))
   end
 
   def test_joining_through_a_scope_with_conditions_on_a_table_joined_again
