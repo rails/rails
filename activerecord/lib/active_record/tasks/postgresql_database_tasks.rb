@@ -11,10 +11,12 @@ module ActiveRecord
 
       def create(connection_already_established = false)
         establish_connection(public_schema_config) unless connection_already_established
-        translating_maintenance_database_errors do
-          connection.create_database(db_config.database, configuration_hash.merge(encoding: encoding))
-        end
+        translating_maintenance_database_errors { create_database }
         establish_connection
+      rescue DatabaseAlreadyExists
+        # Do not leave the connection on the maintenance database.
+        establish_connection
+        raise
       end
 
       def drop
@@ -87,6 +89,25 @@ module ActiveRecord
 
         def maintenance_database
           configuration_hash[:maintenance_database] || "postgres"
+        end
+
+        def create_database
+          options = configuration_hash.merge(encoding: encoding)
+          connection.create_database(db_config.database, options)
+        rescue DatabaseAlreadyExists
+          raise unless invalid_database?
+
+          connection.drop_database(db_config.database)
+          connection.create_database(db_config.database, options)
+        end
+
+        # An interrupted DROP DATABASE leaves an invalid database. PostgreSQL
+        # refuses connections to it, and it can only be dropped.
+        def invalid_database?
+          connection.select_value(<<~SQL.squish, "SCHEMA").present?
+            SELECT 1 FROM pg_database
+            WHERE datname = #{connection.quote(db_config.database)} AND datconnlimit = -2
+          SQL
         end
 
         def translating_maintenance_database_errors
