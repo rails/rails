@@ -1,3 +1,23 @@
+*   Read the ids of each batch in one query in `in_batches` on relations with
+    `eager_load` or `includes`, and leave unreferenced joins out of it.
+
+    ```ruby
+    Post.includes(:comments).where(published: true).in_batches { |posts| ... }
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts WHERE posts.published = TRUE ORDER BY posts.id LIMIT 1000
+    SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... WHERE ... AND posts.id IN (...) ORDER BY posts.id
+    -- After
+    SELECT posts.id FROM posts WHERE posts.published = TRUE ORDER BY posts.id LIMIT 1000
+    ```
+
+    This also fixes `in_batches` with a `limit`, which counted the joined rows. It
+    could stop before the limit, or raise an error for a negative `LIMIT`.
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `count`, `size`, `many?` and `one?` on
     relations with `eager_load`.
 

@@ -1082,6 +1082,49 @@ class EachTest < ActiveRecord::TestCase
     assert_equal Post.where(id: Comment.select(:post_id)).order(:id).to_a, posts.find_each(batch_size: 2).to_a
   end
 
+  def test_in_batches_applies_the_limit_to_records_when_eager_loading
+    ids = Post.order(:id).ids
+
+    [Post.eager_load(:comments), Post.includes(:comments)].each do |posts|
+      [3, 4, 8].each do |limit|
+        batches = []
+        posts.limit(limit).in_batches(of: 2) { |batch| batches << batch.map(&:id) }
+
+        assert_equal ids.first(limit).each_slice(2).to_a, batches.map(&:sort)
+      end
+    end
+  end
+
+  def test_in_batches_applies_the_limit_to_records_when_eager_loading_with_a_condition_on_the_joined_table
+    ids = Comment.distinct.pluck(:post_id).sort
+    visited = []
+
+    Post.eager_load(:comments).where("comments.id > 0").limit(3).in_batches(of: 2) do |batch|
+      visited.concat(batch.map(&:id).sort)
+    end
+
+    assert_equal ids.first(3), visited
+  end
+
+  def test_in_batches_reads_the_ids_once_without_joins_when_eager_loading
+    [Post.eager_load(:comments), Post.includes(:comments)].each do |posts|
+      [true, false].each do |use_ranges|
+        queries = capture_sql { posts.in_batches(of: @total, use_ranges: use_ranges).each { break } }
+
+        assert_equal 1, queries.size
+        assert_no_match(/JOIN|DISTINCT/, queries.first)
+      end
+    end
+  end
+
+  def test_in_batches_reads_the_ids_once_when_eager_loading_with_a_condition_on_the_joined_table
+    posts = Post.eager_load(:comments).where("comments.id > 0")
+    queries = capture_sql { posts.in_batches(of: 2).each { break } }
+
+    assert_equal 1, queries.size
+    assert_match(/DISTINCT.*JOIN/, queries.first)
+  end
+
   def test_in_batches_should_not_query_again_after_a_short_batch_when_eager_loading_without_load
     assert_queries_count(1) do
       Author.eager_load(:post).in_batches(of: 100) { }
