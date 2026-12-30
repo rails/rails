@@ -236,6 +236,18 @@ module CacheStoreBehavior
     assert_equal({ foo => "FOO!", bar => "BAM!" }, values)
   end
 
+  def test_fetch_multi_with_objects_that_share_a_cache_key
+    key = SecureRandom.uuid
+    card = Struct.new(:cache_key, :title)
+    first = card.new(key, "First")
+    second = card.new(key, "Second")
+    @cache.write(first, "cached")
+
+    values = @cache.fetch_multi(first, second) { flunk "Both objects should hit the cache" }
+
+    assert_equal({ first => "cached", second => "cached" }, values)
+  end
+
   def test_fetch_multi_returns_ordered_names
     key = SecureRandom.alphanumeric.downcase
     other_key = SecureRandom.alphanumeric.downcase
