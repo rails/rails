@@ -537,7 +537,10 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
   def test_action_cable_redis_gems
     run_generator [destination_root, "--skip-solid"]
-    assert_file "Gemfile", /^# gem "redis"/
+    assert_file "Gemfile" do |content|
+      assert_match(/^# gem "redis-client"/, content)
+      assert_no_match(/"redis"/, content)
+    end
   end
 
   def test_generator_configures_decrypted_diffs_by_default
@@ -804,6 +807,10 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_gem "solid_cache"
     assert_gem "solid_queue"
     assert_gem "solid_cable"
+
+    assert_file "Gemfile" do |content|
+      assert_no_match(/"redis(-client)?"/, content)
+    end
 
     assert_file "config/database.yml" do |content|
       assert_match(%r{cache:}, content)
