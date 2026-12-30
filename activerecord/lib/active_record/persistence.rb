@@ -1024,6 +1024,7 @@ module ActiveRecord
 
           returning_columns.zip(returning_values).each do |column, value|
             @attributes.write_from_user(column, type_for_attribute(column).deserialize(value))
+            attribute_names << column
           end if returning_values.present?
 
           result.affected_rows

@@ -136,13 +136,27 @@ if ActiveRecord::Base.lease_connection.supports_virtual_columns?
       VirtualColumn.reset_column_information
       model = Class.new(VirtualColumn) { attr_readonly :upper_name }
       record = model.create!(name: "Rails")
-      model.transaction do
-        record.update!(name: "Ruby")
-        raise ActiveRecord::Rollback
-      end
-      record.update_columns(name: "Other")
+      record.update_columns(name: "Ruby")
 
       assert record.touch
+      assert_equal "RUBY", record.upper_name
+      assert_not_predicate record, :changed?
+    end
+
+    def test_stored_column_is_refreshed_on_touch
+      @connection.change_table :virtual_columns do |t|
+        t.datetime :updated_at
+        t.virtual :updated_year, type: :integer, as: "EXTRACT(YEAR FROM updated_at)", stored: true
+      end
+      VirtualColumn.reset_column_information
+
+      record = VirtualColumn.create!(name: "Rails", updated_at: Time.utc(2004, 7, 24))
+      record.name = "Ruby"
+      record.touch(time: Time.utc(2005, 12, 13))
+
+      assert_equal 2005, record.updated_year
+      assert_equal [2004, 2005], record.saved_change_to_updated_year
+      assert_equal({ "name" => ["Rails", "Ruby"] }, record.changes)
     end
 
     def test_stored_columns_are_deserialized_on_update

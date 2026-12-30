@@ -239,7 +239,8 @@ module ActiveRecord
         end
 
         def _touch_row(attribute_names, time)
-          # Adds the locking column to `attribute_names` if it is incremented.
+          # Adds the locking column to `attribute_names` if it is incremented,
+          # and the columns the database returned.
           affected_rows = super
 
           if applying_deferred_touch?
