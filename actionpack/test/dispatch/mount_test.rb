@@ -103,44 +103,33 @@ class TestRoutingMount < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  def test_upload_is_readable_after_a_mounted_app_passes
+    passing = Rack::TempfileReaper.new(->(env) do
+      ActionDispatch::Request.new(env).request_parameters
+      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, []]
+    end)
+    receiving = ->(env) do
+      upload = ActionDispatch::Request.new(env).request_parameters.fetch("file")
+      [200, {}, [upload.read]]
+    end
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw do
+      mount passing, at: "/", as: :passing
+      post "/upload", to: receiving
+    end
+    data = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.txt\"\r\n\r\nhello\r\n--boundary--\r\n"
+    env = Rack::MockRequest.env_for("/upload", method: "POST", input: data, "CONTENT_TYPE" => "multipart/form-data; boundary=boundary")
+
+    status, _, body = routes.call(env)
+
+    assert_equal 200, status
+    assert_equal ["hello"], body
+  ensure
+    env&.fetch(Rack::RACK_TEMPFILES, [])&.each(&:close!)
+  end
+
   def test_with_fake_engine_does_not_call_invalid_method
     get "/fakeengine"
     assert_equal "OK", response.body
-  end
-
-  def test_mounting_closes_the_response_body_on_cascade_pass
-    closed = false
-    passing = lambda do |_env|
-      body = ["passed"]
-      body.define_singleton_method(:close) { closed = true }
-      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, body]
-    end
-
-    routes = ActionDispatch::Routing::RouteSet.new
-    routes.draw { mount passing, at: "/mounted", as: :passing }
-
-    routes.call(Rack::MockRequest.env_for("/mounted/missing"))
-
-    assert closed, "a mounted app's passed response body should be closed"
-  end
-
-  def test_closes_the_static_route_response_body_on_cascade_pass
-    closed = false
-    passing = lambda do |_env|
-      body = ["passed"]
-      body.define_singleton_method(:close) { closed = true }
-      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, body]
-    end
-
-    routes = ActionDispatch::Routing::RouteSet.new
-    routes.draw do
-      get "/declined", to: passing
-      get "/declined", to: ->(_env) { [200, {}, ["fallback"]] }
-    end
-
-    status, _, _ = routes.call(Rack::MockRequest.env_for("/declined"))
-
-    assert_equal 200, status
-    assert closed, "a static route's passed response body should be closed"
   end
 end
