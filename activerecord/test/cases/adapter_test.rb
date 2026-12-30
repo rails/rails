@@ -1066,6 +1066,29 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "a nested transaction uses the adapter's create_savepoint" do
+        connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+        connection.singleton_class.define_method(:create_savepoint) do |name = current_savepoint_name|
+          internal_execute("SAVEPOINT #{name} /* overridden */", "TRANSACTION")
+        end
+        statements = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          statements << payload[:sql] if payload[:connection].equal?(connection) && payload[:name] == "TRANSACTION"
+        end
+
+        connection.transaction(joinable: false) do
+          connection.transaction(requires_new: true) do
+            connection.execute("SELECT 1")
+          end
+        end
+
+        assert_equal ["SAVEPOINT active_record_1 /* overridden */", "RELEASE SAVEPOINT active_record_1"], statements[1, 2]
+        assert_equal 4, statements.size
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+        connection&.disconnect!
+      end
+
       test "a retryable query that loses the connection after a named savepoint raises and does not commit" do
         connection = ActiveRecord::Base.connection_pool.send(:new_connection)
         count = "SELECT COUNT(*) FROM posts"
