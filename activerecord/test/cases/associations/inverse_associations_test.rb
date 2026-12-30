@@ -635,6 +635,71 @@ class InverseHasManyTests < ActiveRecord::TestCase
     assert_predicate book.association(:order), :loaded?
   end
 
+  def test_find_on_loaded_inverse_association_with_composite_primary_key
+    author_class = Class.new(Cpk::Author) do
+      def self.name
+        "Cpk::AuthorWithInverse"
+      end
+
+      has_many :inverse_books, class_name: "Cpk::Book", foreign_key: :author_id, inverse_of: :author
+      has_many :ordered_inverse_books, -> { order(id: :desc) }, class_name: "Cpk::Book", foreign_key: :author_id, inverse_of: :author
+      has_many :limited_inverse_books, -> { order(id: :desc).limit(1) }, class_name: "Cpk::Book", foreign_key: :author_id, inverse_of: :author
+      has_many :offset_inverse_books, -> { order(id: :desc).offset(1) }, class_name: "Cpk::Book", foreign_key: :author_id, inverse_of: :author
+    end
+
+    author = author_class.create!(name: "John")
+    book1 = Cpk::Book.create!(id: [author.id, 1], title: "Book 1")
+    book2 = Cpk::Book.create!(id: [author.id, 2], title: "Book 2")
+
+    unloaded_ordered = author.ordered_inverse_books.find(book1.id, book2.id)
+    assert_equal [book2, book1], unloaded_ordered
+
+    author.ordered_inverse_books.load
+    assert_equal unloaded_ordered, author.ordered_inverse_books.find(book1.id, book2.id)
+
+    unloaded_limited = author.limited_inverse_books.find(book1.id, book2.id)
+    assert_equal [book2], unloaded_limited
+    author.limited_inverse_books.load
+    assert_equal unloaded_limited, author.limited_inverse_books.find(book1.id, book2.id)
+
+    unloaded_offset = author.offset_inverse_books.find(book1.id, book2.id)
+    assert_equal [book1], unloaded_offset
+    author.offset_inverse_books.load
+    assert_equal unloaded_offset, author.offset_inverse_books.find(book1.id, book2.id)
+
+    author.inverse_books.load
+    assert_predicate author.inverse_books, :loaded?
+
+    found = author.inverse_books.find(book1.id)
+    assert_equal book1, found
+    assert_same author.inverse_books.to_a.find { |b| b.id == book1.id }, found
+
+    assert_equal book1, author.inverse_books.find(book1.id.map(&:to_s))
+    assert_equal [book1], author.inverse_books.find([book1.id])
+    assert_equal [book1], author.inverse_books.find([book1.id, book1.id])
+    assert_equal book1, author.inverse_books.find(book1.id, book1.id)
+    assert_equal [], author.inverse_books.find([])
+    assert_equal [book1, book2], author.inverse_books.find(book1.id, book2.id)
+    assert_equal [book2, book1], author.inverse_books.find([book2.id, book1.id])
+
+    assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find() }
+    assert_raise(ArgumentError) { author.inverse_books.find(book1) }
+    assert_raise(TypeError) { author.inverse_books.find(1) }
+    assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find([author.id, 999]) }
+    assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find([[author.id, 999]]) }
+    error = assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find(book1.id, [author.id, 999]) }
+    assert_match(/found 1 results, but was looking for 2/, error.message)
+
+    # Unsaved record with incomplete composite key should not match
+    author.inverse_books.build(id: [author.id, nil], title: "Draft")
+    assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find([author.id, nil]) }
+    assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find([author.id, ""]) }
+
+    # Duplicate in-memory records with the same ID must not mask a missing ID
+    author.inverse_books.target << Cpk::Book.new(id: book1.id, title: "Duplicate in memory")
+    assert_raise(ActiveRecord::RecordNotFound) { author.inverse_books.find(book1.id, [author.id, 999]) }
+  end
+
   def test_raise_record_not_found_error_when_invalid_ids_are_passed
     # delete all interest records to ensure that hard coded invalid_id(s)
     # are indeed invalid.

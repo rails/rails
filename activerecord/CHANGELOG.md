@@ -1,3 +1,17 @@
+*   Support composite primary keys in `CollectionAssociation#find` when the
+    association is loaded with `:inverse_of`.
+
+    Previously, composite IDs such as `[author_id, number]` were flattened into
+    scalar IDs when scanning a loaded association, raising
+    `ActiveRecord::RecordNotFound`.
+
+    ```ruby
+    author.editions.load
+    author.editions.find([author.id, 123])
+    ```
+
+    *Daniele Pestilli*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was
