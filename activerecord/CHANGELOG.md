@@ -1,3 +1,19 @@
+*   Find a record by its primary key in one query on relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).find(1)
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts WHERE posts.id = 1 LIMIT 1
+    SELECT posts.*, comments.* FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1 AND posts.id = 1
+    -- After
+    SELECT posts.*, comments.* FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1
+    ```
+
+    *Ryuta Kamizono*
+
 *   Read the ids of each batch in one query in `in_batches` on relations with
     `eager_load` or `includes`, and leave unreferenced joins out of it.
 

@@ -614,7 +614,11 @@ module ActiveRecord
         relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
 
         if eager_loading && limit_needs_distinct_records?(join_dependency)
-          relation = relation.distinct_relation_for_primary_key
+          if limited_to_one_record_by_primary_key?
+            relation.limit!(nil)
+          else
+            relation = relation.distinct_relation_for_primary_key
+          end
         end
 
         if block_given?
@@ -694,6 +698,14 @@ module ActiveRecord
             model.columns_hash.key?(column.to_s)
           end
         end
+      end
+
+      # With a value for the primary key, all the joined rows are of one record.
+      def limited_to_one_record_by_primary_key?
+        return false if offset_value || !limit_value.is_a?(Integer) || limit_value < 1
+
+        values = where_clause.to_h(table.name, equality_only: true)
+        primary_key && Array(primary_key).none? { |column| values[column].nil? }
       end
 
       def limit_needs_distinct_records?(join_dependency)
