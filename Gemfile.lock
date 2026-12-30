@@ -1,3 +1,10 @@
+GIT
+  remote: https://github.com/bcrypt-ruby/bcrypt-ruby.git
+  revision: cf9e1d6af02245533bd67d6f19e36ae72e3f8d38
+  branch: master
+  specs:
+    bcrypt (3.1.22)
+
 PATH
   remote: .
   specs:
@@ -146,7 +153,6 @@ GEM
       concurrent-ruby (~> 1.0, >= 1.0.1)
       dante (> 0.1.5)
     base64 (0.3.0)
-    bcrypt (3.1.22)
     bcrypt_pbkdf (1.1.2)
     beaneater (1.1.4)
     benchmark (0.5.0)
@@ -717,7 +723,7 @@ DEPENDENCIES
   aws-sdk-sns
   azure-storage-blob (~> 2.0)
   backburner
-  bcrypt (~> 3.1.11)
+  bcrypt!
   bootsnap (>= 1.4.4)
   brakeman
   capybara (>= 3.39)
