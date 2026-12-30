@@ -129,6 +129,16 @@ class ExecutorTest < ActiveSupport::TestCase
     assert_same raised_error, error_report.error
   end
 
+  def test_error_reporting_of_a_syntax_error
+    raised_error = nil
+    error_report = assert_error_reported(SyntaxError) do
+      raised_error = assert_raises SyntaxError do
+        call_and_return_body { eval "broken =" }
+      end
+    end
+    assert_same raised_error, error_report.error
+  end
+
   def test_error_reporting_with_show_exception
     middleware = Rack::Lint.new(
       ActionDispatch::Executor.new(
@@ -145,6 +155,18 @@ class ExecutorTest < ActiveSupport::TestCase
       middleware.call(env)
     end
     assert_instance_of TypeError, error_report.error
+  end
+
+  def test_error_reporting_of_a_syntax_error_with_show_exception
+    app = middleware(ActionDispatch::ShowExceptions.new(
+      ->(_env) { eval "broken =" },
+      ->(_env) { [500, {}, ["Oops"]] },
+    ))
+
+    error_report = assert_error_reported(SyntaxError) do
+      assert_equal 500, app.call(Rack::MockRequest.env_for).first
+    end
+    assert_instance_of SyntaxError, error_report.error
   end
 
   class BusinessAsUsual < StandardError; end
