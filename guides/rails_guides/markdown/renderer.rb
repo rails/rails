@@ -114,7 +114,7 @@ module RailsGuides
             when "bash"
               /^\$ /
             when "irb"
-              /^(irb.*?|\w+\(\w+\))> /
+              /^(irb.*?|[\w-]+\(\w+\))> /
             end
 
           if prompt_regexp
