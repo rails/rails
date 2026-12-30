@@ -267,6 +267,13 @@ class TimeZoneTest < ActiveSupport::TestCase
     assert_true twz.dst?
   end
 
+  def test_time_with_zone_from_a_datetime_enforces_spring_dst_rules
+    zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
+    twz = ActiveSupport::TimeWithZone.new(nil, zone, DateTime.new(2006, 4, 2, 2, 30))
+    assert_equal DateTime.new(2006, 4, 2, 3, 30), twz.time
+    assert_equal Time.utc(2006, 4, 2, 7, 30), twz.utc
+  end
+
   def test_local_enforces_spring_dst_rules_with_a_multi_hour_gap
     zone = ActiveSupport::TimeZone["Antarctica/Troll"] # 2-hour DST
     twz = zone.local(2025, 3, 30, 1) # 1AM does not exist because at 1AM, time springs forward to 3AM
