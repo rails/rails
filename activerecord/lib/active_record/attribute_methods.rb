@@ -427,13 +427,18 @@ module ActiveRecord
         end
 
         def define_attribute_method_proxy(pattern, attr_name, owner:, as:)
-          slot = attributes_builder.indexes[attr_name]
+          slot = attribute_slot(attr_name)
 
           if slot && in_attribute_method_layout?(attr_name, slot) && compilable_by_slot?(pattern)
             define_attribute_method_by_slot(pattern, slot, owner: owner, as: as)
           else
             super
           end
+        end
+
+        #: (String) -> Integer?
+        def attribute_slot(name)
+          attributes_builder.indexes[name] if schema_loaded?
         end
 
         #: (String, Integer) -> bool
