@@ -292,6 +292,30 @@ module ActiveRecord
           _, status = Process.wait2(pid)
           assert_equal 0, status.exitstatus, "reaper thread should stay alive until the last pool is discarded"
         end
+
+        def test_pool_can_be_registered_in_process_forked_while_reaper_checks_pools
+          checking = Thread::Queue.new
+          resume = Thread::Queue.new
+          pool = FakePool.new
+          pool.define_singleton_method(:discarded?) do
+            checking << true
+            resume.pop
+            super()
+          end
+          ConnectionPool::Reaper.new(pool, 0.001).run
+          assert checking.pop(timeout: 5), "reaper did not check the pool"
+
+          pid = fork do
+            ConnectionPool::Reaper.new(FakePool.new, 0.002).run
+            exit!(0)
+          end
+
+          _, status = Process.wait2(pid)
+          assert_predicate status, :success?
+        ensure
+          pool.discard!
+          resume.close
+        end
       end
 
       def test_pools_with_different_frequencies_share_one_reaper_thread
