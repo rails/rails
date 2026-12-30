@@ -1,3 +1,23 @@
+*   Fix the size in the collection cache version with `eager_load`.
+
+    The joined rows were counted instead of the records unless the relation was
+    loaded, so the version changed once it was loaded. Cache entries of the
+    affected relations are invalidated once.
+
+    ```ruby
+    developers = Developer.eager_load(:projects)
+
+    # Before
+    developers.cache_version      # => "12-20261230180050660361"
+    developers.load.cache_version # => "11-20261230180050660361"
+
+    # After
+    developers.cache_version      # => "11-20261230180050660361"
+    developers.load.cache_version # => "11-20261230180050660361"
+    ```
+
+    *Ryuta Kamizono*
+
 *   Don't copy counter cache columns in `dup`.
 
     `dup` doesn't copy the associations, but the copy kept their counters, so

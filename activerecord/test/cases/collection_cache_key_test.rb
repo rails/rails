@@ -8,6 +8,7 @@ require "models/topic"
 require "models/post"
 require "models/comment"
 require "models/ship"
+require "models/cpk"
 
 module ActiveRecord
   class CollectionCacheKeyTest < ActiveRecord::TestCase
@@ -104,6 +105,44 @@ module ActiveRecord
     test "cache_key for loaded relation with includes" do
       comments = Comment.includes(:post).where("posts.type": "Post").load
       assert_match(/\Acomments\/query-(\h+)-(\d+)-(\d+)\z/, comments.cache_key)
+    end
+
+    test "cache_key with eager_load counts each record once" do
+      developers = Developer.eager_load(:projects)
+      with_projects = developers.where("projects.name": ["Active Record", "Active Controller"])
+
+      [
+        developers,
+        developers.order("projects.name"),
+        developers.order(:id).limit(2),
+        with_projects,
+        with_projects.order("projects.name").limit(2),
+      ].each do |relation|
+        assert_equal relation.spawn.load.cache_key, relation.cache_key
+      end
+    end
+
+    test "cache_key with eager_load and a composite primary key counts each record once" do
+      order = Cpk::Order.create!(shop_id: 1)
+      order.books.create!(id: [1, 100], title: "a")
+      order.books.create!(id: [1, 101], title: "b")
+
+      orders = Cpk::Order.eager_load(:books).where("cpk_books.title": ["a", "b"])
+
+      assert_equal orders.spawn.load.cache_key, orders.cache_key
+    end
+
+    test "cache_key with eager_load leaves out unreferenced joins" do
+      developers = Developer.eager_load(:projects)
+
+      with_collection_cache_versioning do
+        [developers, developers.order(:id).limit(2)].each do |relation|
+          queries = capture_sql { relation.cache_version }
+
+          assert_equal 1, queries.size
+          assert_no_match(/JOIN/, queries.first)
+        end
+      end
     end
 
     test "insert_all will update cache_key" do

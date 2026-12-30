@@ -507,7 +507,7 @@ module ActiveRecord
           # the select doesn't change which rows DISTINCT ON keeps.
           except(:select).distinct_on_subquery
         elsif eager_loading?
-          apply_join_dependency
+          subquery_without_joins || distinct_joined_records
         else
           self
         end
@@ -516,7 +516,7 @@ module ActiveRecord
           column = c.visitor.compile(table[timestamp_column])
           select_values = "COUNT(*) AS #{model.adapter_class.quote_column_name("size")}, MAX(%s) AS timestamp"
 
-          if collection.has_limit_or_offset?
+          if collection.has_limit_or_offset? || (eager_loading? && collection.distinct_value)
             query = collection.select("#{column} AS collection_cache_key_timestamp")
             query._select!(table[Arel.star]) if distinct_value && collection.select_values.empty?
             subquery_alias = "subquery_for_cache_key"
@@ -1560,6 +1560,19 @@ module ActiveRecord
         end
 
         relation.arel
+      end
+
+      # The joined rows of a record are one record once loaded.
+      def distinct_joined_records
+        relation = apply_join_dependency
+
+        if primary_key && group_values.empty? && !relation.has_limit_or_offset?
+          relation.order_values = relation.fallback_order_values = []
+          relation.select_values = Array(primary_key)
+          relation.distinct!
+        end
+
+        relation
       end
 
       def _substitute_values(values)
