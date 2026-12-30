@@ -15,12 +15,14 @@ module ActiveRecord
         private
           #: (String, owner: ActiveSupport::CodeGenerator, ?as: String) -> void
           def define_method_attribute(canonical_name, owner:, as: canonical_name)
-            slot = attributes_builder.indexes[canonical_name]
-            unless slot
-              raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
+            if schema_loaded?
+              slot = attributes_builder.indexes[canonical_name]
+              unless slot
+                raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
+              end
             end
 
-            if in_attribute_method_layout?(canonical_name, slot)
+            if slot && in_attribute_method_layout?(canonical_name, slot)
               define_attribute_reader_by_slot(slot, owner: owner, as: as)
             else
               define_attribute_reader_by_name(canonical_name, owner: owner, as: as)

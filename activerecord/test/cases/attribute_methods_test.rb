@@ -1360,6 +1360,36 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal "b", topic.content
   end
 
+  test "define_attribute_method works when the table doesn't exist" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "nonexistent_topics"
+      attribute :title, :string
+    end
+
+    klass.define_attribute_method(:title)
+
+    assert klass.method_defined?(:title)
+    assert klass.method_defined?(:title=)
+    assert klass.method_defined?(:title_changed?)
+  end
+
+  test "define_attribute_method works on an abstract class without a table" do
+    abstract = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      define_attribute_method :title
+
+      def title
+        super.upcase
+      end
+    end
+    topic = Class.new(abstract) { self.table_name = "topics" }.new(title: "a")
+    post = Class.new(abstract) { self.table_name = "posts" }.new(title: "b", body: "c")
+
+    assert_equal "A", topic.title
+    assert_equal "B", post.title
+    assert_equal [nil, "b"], post.title_change
+  end
+
   test "define_attribute_method raises for a name that isn't an attribute" do
     klass = Class.new(ActiveRecord::Base)
     klass.table_name = "topics"

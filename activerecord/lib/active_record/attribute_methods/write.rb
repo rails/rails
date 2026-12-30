@@ -15,7 +15,7 @@ module ActiveRecord
         private
           #: (String, owner: ActiveSupport::CodeGenerator, ?as: String) -> void
           def define_method_attribute=(canonical_name, owner:, as: canonical_name)
-            slot = attributes_builder.indexes[canonical_name]
+            slot = attribute_slot(canonical_name)
 
             if slot && in_attribute_method_layout?(canonical_name, slot)
               define_attribute_writer_by_slot(slot, owner: owner, as: as)
