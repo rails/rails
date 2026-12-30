@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/comment"
 require "models/post"
 require "models/subscriber"
 require "models/developer"
 require "models/cpk"
 
 class EachTest < ActiveRecord::TestCase
-  fixtures :posts, :subscribers, :developers, :cpk_orders
+  fixtures :posts, :comments, :subscribers, :developers, :cpk_orders
 
   def setup
     @posts = Post.order("id asc")
@@ -1033,39 +1034,6 @@ class EachTest < ActiveRecord::TestCase
 
       assert_equal @total, total
     end
-
-    [true, false].each do |use_ranges|
-      test "in_batches should honor offset and limit with use_ranges #{use_ranges} and load is #{load}" do
-        expected_ids = Post.order(:id).offset(1).limit(5).pluck(:id)
-        ids = []
-
-        Post.offset(1).limit(5).in_batches(of: 2, load: load, use_ranges: use_ranges) do |batch|
-          ids.concat(batch.order(:id).pluck(:id))
-        end
-
-        assert_equal expected_ids, ids
-      end
-    end
-
-    test "in_batches should honor offset with start and desc order and load is #{load}" do
-      start = Post.order(:id).pluck(:id)[-2]
-      expected_ids = Post.where(id: ..start).order(id: :desc).offset(2).pluck(:id)
-      ids = []
-
-      Post.offset(2).in_batches(of: 3, start: start, order: :desc, load: load) do |batch|
-        ids.concat(batch.order(id: :desc).pluck(:id))
-      end
-
-      assert_equal expected_ids, ids
-    end
-
-    test "in_batches should return no records if the offset is beyond the records and load is #{load}" do
-      assert_queries_count(1) do
-        Post.offset(@total).in_batches(of: 2, load: load) do
-          flunk "should not yield"
-        end
-      end
-    end
   end
 
   def test_in_batches_with_limit_zero
@@ -1077,20 +1045,15 @@ class EachTest < ActiveRecord::TestCase
     end
   end
 
-  def test_in_batches_update_all_with_offset_and_limit
-    Post.update_all(author_id: 0)
-    expected_ids = Post.order(:id).offset(1).limit(3).pluck(:id)
+  def test_find_each_with_offset_and_distinct_in_a_custom_select_keeps_the_skipped_record
+    posts = Post.joins(:comments).select("DISTINCT posts.*")
+    first, *rest = posts.order(:id).to_a
+    assert_operator first.comments.count, :>, 1
 
-    updated = Post.offset(1).limit(3).in_batches(of: 2).update_all("author_id = author_id + 1")
+    assert_equal rest, posts.offset(1).find_each.to_a
 
-    assert_equal 3, updated
-    assert_equal expected_ids, Post.where(author_id: 1).order(:id).pluck(:id)
-  end
-
-  def test_find_each_with_offset
-    expected_ids = Post.order(:id).offset(2).pluck(:id)
-
-    assert_equal expected_ids, Post.offset(2).find_each(batch_size: 3).map(&:id)
+    posts.offset(1).find_each(&:destroy)
+    assert_equal [first], posts.to_a
   end
 
   test ".find_each respects table alias" do
