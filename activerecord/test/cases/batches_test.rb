@@ -1269,6 +1269,60 @@ class EachTest < ActiveRecord::TestCase
     assert_equal expected_ids, Post.offset(2).find_each(batch_size: 3).map(&:id)
   end
 
+  def test_find_each_with_offset_and_distinct_in_a_custom_select
+    posts = Post.joins(:comments).select("DISTINCT posts.*")
+    first, *rest = posts.order(:id).to_a
+    assert_operator first.comments.count, :>, 1
+
+    assert_equal rest, posts.offset(1).find_each(batch_size: 2).to_a
+    assert_equal rest.first(3), posts.offset(1).limit(3).find_each(batch_size: 2).to_a
+
+    posts.offset(1).find_each(batch_size: 2, &:destroy)
+    assert_equal [first], posts.to_a
+  end
+
+  def test_in_batches_with_offset_and_distinct_in_a_custom_select
+    posts = Post.joins(:comments).select("DISTINCT posts.*")
+    first, *rest = posts.order(:id).to_a
+    assert_operator first.comments.count, :>, 1
+
+    [nil, true].each do |use_ranges|
+      batches = posts.offset(1).in_batches(of: 2, use_ranges: use_ranges)
+      assert_equal rest, batches.flat_map { |batch| batch.sort_by(&:id) }
+    end
+
+    posts.offset(1).in_batches(of: 2, &:destroy_all)
+    assert_equal [first], posts.to_a
+  end
+
+  def test_in_batches_with_offset_and_distinct_in_a_custom_select_with_includes
+    posts = Post.includes(:author).select("DISTINCT id, author_id")
+
+    assert_equal posts.order(:id).drop(1), posts.offset(1).in_batches(of: 100).flat_map { |batch| batch.sort_by(&:id) }
+  end
+
+  def test_in_batches_with_offset_and_distinct_in_a_custom_select_with_binds
+    posts = Post.joins(:comments).select(Arel.sql("DISTINCT posts.*, ? AS marker", 1))
+
+    assert_equal posts.order(:id).drop(1), posts.offset(1).in_batches(of: 100).flat_map { |batch| batch.sort_by(&:id) }
+  end
+
+  unless current_adapter?(:PostgreSQLAdapter)
+    def test_find_each_with_offset_and_having_on_a_select_alias
+      posts = Post.joins(:comments).group(:id).select("posts.*, COUNT(*) AS total").having("total > 0")
+
+      assert_equal posts.order(:id).drop(1), posts.offset(1).find_each(batch_size: 2).to_a
+    end
+  end
+
+  def test_in_batches_with_offset_should_not_use_the_query_cache
+    Post.cache do
+      assert_queries_count(4) do
+        2.times { Post.offset(1).in_batches(of: 100) { } }
+      end
+    end
+  end
+
   test ".find_each respects table alias" do
     assert_queries_count(1) do
       table_alias = Post.arel_table.alias("omg_posts")

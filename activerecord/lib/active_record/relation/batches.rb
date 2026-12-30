@@ -517,16 +517,32 @@ module ActiveRecord
         relation = relation.reorder(cursor.zip(batch_directions).to_h).limit(batch_limit)
         relation = apply_limits(relation, start, finish, batch_directions, batch_predicate)
 
-        if offset_value
-          # The offset applies only once, so turn it into a start cursor and
-          # leave it out of the batch queries.
-          start = relation.pick(*cursor)
-          return if start.nil?
-          relation = apply_start_limit(relation.except(:offset), start, batch_directions, batch_predicate)
-        end
-
         relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
         batch_relation = relation
+
+        if offset_value
+          # The offset applies only once, so only the first query has it.
+          relation = relation.except(:offset)
+
+          unless load
+            # Plucking only the cursor would drop a custom select, and with it
+            # the DISTINCT that decides which rows the offset counts.
+            select = select_values.first
+            select = select.sql_with_placeholders if select.is_a?(Arel::Nodes::BoundSqlLiteral)
+            distinct = !eager_loading? && /\A\s*DISTINCT\b(?!\s+ON\b)/i === select
+
+            if distinct
+              columns = batch_relation.arel_columns(select_values)
+              start = batch_relation.except(:includes).pick(*columns, *cursor)&.last(cursor.size)
+            else
+              start = batch_relation.pick(*cursor)
+            end
+
+            return if start.nil?
+            batch_relation = relation = apply_start_limit(relation, start, batch_directions, batch_predicate)
+          end
+        end
+
         empty_scope = to_sql == model.unscoped.all.to_sql
         operators = build_batch_continuation_operators(batch_directions)
         use_ranges = !load && ((empty_scope && use_ranges != false) || use_ranges)
