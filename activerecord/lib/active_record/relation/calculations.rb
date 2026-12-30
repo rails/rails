@@ -419,8 +419,16 @@ module ActiveRecord
     #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
+        order_source = order_columns_source
+
+        # The order of a GROUP BY can't use the columns of a joined table or a subquery.
+        if group_values.empty? && distinct_on_values.empty? &&
+            (![:own, :function].include?(order_source) || !from_clause.empty?)
+          return except(:distinct).pluck(*primary_key).then(&:uniq)
+        end
+
         relation = apply_join_dependency(eager_loading: false)
-        own = relation.without_removable_joins if distinct_on_values.empty?
+        own = relation.without_removable_joins(order_source) if distinct_on_values.empty?
         return (own || relation.group!(*primary_key)).pluck(*primary_key)
       end
 
