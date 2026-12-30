@@ -934,11 +934,15 @@ module ActiveRecord
         # requires that the ORDER BY include the distinct column.
         def columns_for_distinct(columns, orders) # :nodoc:
           order_columns = orders.compact_blank.map { |s|
-            # Convert Arel node to string
-            s = visitor.compile(s) unless s.is_a?(String)
-            # Remove any ASC/DESC modifiers
-            s.gsub(/\s+(?:ASC|DESC)\b/i, "")
-             .gsub(/\s+NULLS\s+(?:FIRST|LAST)\b/i, "")
+            if s.is_a?(Arel::Nodes::Ordering)
+              s = s.expr while s.is_a?(Arel::Nodes::Ordering)
+              visitor.compile(s)
+            else
+              # Convert Arel node to string
+              s = visitor.compile(s) unless s.is_a?(String)
+              # Remove any ASC/DESC and NULLS FIRST/LAST modifiers, but not in a string literal
+              s.gsub(/('[^']*')|\s+(?:ASC|DESC|NULLS\s+(?:FIRST|LAST))\b/i) { $1 }
+            end
           }.compact_blank.map.with_index { |column, i| "#{column} AS alias_#{i}" }
 
           (order_columns << super).join(", ")

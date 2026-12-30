@@ -1327,6 +1327,35 @@ class EagerAssociationTest < ActiveRecord::TestCase
     )
   end
 
+  def test_limited_eager_load_with_direction_in_string_literal
+    post = posts(:thinking)
+    post.update_columns(title: "in desc order")
+
+    assert_equal [post], Post.eager_load(:comments).in_order_of(:title, ["in desc order"]).limit(2)
+
+    order = Arel.sql("CASE WHEN posts.title = 'in desc order' THEN 0 ELSE 1 END, posts.id DESC")
+    assert_equal post, Post.eager_load(:comments).order(order).limit(2).first
+  end
+
+  def test_limited_eager_load_with_binds_in_order
+    post = posts(:thinking)
+    title = Post.predicate_builder[:title, post.title]
+    has_title = Arel::Nodes::Case.new.when(title).then(1).else(0)
+    relation = Post.eager_load(:comments).where("posts.id > ?", 0).where(author_id: post.author_id).limit(2)
+
+    [
+      has_title.desc,
+      has_title.desc.nulls_last,
+      Arel.sql("CASE WHEN posts.title = ? THEN 0 ELSE 1 END", post.title),
+      Arel.sql("CASE WHEN posts.title = :title THEN 1 ELSE 0 END DESC", title: post.title),
+    ].each do |order|
+      expected = relation.unscope(:limit).order(order, :id).to_a.first(2)
+
+      assert_equal post, expected.first
+      assert_equal expected, relation.order(order, :id).to_a
+    end
+  end
+
   def test_limited_eager_with_order_on_the_own_table_does_not_number_rows
     queries = capture_sql { Post.eager_load(:comments).order("UPPER(posts.title)", id: :desc).limit(2).load }
 
