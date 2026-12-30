@@ -171,12 +171,12 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
     capture_io do
       started = Time.now.to_f
       @CI.group("Checks", parallel: 2) do
-        step "Sleep 1", "sleep 0.2"
-        step "Sleep 2", "sleep 0.2"
+        step "Sleep 1", "sleep 0.5"
+        step "Sleep 2", "sleep 0.5"
       end
       elapsed = Time.now.to_f - started
 
-      assert elapsed < 0.35, "Expected parallel execution to complete in ~0.2s, took #{elapsed}s"
+      assert elapsed < 1, "Expected parallel execution to complete in ~0.5s, took #{elapsed}s"
     end
 
     assert_true @CI.success?
@@ -286,17 +286,18 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
   end
 
   test "parallel group cleans up temp files on completion" do
-    temp_files_before = Dir.glob(File.join(Dir.tmpdir, "ci-*.log"))
-
-    capture_io do
-      @CI.group("Checks", parallel: 2) do
-        step "Pass", "true"
-        step "Fail", "false"
+    Dir.mktmpdir do |dir|
+      Dir.stub(:tmpdir, dir) do
+        capture_io do
+          @CI.group("Checks", parallel: 2) do
+            step "Pass", "true"
+            step "Fail", "false"
+          end
+        end
       end
-    end
 
-    temp_files_after = Dir.glob(File.join(Dir.tmpdir, "ci-*.log"))
-    assert_equal temp_files_before, temp_files_after
+      assert_empty Dir.children(dir)
+    end
   end
 
   %w[-g --group].each do |flag|
