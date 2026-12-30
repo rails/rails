@@ -202,6 +202,28 @@ module ActiveSupport
         end
       end
 
+      def test_to_delimited_with_a_frozen_to_s
+        # Integer#to_s is frozen on some Ruby implementations.
+        number = Class.new do
+          def initialize(value)
+            @value = value
+          end
+
+          def to_d
+            BigDecimal(@value)
+          end
+
+          def to_s
+            @value.dup.freeze
+          end
+        end
+
+        [@instance_with_helpers, TestClassWithClassNumberHelpers, ActiveSupport::NumberHelper].each do |number_helper|
+          assert_equal "12,345,678", number_helper.number_to_delimited(number.new("12345678"))
+          assert_equal "-1 234", number_helper.number_to_delimited(number.new("-1234"), delimiter: " ")
+        end
+      end
+
       def test_to_rounded
         [@instance_with_helpers, TestClassWithClassNumberHelpers, ActiveSupport::NumberHelper].each do |number_helper|
           assert_equal("-111.235", number_helper.number_to_rounded(-111.2346))
