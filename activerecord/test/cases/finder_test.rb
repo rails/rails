@@ -1944,6 +1944,48 @@ class FinderTest < ActiveRecord::TestCase
       order("author_addresses_authors.id DESC").limit(3).to_a.size
   end
 
+  def test_find_by_primary_key_with_eager_load_takes_one_query
+    posts = Post.eager_load(:comments).order("comments.id")
+    comments = Comment.where(post_id: 1).order(:id).to_a
+    assert_operator comments.size, :>, 1
+
+    [
+      -> { posts.find(1) },
+      -> { posts.find_by(id: 1) },
+      -> { posts.where(id: 1).first },
+      -> { posts.where(id: 1).last },
+    ].each do |finder|
+      post = assert_queries_count(1, &finder)
+
+      assert_equal 1, post.id
+      assert_no_queries { assert_equal comments, post.comments.sort_by(&:id) }
+    end
+  end
+
+  def test_find_by_composite_primary_key_with_eager_load_takes_one_query
+    order = Cpk::Order.create!(id: [1, 2])
+
+    assert_equal order, assert_queries_count(1) { Cpk::Order.eager_load(:books).find(order.id) }
+  end
+
+  def test_eager_load_with_a_limit_and_a_primary_key_condition_that_can_match_many_records
+    posts = Post.eager_load(:comments).order(:id)
+
+    assert_equal [1], posts.where(id: [1, 2]).limit(1).map(&:id)
+    assert_equal [1], posts.where(id: 1).or(posts.where(id: 2)).limit(1).map(&:id)
+    assert_equal [1], posts.where(Post.arel_table[:id].eq(Comment.arel_table[:post_id])).limit(1).map(&:id)
+
+    orders = [2, 3].map { |id| Cpk::Order.create!(id: [1, id]) }
+    assert_equal [orders.first], Cpk::Order.eager_load(:books).where(shop_id: 1).order(:id).limit(1).to_a
+  end
+
+  def test_eager_load_with_an_offset_or_a_zero_limit_and_the_primary_key
+    posts = Post.eager_load(:comments).where(id: 1)
+
+    assert_empty posts.limit(1).offset(1).to_a
+    assert_empty posts.limit(0).to_a
+  end
+
   def test_find_with_eager_loading_collection_and_ordering_by_collection_primary_key
     assert_equal Post.first, Post.eager_load(comments: :ratings).
       order("posts.id, ratings.id, comments.id").first
