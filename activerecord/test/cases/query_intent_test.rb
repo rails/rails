@@ -247,12 +247,10 @@ module ActiveRecord
         original_perform_query.call(raw_connection, query_intent)
       end
 
-      connection.stub(:retry_deadline, 0.1) do
-        connection.stub(:backoff, ->(_) { sleep(0.2) }) do
-          connection.stub(:perform_query, perform_query) do
-            intent.execute!
-            assert_equal [[1]], intent.cast_result.rows
-          end
+      connection.stub(:backoff, ->(budget) { budget.define_singleton_method(:expired?) { true } }) do
+        connection.stub(:perform_query, perform_query) do
+          intent.execute!
+          assert_equal [[1]], intent.cast_result.rows
         end
       end
 
