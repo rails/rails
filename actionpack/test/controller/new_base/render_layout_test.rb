@@ -8,6 +8,7 @@ module ControllerLayouts
     self.view_paths = [ActionView::FixtureResolver.new(
       "layouts/application.html.erb" => "Main <%= yield %> Layout",
       "layouts/override.html.erb"    => "Override! <%= yield %>",
+      "layouts/locals.html.erb"      => "<%= yield %> <%= local_assigns.to_a.join(' ') %>",
       "basic.html.erb"               => "Hello world!",
       "controller_layouts/implicit/layout_false.html.erb" => "hi(layout_false.html.erb)"
     )]
@@ -22,6 +23,14 @@ module ControllerLayouts
 
     def override_renderable
       render TestRenderable.new, layout: "override"
+    end
+
+    def renderable_with_status
+      render TestRenderable.new, layout: "locals", status: 422
+    end
+
+    def renderable_with_locals
+      render TestRenderable.new, layout: "locals", locals: { name: "Local" }
     end
 
     def layout_false
@@ -70,6 +79,20 @@ module ControllerLayouts
       get "/controller_layouts/implicit/override_renderable"
 
       assert_body "Override! Hello, World!"
+      assert_status 200
+    end
+
+    test "rendering a renderable object doesn't pass render options to the layout as locals" do
+      get "/controller_layouts/implicit/renderable_with_status"
+
+      assert_body "Hello, World! "
+      assert_status 422
+    end
+
+    test "rendering a renderable object passes locals to the layout" do
+      get "/controller_layouts/implicit/renderable_with_locals"
+
+      assert_body "Hello, Local! name Local"
       assert_status 200
     end
 
