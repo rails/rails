@@ -1332,6 +1332,18 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
     end
   end
 
+  def test_encoding_as_json_without_params
+    with_routing do |routes|
+      routes.draw do
+        post "/foos_json", to: FooController, action: :foos_json
+      end
+
+      post "/foos_json", as: :json
+
+      assert_equal "application/json", request.media_type
+    end
+  end
+
   def test_doesnt_mangle_request_path
     with_routing do |routes|
       routes.draw do

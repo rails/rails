@@ -289,7 +289,7 @@ module ActionDispatch
           "HTTP_ACCEPT"    => request_encoder.accept_header || accept
         }
 
-        if body_params && request_encoder.content_type
+        if request_encoder.content_type
           request_env["CONTENT_TYPE"] = request_encoder.content_type
         end
 
