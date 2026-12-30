@@ -13,6 +13,32 @@ require "models/cpk"
 class DeleteAllTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :comments, :posts, :pets, :toys, :cpk_orders, :cpk_order_agreements
 
+  def test_delete_all_with_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).where(author_id: 1)
+    count = Post.where(author_id: 1).count
+
+    assert_queries_match(/\ADELETE((?!JOIN).)*\z/, count: 1) do
+      assert_equal count, posts.delete_all
+    end
+    assert_empty Post.where(author_id: 1)
+  end
+
+  def test_delete_all_with_eager_load_and_limit
+    ids = Post.order(:id).ids
+
+    assert_equal 3, Post.eager_load(:comments).order(:id).limit(3).delete_all
+    assert_equal ids.drop(3), Post.order(:id).ids
+  end
+
+  def test_delete_all_with_eager_load_keeps_joins_that_conditions_refer_to
+    ids = Comment.where(id: 1..4).distinct.pluck(:post_id)
+
+    Post.eager_load(:comments).where(comments: { id: 1..4 }).delete_all
+
+    assert_equal Post.ids.sort, Post.where.not(id: ids).ids.sort
+    assert_empty Post.where(id: ids)
+  end
+
   def test_destroy_all
     davids = Author.where(name: "David")
 

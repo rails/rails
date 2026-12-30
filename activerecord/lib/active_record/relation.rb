@@ -644,7 +644,7 @@ module ActiveRecord
       end
 
       model.with_connection do |c|
-        arel = eager_loading? ? apply_join_dependency.arel : arel()
+        arel = arel_for_update_or_delete_all(updates)
         arel.source.left = table
 
         key = model.primary_key_definition.arel_columns(table)
@@ -1099,7 +1099,7 @@ module ActiveRecord
       end
 
       model.with_connection do |c|
-        arel = eager_loading? ? apply_join_dependency.arel : arel()
+        arel = arel_for_update_or_delete_all
         arel.source.left = table
 
         key = model.primary_key_definition.arel_columns(table)
@@ -1547,6 +1547,19 @@ module ActiveRecord
         if all_queries
           registry.set_global_current_scope(model, previous_global)
         end
+      end
+
+      def arel_for_update_or_delete_all(updates = {})
+        return arel unless eager_loading?
+
+        relation = apply_join_dependency
+
+        # SQL in the updates can refer to the joined tables.
+        if updates.is_a?(Hash) && updates.each_value.none? { |value| Arel.arel_node?(value) }
+          relation = relation.without_removable_joins || relation
+        end
+
+        relation.arel
       end
 
       def _substitute_values(values)
