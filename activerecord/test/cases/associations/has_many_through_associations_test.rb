@@ -28,6 +28,7 @@ require "models/essay"
 require "models/category"
 require "models/categorization"
 require "models/member"
+require "models/member_detail"
 require "models/membership"
 require "models/club"
 require "models/program"
@@ -1493,6 +1494,47 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     assert_empty post.people.to_a
     assert_nil reader.person
+  end
+
+  def test_has_many_through_does_not_read_source_records_of_cleared_foreign_types
+    tag = Tag.new
+    tagging = tag.taggings.build(taggable: posts(:welcome))
+    tagging.taggable_type = nil
+
+    assert_empty tag.tagged_posts
+  end
+
+  def test_has_many_through_does_not_read_through_records_of_cleared_foreign_keys
+    organization = organizations(:nsa)
+    organization.member_details.create!
+    detail = MemberDetail.new(organization: organization)
+    detail.organization_id = nil
+
+    assert_empty detail.organization_member_details
+  end
+
+  def test_has_many_through_reads_nested_source_records_by_the_current_foreign_key
+    post_class = Class.new(Post) do
+      def self.name = "Post"
+      has_many :author_taggings, through: :categorizations, source: :post_taggings
+    end
+    post = post_class.new
+    categorization = post.categorizations.build(author_id: authors(:david).id)
+    assert_not_empty post.author_taggings
+    categorization.author_id = nil
+
+    assert_empty post.author_taggings
+  end
+
+  def test_has_many_through_does_not_keep_the_scope_of_a_changed_foreign_key
+    post = Post.new
+    reader = post.readers.build(person_id: people(:michael).id)
+
+    Person.all.scoping do
+      assert_equal [people(:michael)], post.people.to_a
+      reader.person_id = people(:david).id
+      assert_equal [people(:david)], post.people.to_a
+    end
   end
 
   def test_has_many_through_does_not_load_the_source_association_of_new_records
