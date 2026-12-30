@@ -162,19 +162,20 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     assert_no_difference_when_adding_callbacks_twice_for Pirate, :parrots
   end
 
-  def test_autosave_has_and_belongs_to_many_saves_nested_changes_of_unchanged_record
+  def test_adding_to_has_and_belongs_to_many_does_not_save_pending_nested_changes
     treasure = Treasure.create!(name: "Gold")
-    estimate = treasure.price_estimates.create!(price: 100)
+    treasure.price_estimates.create!(price: 100)
+    treasure.price_estimates.create!(price: 150)
+    estimate, other_estimate = treasure.reload.price_estimates.sort_by(&:id)
+    estimate.price = 200
+    other_estimate.mark_for_destruction
+    parrot = Parrot.create!(name: "Polly")
 
-    treasure = Treasure.find(treasure.id)
-    treasure.price_estimates.to_a.first.price = 200
-    assert_not_predicate treasure, :has_changes_to_save?
+    parrot.treasures << treasure
 
-    parrot = Parrot.new(name: "Polly")
-    parrot.autosaved_treasures << treasure
-    parrot.save!
-
-    assert_equal 200, estimate.reload.read_attribute(:price)
+    assert_equal [treasure], parrot.treasures.reload
+    assert_equal 100, estimate.reload.read_attribute(:price)
+    assert PriceEstimate.exists?(other_estimate.id)
   end
 
   def test_cyclic_autosaves_do_not_add_multiple_validations
