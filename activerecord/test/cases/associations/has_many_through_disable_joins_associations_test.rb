@@ -317,6 +317,13 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [@member2], assert_queries_count(3) { @author.no_joins_members.unnamed.limit(1) }
   end
 
+  def test_many_and_one_in_double_join
+    assert_predicate @author.no_joins_members, :many?
+
+    @comment2.destroy
+    assert_predicate @author.reload.no_joins_members, :one?
+  end
+
   def test_limit_and_scope_in_double_join_applies_limit_in_memory
     disable_joins_sql = capture_sql { @author.no_joins_members.unnamed.first }
     assert_no_match(/LIMIT 1/, disable_joins_sql.last)

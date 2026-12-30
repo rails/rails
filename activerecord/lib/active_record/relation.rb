@@ -1769,7 +1769,8 @@ module ActiveRecord
       end
 
       def limited_count
-        result = limit_value ? count(:all) : limit(2).count(:all)
+        # `limit` returns an array if the records are sorted in memory.
+        result = limit_value ? count(:all) : limit(2).size
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result
