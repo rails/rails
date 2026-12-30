@@ -538,12 +538,12 @@ module ActiveRecord
                   conn.visitor.compile(table[column])
                 end
 
-                values = conn.columns_for_distinct(
-                  primary_key_columns,
-                  effective_order_values
-                )
+                orders = effective_order_values.map { |order| inline_order_binds(conn, order) }
+                values = conn.columns_for_distinct(primary_key_columns, orders)
 
-                reselect(values).distinct!
+                relation = reselect(values).distinct!
+                relation.order_values = orders
+                relation
               end
 
             conn.select_rows(limited.arel, "SQL").map do |results|
@@ -619,6 +619,19 @@ module ActiveRecord
           yield relation, join_dependency
         else
           relation
+        end
+      end
+
+      # The order is in the SELECT too, where PostgreSQL has to find the same
+      # expression. A bind parameter would get another number in each of them.
+      def inline_order_binds(conn, order)
+        case order
+        when String, Arel::Attributes::Attribute
+          order
+        when Arel::Nodes::Ordering
+          order.class.new(inline_order_binds(conn, order.expr))
+        else
+          Arel.sql(conn.unprepared_statement { conn.to_sql(order) })
         end
       end
 
