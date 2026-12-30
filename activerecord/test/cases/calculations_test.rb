@@ -1504,6 +1504,52 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal relation.pluck(Arel.sql("COUNT(*)")), relation.limit(1).pluck(Arel.sql("COUNT(*)"))
   end
 
+  def test_distinct_pluck_with_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).distinct
+    author_ids = Post.all.map(&:author_id).uniq.sort
+
+    [
+      [posts, [:author_id], author_ids],
+      [posts, ["posts.author_id"], author_ids],
+      [posts, [{ posts: :author_id }], author_ids],
+      [posts.order(:author_id), [:author_id], author_ids],
+      [posts.where(author_id: 1), [:author_id, :id], Post.where(author_id: 1).map { |post| [post.author_id, post.id] }.sort],
+      [Post.eager_load(:author).distinct.order(:author_id).limit(2), [:author_id], author_ids.first(2)],
+    ].each do |relation, columns, expected|
+      values = nil
+      queries = capture_sql { values = relation.pluck(*columns) }
+
+      assert_match(/SELECT DISTINCT/, queries.first)
+      assert_no_match(/JOIN/, queries.first)
+      assert_equal expected, values.sort
+    end
+  end
+
+  def test_distinct_pluck_with_eager_load_keeps_joins_that_can_change_the_values
+    posts = Post.eager_load(:comments).distinct
+    records = Post.eager_load(:comments).to_a
+    commented = records.select { |post| post.comments.any? }
+
+    [
+      [posts.where("comments.id > 0"), [:author_id], commented.map(&:author_id).uniq],
+      [posts.where("comments.id > 0"), ["comments.post_id"], commented.map(&:id)],
+      [posts.where("comments.id > 0"), [:author_id, { comments: :post_id }], commented.map { |post| [post.author_id, post.id] }],
+      [posts.joins(:author), [:author_id], records.select(&:author).map(&:author_id).uniq],
+    ].each do |relation, columns, expected|
+      values = nil
+      queries = capture_sql { values = relation.pluck(*columns) }
+
+      assert_match(/JOIN/, queries.first)
+      assert_equal expected.sort, values.sort
+    end
+  end
+
+  def test_pluck_with_eager_load_returns_a_value_for_each_joined_row
+    rows = Post.eager_load(:comments).sum { |post| [post.comments.size, 1].max }
+
+    assert_equal rows, Post.eager_load(:comments).pluck(:id).size
+  end
+
   def test_pluck_with_join
     assert_equal [[2, 2], [4, 4]], Reply.includes(:topic).order(:id).pluck(:id, topics: [:id])
     assert_equal [[2, 2], [4, 4]], Reply.includes(:topic).order(:id).pluck(:id, topics: :id)

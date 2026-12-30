@@ -1,3 +1,19 @@
+*   Leave unreferenced joins out of `distinct.pluck` on relations with
+    `eager_load`, if only columns of the model's own table are plucked.
+
+    ```ruby
+    Post.eager_load(:comments).distinct.pluck(:author_id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT DISTINCT posts.author_id FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT DISTINCT posts.author_id FROM posts
+    ```
+
+    *Ryuta Kamizono*
+
 *   Leave unreferenced joins out of `ids` on relations with `eager_load`.
 
     ```ruby
