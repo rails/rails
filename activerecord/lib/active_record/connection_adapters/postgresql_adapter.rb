@@ -1121,7 +1121,8 @@ module ActiveRecord
         end
 
         def has_default_function?(default_value, default)
-          !default_value && %r{\w+\(.*\)|\(.*\)::\w+|CURRENT_DATE|CURRENT_TIMESTAMP}.match?(default)
+          # A NULL default can be stored with a cast, e.g. NULL::character varying.
+          !default_value && default && !default.start_with?("NULL::")
         end
 
         # See https://www.postgresql.org/docs/current/static/errcodes-appendix.html

@@ -171,6 +171,53 @@ class PostgresqlDefaultExpressionTest < ActiveRecord::TestCase
       assert_match %r/t\.date\s+"modified_date_function",\s+default: -> { "now\(\)" }/, output
       assert_match %r/t\.datetime\s+"modified_time_function",\s+default: -> { "now\(\)" }/, output
     end
+
+    test "schema dump includes default expressions without a function call" do
+      with_default_expressions do
+        output = dump_table_schema("default_expressions")
+        assert_match %r/t\.string\s+"created_by",\s+default: -> { "CURRENT_USER" }/, output
+        assert_match %r/t\.time\s+"created_at_time",.+default: -> { "LOCALTIME" }/, output
+        assert_match %r/t\.text\s+"tags",\s+default: -> { "ARRAY\['a'::text, 'b'::text\]" },\s+array: true/, output
+        assert_match %r/t\.integer\s+"ttl",\s+default: -> { "\(60 \* 60\)" }/, output
+      end
+    end
+
+    test "schema dump does not include null default with a cast" do
+      with_default_expressions do
+        assert_match %r/t\.string\s+"nickname",\s+limit: 5$/, dump_table_schema("default_expressions")
+      end
+    end
+
+    test "default expressions without a function call are applied on create" do
+      with_default_expressions do |klass|
+        [true, false].each do |partial_inserts|
+          klass.partial_inserts = partial_inserts
+
+          record = klass.create!
+          assert_equal %w(a b), record.tags
+          assert_equal 3600, record.ttl
+          assert_equal %w(a b), record.reload.tags
+          assert_equal 3600, record.ttl
+
+          assert_nil klass.create!(ttl: nil).reload.ttl
+        end
+      end
+    end
+
+    private
+      def with_default_expressions
+        connection = ActiveRecord::Base.lease_connection
+        connection.create_table :default_expressions, force: true do |t|
+          t.string :created_by, default: -> { "CURRENT_USER" }
+          t.time :created_at_time, default: -> { "LOCALTIME" }
+          t.text :tags, array: true, default: -> { "ARRAY['a', 'b']" }
+          t.integer :ttl, default: -> { "60 * 60" }
+          t.string :nickname, limit: 5, default: -> { "NULL" }
+        end
+        yield Class.new(ActiveRecord::Base) { self.table_name = "default_expressions" }
+      ensure
+        connection.drop_table :default_expressions, if_exists: true
+      end
   end
 end
 
