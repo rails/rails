@@ -403,7 +403,7 @@ module ActiveRecord
         return distinct_on_aggregation.pick(*column_names)
       end
 
-      limit(1).pluck(*column_names).then(&:first)
+      (first_row_with_includes(column_names) || limit(1)).pluck(*column_names).then(&:first)
     end
 
     # Same as #pick, but performs the query asynchronously and returns an
@@ -491,6 +491,24 @@ module ActiveRecord
           # An order on a joined table doesn't change how many records there are.
           relation = apply_join_dependency(eager_loading: false).without_removable_joins(:own)
           relation.select_values = [] if relation
+          relation
+        end
+      end
+
+      # The first joined row belongs to the first record, so there is no need to
+      # look for that record before reading the row.
+      def first_row_with_includes(column_names)
+        return unless has_include?(column_names.first) && group_values.empty? && distinct_on_values.empty?
+
+        columns = arel_columns(column_names, references: false)
+        return unless columns.all?(Arel::Attributes::Attribute)
+
+        relation = apply_join_dependency(eager_loading: false).limit!(1)
+
+        if own = relation.without_removable_joins
+          # Limiting the records before joining them is faster if the joins are needed.
+          own if columns.all? { |column| column.relation == table }
+        elsif !offset_value && !distinct_value
           relation
         end
       end

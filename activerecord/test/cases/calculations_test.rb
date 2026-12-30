@@ -1932,6 +1932,39 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [nil, 0], Post.includes(:comments).joins(:comments).pick(Arel.sql("MAX(posts.id), COUNT(*)"))
   end
 
+  def test_pick_with_eager_load_leaves_out_unreferenced_joins
+    first, second = Post.order(:id).first(2)
+    posts = Post.eager_load(:comments).order(:id)
+
+    queries = capture_sql do
+      assert_equal first.title, posts.pick(:title)
+      assert_equal [second.id, second.title], posts.offset(1).pick(:id, :title)
+      assert_async_equal first.title, posts.async_pick(:title)
+    end
+
+    assert_equal 3, queries.size
+    queries.each { |sql| assert_no_match(/JOIN/, sql) }
+  end
+
+  def test_pick_with_eager_load_referring_to_joined_table
+    post = posts(:welcome)
+    last_comment = post.comments.order(:id).last
+    posts = Post.eager_load(:comments).where(comments: { post_id: post.id })
+
+    assert_queries_count(1) do
+      assert_equal post.title, posts.order("comments.id").pick(:title)
+    end
+    assert_queries_count(1) do
+      assert_equal last_comment.id, posts.order("comments.id DESC").pick("comments.id")
+    end
+  end
+
+  def test_pick_with_eager_load_and_offset_skips_records
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order(:id)
+
+    assert_equal posts(:thinking).title, posts.offset(1).pick(:title)
+  end
+
   def test_grouped_calculation_with_polymorphic_relation
     part = ShipPart.create!(name: "has trinket")
     part.trinkets.create!

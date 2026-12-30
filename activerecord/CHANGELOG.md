@@ -1,3 +1,20 @@
+*   Run a single query for `pick` on relations with `eager_load`, if the joins
+    are not needed or the condition or the order refers to the joined tables.
+
+    ```ruby
+    Post.eager_load(:comments).order(:created_at).pick(:title)
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts ORDER BY posts.created_at LIMIT 1
+    SELECT posts.title FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1 ORDER BY posts.created_at
+    -- After
+    SELECT posts.title FROM posts ORDER BY posts.created_at LIMIT 1
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix the size in the collection cache version with `eager_load`.
 
     The joined rows were counted instead of the records unless the relation was
