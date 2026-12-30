@@ -2,10 +2,11 @@
 
 require "cases/helper"
 require "models/post"
+require "models/comment"
 
 class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
   if supports_optimizer_hints?
-    fixtures :posts
+    fixtures :posts, :comments
 
     def test_optimizer_hints
       assert_queries_match(%r{\ASELECT /\*\+ NO_RANGE_OPTIMIZATION\(posts index_posts_on_author_id\) \*/}) do
@@ -51,6 +52,28 @@ class OptimizerHintsTest < ActiveRecord::AbstractMysqlTestCase
         posts = Post.optimizer_hints("/*+ SET_VAR(optimizer_switch = 'mrr=on') NO_ICP(posts) */")
         posts = posts.select(:id).where(author_id: [0, 1]).limit(5)
         assert_equal 5, posts.count
+        assert_empty Post.lease_connection.select_rows("SHOW WARNINGS")
+      end
+    end
+
+    def test_optimizer_hints_in_where_associated_block
+      assert_queries_match(%r{EXISTS \(SELECT /\*\+ NO_SEMIJOIN\(\) \*/ 1 FROM `comments`}) do
+        posts = Post.where.associated(:comments) { where(body: "Thank you for the welcome").optimizer_hints("NO_SEMIJOIN()") }
+        assert_equal [posts(:welcome)], posts.to_a
+      end
+    end
+
+    def test_optimizer_hints_in_where_missing_block
+      assert_queries_match(%r{EXISTS \(SELECT /\*\+ NO_SEMIJOIN\(\) \*/ 1 FROM `comments`}) do
+        posts = Post.where.missing(:comments) { where(body: "Thank you for the welcome").optimizer_hints("NO_SEMIJOIN()") }
+        assert_equal Post.count - 1, posts.to_a.size
+      end
+    end
+
+    def test_global_optimizer_hints_in_where_associated_block
+      assert_queries_match(%r{EXISTS \(SELECT /\*\+ NO_SEMIJOIN\(\) \*/ 1 FROM `comments`}) do
+        posts = Post.where.associated(:comments) { optimizer_hints("MAX_EXECUTION_TIME(50000)", "NO_SEMIJOIN()") }
+        assert_not_empty posts.to_a
         assert_empty Post.lease_connection.select_rows("SHOW WARNINGS")
       end
     end
