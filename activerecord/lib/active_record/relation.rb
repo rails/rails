@@ -1445,6 +1445,17 @@ module ActiveRecord
       end
     end
 
+    # The joins only repeat the values of the relation's own columns, and DISTINCT
+    # merges them again. Returns nil if a column can be from a joined table.
+    def distinct_without_removable_joins(column_names) # :nodoc:
+      columns = arel_columns(column_names, references: false)
+
+      if distinct_on_values.empty? &&
+          columns.all? { |column| column.is_a?(Arel::Attributes::Attribute) && column.relation == table }
+        without_removable_joins&.distinct!
+      end
+    end
+
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
       ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
         limits_per_record: !skip_limits_per_record_value)

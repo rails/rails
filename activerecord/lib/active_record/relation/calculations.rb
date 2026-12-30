@@ -333,6 +333,7 @@ module ActiveRecord
         # meant to pick records first.
         eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
         relation = apply_join_dependency(eager_loading: eager_loading)
+        relation = relation.distinct_without_removable_joins(column_names) || relation if distinct_value
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
