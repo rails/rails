@@ -521,6 +521,47 @@ module ActiveRecord
       end
     end
 
+    protected
+      def distinct_relation_for_primary_key
+        limited_ids = skip_query_cache_if_necessary do
+          model.with_connection do |conn|
+            order_source = order_columns_source
+
+            limited =
+              if own = without_removable_joins(order_source)
+                own.select_values = Array(primary_key)
+                own
+              elsif order_source == :joined && conn.supports_window_functions?
+                distinct_by_row_number
+              else
+                primary_key_columns = Array(primary_key).map do |column|
+                  conn.visitor.compile(table[column])
+                end
+
+                values = conn.columns_for_distinct(
+                  primary_key_columns,
+                  effective_order_values
+                )
+
+                reselect(values).distinct!
+              end
+
+            conn.select_rows(limited.arel, "SQL").map do |results|
+              results.last(Array(primary_key).length) # ignores order values for MySQL and PostgreSQL
+            end
+          end
+        end
+
+        relation = except(:limit, :offset)
+
+        if limited_ids.empty?
+          relation.none!
+        else
+          grouped_ids = limited_ids.group_by { |*prefix, _| prefix }.map { |prefix, ids| [*prefix, ids.map(&:last)] }
+          relation._where!(Array(primary_key) => grouped_ids)
+        end
+      end
+
     private
       def construct_eager_loading_relation_for_exists(conditions)
         apply_join_dependency(eager_loading: false) do |relation, join_dependency|
@@ -571,11 +612,7 @@ module ActiveRecord
         relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
 
         if eager_loading && limit_needs_distinct_records?(join_dependency)
-          relation = skip_query_cache_if_necessary do
-            model.with_connection do |c|
-              c.distinct_relation_for_primary_key(relation)
-            end
-          end
+          relation = relation.distinct_relation_for_primary_key
         end
 
         if block_given?
@@ -583,6 +620,29 @@ module ActiveRecord
         else
           relation
         end
+      end
+
+      # Number the joined rows in the order of the relation and put each record
+      # at the position of its first row, so that the limit counts records.
+      def distinct_by_row_number
+        primary_keys = Array(primary_key)
+        global_hints, local_hints = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
+
+        ast = except(:distinct, :limit, :offset, :optimizer_hints)
+          .reselect(*primary_keys.map { |column| table[column] }).optimizer_hints!(*local_hints).arel.ast
+
+        window = Arel::Nodes::Window.new
+        window.orders = ast.orders
+        ast.orders = []
+        ast.cores.first.projections << window.row_number("__row_number")
+
+        # Not named after the table, as an alias can't be qualified with a schema.
+        joined_rows = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), "joined_rows")
+        ids = primary_keys.map { |column| joined_rows[column] }
+
+        Relation.create(model).from(joined_rows).select(*ids).group(*ids)
+          .order(joined_rows["__row_number"].minimum).limit(limit_value).offset(offset_value)
+          .optimizer_hints!(*global_hints)
       end
 
       # An `IN` subquery loads nothing from the joined tables, so unless it refers
