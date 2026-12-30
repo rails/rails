@@ -58,6 +58,42 @@ module ActiveRecord
       assert_equal [1], ids
     end
 
+    def test_verify_after_a_rescued_timeout_keeps_the_transaction
+      pool.with_connection do |connection|
+        connection.transaction do
+          connection.execute("INSERT INTO interrupted_rows VALUES (1)")
+          begin
+            Timeout.timeout(0.5) { connection.execute("SELECT pg_sleep(1.5)") }
+          rescue Timeout::Error
+          end
+          connection.verify!
+          connection.execute("INSERT INTO interrupted_rows VALUES (2)")
+        end
+      end
+
+      assert_equal [1, 2], ids
+    end
+
+    def test_checkout_of_a_pinned_connection_after_a_rescued_timeout_keeps_the_transaction
+      # As transactional tests use it: each request checks out the pinned connection.
+      pool.pin_connection!(true)
+      pool.with_connection { |connection| connection.execute("INSERT INTO interrupted_rows VALUES (1)") }
+      begin
+        Timeout.timeout(0.5) { pool.with_connection { |connection| connection.execute("SELECT pg_sleep(1.5)") } }
+      rescue Timeout::Error
+      end
+
+      Thread.new do
+        pool.with_connection do |connection|
+          connection.execute("INSERT INTO interrupted_rows VALUES (2)")
+          assert_equal [1, 2], connection.select_values("SELECT id FROM interrupted_rows ORDER BY id")
+        end
+      end.join
+
+      assert pool.unpin_connection!, "the transaction was lost"
+      assert_empty ids
+    end
+
     def test_transaction_that_returns_after_two_interrupts_is_committed
       interrupted = Class.new(Exception)
 

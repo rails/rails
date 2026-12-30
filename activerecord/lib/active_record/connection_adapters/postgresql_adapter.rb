@@ -368,7 +368,9 @@ module ActiveRecord
 
           # A query abandoned by an interrupt is still running: query(";")
           # would wait for it to finish, so report the connection inactive.
-          return false if query_in_progress?
+          # Inside a transaction that a new connection cannot restore, wait:
+          # verify! would reconnect and drop it.
+          return false if query_in_progress? && transaction_manager.restorable?
 
           @raw_connection.query ";"
           verified!
