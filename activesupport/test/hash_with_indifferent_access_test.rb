@@ -433,6 +433,18 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     assert_equal 5, merged[:b]
   end
 
+  def test_merge_converts_nested_hashes_returned_by_the_block
+    hash = { a: 1 }.with_indifferent_access
+    other = { a: 2 }
+
+    [other, other.with_indifferent_access].each do |argument|
+      merged = hash.merge(argument) { |_, old, new| { sum: old + new } }
+
+      assert_equal 3, merged[:a][:sum]
+      assert_equal 3, merged["a"]["sum"]
+    end
+  end
+
   def test_indifferent_reverse_merging
     hash = HashWithIndifferentAccess.new key: :old_value
     hash.reverse_merge! key: :new_value
