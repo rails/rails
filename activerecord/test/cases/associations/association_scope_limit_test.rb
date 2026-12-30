@@ -6,6 +6,8 @@ require "models/post"
 require "models/comment"
 require "models/category"
 require "models/categorization"
+require "models/tag"
+require "models/tagging"
 
 # Applying a `limit` or `offset` in an association's scope to each owner's own
 # records takes a `LATERAL` subquery, and so is opt-in per association. Both
@@ -1644,6 +1646,108 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 
       authors.each_with_index do |author, index|
         assert_equal expected[index], author.public_send(name), name.inspect
+      end
+    end
+end
+
+class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
+  fixtures :posts, :tags, :taggings
+
+  class TypedTag < ActiveRecord::Base
+    self.table_name = "tags"
+
+    has_one :latest_tagging, -> { order(id: :desc) }, class_name: "Tagging", foreign_key: :tag_id,
+      limits_per_record: true
+    has_many :latest_tagged_posts, through: :latest_tagging, source: :taggable, source_type: "Post"
+    has_many :latest_taggings, -> { order(id: :desc).limit(4) }, class_name: "Tagging",
+      foreign_key: :tag_id, limits_per_record: true
+    has_many :latest_taggings_posts, through: :latest_taggings, source: :taggable,
+      source_type: "Post"
+
+    {
+      "Post" => "post",
+      ["Post", "Item"] => "post_or_item"
+    }.each do |types, name|
+      has_one :"latest_#{name}_tagging", -> { where(taggable_type: types).order(id: :desc) },
+        class_name: "Tagging", foreign_key: :tag_id, limits_per_record: true
+      has_many :"latest_#{name}_tagging_posts", through: :"latest_#{name}_tagging",
+        source: :taggable, source_type: "Post"
+      has_many :"latest_#{name}_taggings", -> { where(taggable_type: types).order(id: :desc).limit(2) },
+        class_name: "Tagging", foreign_key: :tag_id, limits_per_record: true
+      has_many :"latest_#{name}_taggings_posts", through: :"latest_#{name}_taggings",
+        source: :taggable, source_type: "Post"
+    end
+
+    has_one :latest_tagging_with_owner, ->(_tag) { order(id: :desc) }, class_name: "Tagging",
+      foreign_key: :tag_id, limits_per_record: true
+    has_many :latest_tagging_with_owner_posts, through: :latest_tagging_with_owner,
+      source: :taggable, source_type: "Post"
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # What the option asks for takes a `LATERAL` subquery or a window function.
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    # The link reads the first of all its records, of the `source_type` or not.
+    def test_a_has_one_link_is_read_before_the_source_type_is_applied
+      expected = TypedTag.order(:id).map do |tag|
+        [tag.latest_tagging].compact.select { |tagging| tagging.taggable_type == "Post" }.map(&:taggable_id)
+      end
+      assert_includes expected, []
+      assert_predicate expected.flatten, :any?
+
+      assert_source_type_applied_last expected, :latest_tagged_posts
+    end
+
+    def test_a_limited_link_is_read_before_the_source_type_is_applied
+      expected = TypedTag.order(:id).map do |tag|
+        tag.latest_taggings.select { |tagging| tagging.taggable_type == "Post" }.map(&:taggable_id).uniq.sort
+      end
+      of_the_type = TypedTag.order(:id).map do |tag|
+        Tagging.where(tag_id: tag.id, taggable_type: "Post").order(id: :desc).limit(4).pluck(:taggable_id).uniq.sort
+      end
+      assert_not_equal of_the_type, expected
+
+      assert_source_type_applied_last expected, :latest_taggings_posts
+    end
+
+    def test_a_link_keeps_its_own_condition_on_the_type_of_the_source
+      first, second, third = posts(:welcome, :thinking, :authorless).map(&:id)
+      TypedTag.where.not(id: create_tag("Post" => first).id).delete_all
+      create_tag({ "Post" => first }, { "Post" => second }, { "Post" => third }, { "Item" => 1 }, { "Other" => 1 })
+
+      assert_source_type_applied_last [[first], [third]], :latest_post_tagging_posts
+      assert_source_type_applied_last [[first], [second, third].sort], :latest_post_taggings_posts
+      assert_source_type_applied_last [[first], []], :latest_post_or_item_tagging_posts
+      assert_source_type_applied_last [[first], [third]], :latest_post_or_item_taggings_posts
+    end
+
+    def test_a_has_one_link_whose_scope_takes_the_owner_is_read_before_the_source_type_is_applied
+      post_id = posts(:welcome).id
+      TypedTag.where.not(id: create_tag("Post" => post_id).id).delete_all
+      create_tag({ "Post" => post_id }, { "Item" => 1 })
+
+      assert_source_type_applied_last [[post_id], []], :latest_tagging_with_owner_posts
+    end
+  end
+
+  private
+    def create_tag(*taggables)
+      TypedTag.create!(name: "typed").tap do |tag|
+        taggables.each do |taggable|
+          type, id = taggable.first
+          Tagging.insert!({ tag_id: tag.id, taggable_type: type, taggable_id: id })
+        end
+      end
+    end
+
+    # A join reads a record once, however many of the link's records lead to it.
+    def assert_source_type_applied_last(expected, name)
+      assert_equal expected, TypedTag.order(:id).map { |tag| tag.public_send(name).map(&:id).uniq.sort }
+      [:preload, :eager_load].each do |strategy|
+        tags = TypedTag.public_send(strategy, name).order(:id).to_a
+        assert_equal expected, tags.map { |tag| tag.public_send(name).map(&:id).uniq.sort }, strategy.inspect
       end
     end
 end
