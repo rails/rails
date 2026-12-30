@@ -1618,9 +1618,9 @@ module ActiveRecord
           records
         elsif defined?(@_extract_columns)
           rows, @_extracted_values = rows.extract_columns(@_extract_columns)
-          model._load_from_sql(rows, &block).freeze
+          model._load_from_sql(rows, self, &block).freeze
         else
-          model._load_from_sql(rows, &block).freeze
+          model._load_from_sql(rows, self, &block).freeze
         end
       end
 

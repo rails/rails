@@ -1,3 +1,17 @@
+*   Log a warning when a record is loaded with an ambiguous primary key.
+
+    When a query returns more than one column named like the primary key, the
+    last one wins, so the record can end up with the key of a joined row, and
+    saving it would update the wrong record:
+
+    ```ruby
+    Post.joins(:author).select("*").first.id # => the id of the author
+    ```
+
+    The warning includes the query, and is only logged when the values differ.
+
+    *Chris Hasiński*
+
 *   Fix loading a `has_many :through` when the scope of an association it goes
     through joins the table of its source, and has a condition on that table.
 
