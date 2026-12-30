@@ -1650,43 +1650,6 @@ module ActiveRecord
         columns
       end
 
-      def distinct_relation_for_primary_key(relation) # :nodoc:
-        order_source = relation.order_columns_source
-
-        limited =
-          if own = relation.without_removable_joins(order_source)
-            own.select_values = Array(relation.primary_key)
-            own
-          elsif order_source == :joined && supports_window_functions?
-            distinct_by_row_number(relation)
-          else
-            primary_key_columns = Array(relation.primary_key).map do |column|
-              visitor.compile(relation.table[column])
-            end
-
-            values = columns_for_distinct(
-              primary_key_columns,
-              relation.effective_order_values
-            )
-
-            relation.reselect(values).distinct!
-          end
-
-        limited_ids = select_rows(limited.arel, "SQL").map do |results|
-          results.last(Array(relation.primary_key).length) # ignores order values for MySQL and PostgreSQL
-        end
-
-        if limited_ids.empty?
-          relation.none!
-        else
-          grouped_ids = limited_ids.group_by { |*prefix, _| prefix }.map { |prefix, ids| [*prefix, ids.map(&:last)] }
-          relation._where!(Array(relation.primary_key) => grouped_ids)
-        end
-
-        relation.limit_value = relation.offset_value = nil
-        relation
-      end
-
       # Adds timestamps (+created_at+ and +updated_at+) columns to +table_name+.
       # Additional options (like +:null+) are forwarded to #add_column.
       #
@@ -1838,29 +1801,6 @@ module ActiveRecord
       end
 
       private
-        # Number the joined rows in the order of the relation and put each record
-        # at the position of its first row, so that the limit counts records.
-        def distinct_by_row_number(relation)
-          primary_key = Array(relation.primary_key)
-          global_hints, local_hints = relation.model.adapter_class.partition_optimizer_hints(relation.optimizer_hints_values)
-
-          ast = relation.except(:distinct, :limit, :offset, :optimizer_hints)
-            .reselect(*primary_key.map { |column| relation.table[column] }).optimizer_hints!(*local_hints).arel.ast
-
-          window = Arel::Nodes::Window.new
-          window.orders = ast.orders
-          ast.orders = []
-          ast.cores.first.projections << window.row_number("__row_number")
-
-          # Not named after the table, as an alias can't be qualified with a schema.
-          joined_rows = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), "joined_rows")
-          ids = primary_key.map { |column| joined_rows[column] }
-
-          Relation.create(relation.model).from(joined_rows).select(*ids).group(*ids)
-            .order(joined_rows["__row_number"].minimum).limit(relation.limit_value).offset(relation.offset_value)
-            .optimizer_hints!(*global_hints)
-        end
-
         def fetch_table_options(tables)
           tables.index_with(nil)
         end
