@@ -46,6 +46,8 @@ module ActiveSupport
         end
 
         def freeze
+          return self if frozen?
+
           build_pattern
           @members.each(&:freeze)
           @members.freeze
