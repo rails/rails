@@ -89,8 +89,14 @@ module ActiveRecord
 
       def find(*args)
         if options[:inverse_of] && loaded?
-          args_flatten = args.flatten
           model = scope.model
+          pk_def = model.primary_key_definition
+          if pk_def.composite?
+            return scope.find(*args) if scope.limit_value || scope.offset_value
+            return find_composite_by_scan(args, model, pk_def)
+          end
+
+          args_flatten = args.flatten
 
           if args_flatten.blank?
             error_message = "Couldn't find #{model.name} without an ID"
@@ -541,6 +547,67 @@ module ActiveRecord
             expects_array ? [ record ] : record
           else
             load_target.select { |r| ids.include?(r.id.to_s) }
+          end
+        end
+
+        def find_composite_by_scan(args, model, pk_def)
+          first_item = args.first
+          return [] if first_item.is_a?(Array) && first_item.empty?
+
+          expects_array = pk_def.expects_multiple_ids?(first_item)
+          ids = (expects_array ? first_item : args).compact.uniq
+
+          if ids.empty?
+            error_message = "Couldn't find #{model.name} without an ID"
+            raise RecordNotFound.new(error_message, model.name, model.primary_key, args)
+          end
+
+          pk_size = model.primary_key.size
+          cast_ids = ids.map do |id|
+            if ActiveRecord::Base === id
+              raise ArgumentError, <<~MSG.squish
+                You are passing an instance of ActiveRecord::Base to `find`.
+                Please pass the id of the object by calling `.id`.
+              MSG
+            end
+
+            unless id.is_a?(Array)
+              raise TypeError, "Expected array of composite primary key values, got #{id.inspect}"
+            end
+
+            pk_def.cast(id, model) if id.size == pk_size
+          end
+
+          records_by_id = {}
+          load_target.each do |record|
+            record_id = record.id
+            next unless record_id.is_a?(Array) && record_id.none?(&:nil?)
+            records_by_id[record_id] ||= record
+          end
+
+          if ids.size == 1
+            record = cast_ids.first ? records_by_id[cast_ids.first] : nil
+            if record
+              expects_array ? [ record ] : record
+            else
+              scope.raise_record_not_found_exception!(ids.first, 0, 1)
+            end
+          else
+            result =
+              if scope.effective_order_values.present?
+                wanted = cast_ids.compact.to_set
+                records_by_id.each_with_object([]) do |(record_id, record), matched|
+                  matched << record if wanted.include?(record_id)
+                end
+              else
+                cast_ids.filter_map { |id| records_by_id[id] if id }.uniq
+              end
+
+            if result.size == ids.size
+              result
+            else
+              scope.raise_record_not_found_exception!(ids, result.size, ids.size)
+            end
           end
         end
     end
