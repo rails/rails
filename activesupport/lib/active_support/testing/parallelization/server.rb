@@ -150,7 +150,7 @@ module ActiveSupport
           # distributor still lets living workers take what is left to them.
           while @distributor.pending? && !@worker_died
             reap_dead_workers
-            sleep 0.1
+            sleep 0.01
           end
 
           @distributor.close
@@ -180,7 +180,7 @@ module ActiveSupport
           def wait_for_active_workers
             while active_workers?
               reap_dead_workers
-              sleep 0.1
+              sleep 0.01
             end
           end
 
