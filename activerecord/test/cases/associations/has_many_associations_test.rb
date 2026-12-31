@@ -1617,6 +1617,28 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal Client.where(firm_name: nil).order(:id).to_a, firm.clients_using_primary_key.order(:id).to_a
   end
 
+  def test_size_with_grouped_default_scope
+    tire = Class.new(ActiveRecord::Base) do
+      self.table_name = "tires"
+      default_scope { group(:id) }
+    end
+    model = Class.new(Car) do
+      def self.name = "Car"
+      has_many :grouped_tires, anonymous_class: tire, foreign_key: :car_id
+      has_many :limited_tires, -> { limit(1) }, anonymous_class: tire, foreign_key: :car_id
+    end
+    car = model.create!(name: "honda")
+    assert_equal 0, car.grouped_tires.size
+
+    2.times { tire.create!(car_id: car.id) }
+    car.reload
+    assert_equal 2, car.grouped_tires.size
+    assert_equal 1, car.limited_tires.size
+
+    car.grouped_tires.build
+    assert_equal 3, car.grouped_tires.size
+  end
+
   def test_size_without_selecting_the_cached_counter
     topic = Topic.select(:id).find(topics(:first).id)
 
@@ -1629,6 +1651,55 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     assert_not_predicate topic.replies, :loaded?
     assert_equal topics(:first).replies.to_a, topic.replies.to_a
+  end
+
+  def test_size_after_saving_a_built_record_with_cached_counter_and_no_inverse
+    topic = Topic.create!(title: "A topic")
+    replies = topic.approved_replies
+    assert_no_queries { assert_equal 0, replies.size }
+
+    replies.build(title: "A reply").save!
+    assert_equal 1, replies.size
+
+    replies.build(title: "Another reply")
+    topic.save!
+    assert_equal 2, replies.size
+  end
+
+  def test_size_after_destroying_a_record_with_cached_counter_and_no_inverse
+    replies = Topic.create!(title: "A topic").approved_replies
+    first, second, third = replies.create!([{ title: "1" }, { title: "2" }, { title: "3" }])
+
+    replies.destroy(first)
+    assert_equal 2, replies.size
+
+    second.destroy
+    assert_equal 1, replies.size
+
+    replies.destroy(third)
+    assert_equal 0, replies.size
+    assert_empty replies
+  end
+
+  def test_size_keeps_pending_changes_of_records_outside_of_the_scope
+    replies = Topic.create!(title: "A topic").approved_replies
+    reply = replies.create!(title: "A reply", approved: false)
+    reply.approved = true
+
+    assert_equal 0, replies.size
+    assert_includes replies.target, reply
+  end
+
+  def test_size_after_failing_to_create_a_record_with_cached_counter_and_no_inverse
+    model = Class.new(Topic) do
+      def self.name = "Topic"
+      has_many :wrong_replies, foreign_key: "parent_id", counter_cache: "replies_count"
+    end
+    topic = model.create!(title: "A topic")
+
+    assert_not_predicate topic.wrong_replies.create, :persisted?
+    assert_equal 0, topic.replies_count
+    assert_equal 1, topic.wrong_replies.size
   end
 
   def test_has_many_without_counter_cache_option

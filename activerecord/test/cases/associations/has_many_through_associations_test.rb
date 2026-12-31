@@ -789,6 +789,22 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_size_with_counter_cache_shared_with_the_through_association
+    model = Class.new(Post) do
+      def self.name = "Post"
+      has_many :counted_tags, through: :taggings, source: :tag, counter_cache: :tags_count
+    end
+    general = tags(:general)
+    tags = model.create!(title: "title", body: "body").counted_tags
+    assert_no_queries { assert_equal 0, tags.size }
+
+    tags << general
+    assert_equal 1, tags.size
+
+    tags.destroy(general)
+    assert_equal 0, tags.size
+  end
+
   def test_update_counter_caches_on_destroy_with_indestructible_through_record
     post = posts(:welcome)
     tag  = post.indestructible_tags.create!(name: "doomed")
