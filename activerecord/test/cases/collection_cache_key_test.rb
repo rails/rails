@@ -3,6 +3,7 @@
 require "cases/helper"
 require "models/computer"
 require "models/developer"
+require "models/mentor"
 require "models/project"
 require "models/topic"
 require "models/post"
@@ -141,6 +142,18 @@ module ActiveRecord
 
           assert_equal 1, queries.size
           assert_no_match(/JOIN/, queries.first)
+        end
+      end
+    end
+
+    test "cache_version with eager_load, distinct and a limit is the same before and after loading" do
+      developers = Developer.eager_load(:mentor).distinct.order(:salary).limit(10)
+
+      with_collection_cache_versioning do
+        [:salary, "salary", "developers.salary"].each do |column|
+          relation = developers.select(column, :mentor_id, :updated_at)
+
+          assert_equal relation.spawn.load.cache_version, relation.cache_version
         end
       end
     end

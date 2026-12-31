@@ -662,22 +662,11 @@ module ActiveRecord
       # An `IN` subquery loads nothing from the joined tables, so unless it refers
       # to them, it can do without them, and have the limit itself.
       def subquery_without_joins
-        return unless selects_only_own_columns?
+        return unless own_columns?(select_values)
 
         # Without a limit, the order doesn't change which records there are.
         relation = has_limit_or_offset? ? self : except(:order, :fallback_order)
         relation.without_eager_load
-      end
-
-      def selects_only_own_columns?
-        select_values.all? do |column|
-          case column
-          when Arel::Attributes::Attribute
-            column.relation == table
-          when Symbol, String
-            model.columns_hash.key?(column.to_s)
-          end
-        end
       end
 
       # With a value for the primary key, all the joined rows are of one record.

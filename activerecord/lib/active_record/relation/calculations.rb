@@ -258,26 +258,22 @@ module ActiveRecord
 
         relation = apply_join_dependency
 
-        if operation == "count"
-          unless distinct_value || distinct_select?(column_name || select_for_count(references: false))
-            if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
-              # DISTINCT in the subquery would limit values, not records, and rule out their order.
-              return relation.execute_simple_calculation(operation, column_name, true)
-            end
-
-            relation.distinct!
-            relation.select_values = Array(model.primary_key || table[Arel.star])
+        if operation == "count" && !distinct_value && !distinct_select?(column_name || select_for_count(references: false))
+          if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
+            # DISTINCT in the subquery would limit values, not records, and rule out their order.
+            return relation.execute_simple_calculation(operation, column_name, true)
           end
+
+          relation.distinct!
+          relation.select_values = Array(primary_key || table[Arel.star])
+        end
+
+        # Any other operation, such as a sum, takes a value for each joined row.
+        if distinct_value || %w[count minimum maximum].include?(operation)
           # PostgreSQL: ORDER BY expressions must appear in SELECT list when using DISTINCT
           relation.order_values = relation.fallback_order_values = [] if group_values.empty?
-
-          if relation.distinct_value
-            columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
-            relation = relation.distinct_without_removable_joins(columns)
-          end
-        elsif operation == "minimum" || operation == "maximum" || distinct_value
-          relation.order_values = relation.fallback_order_values = [] if group_values.empty?
-          relation = relation.distinct_without_removable_joins([column_name])
+          columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
+          relation = relation.distinct_without_removable_joins(columns)
         end
 
         relation.calculate(operation, column_name)
@@ -580,7 +576,7 @@ module ActiveRecord
 
         if own = relation.without_removable_joins
           # Limiting the records before joining them is faster if the joins are needed.
-          own if columns.all? { |column| column.relation == table }
+          own if own_columns?(columns)
         elsif !offset_value && !distinct_value
           relation
         end

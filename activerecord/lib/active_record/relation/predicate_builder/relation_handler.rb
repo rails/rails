@@ -9,7 +9,7 @@ module ActiveRecord
             relation = subquery_without_joins
             # DISTINCT is left out with the joins, but a limit has to count distinct values.
             # Only the primary keys are distinct already.
-            if relation && arel_columns(select_values).any? { |column| column.name.to_s != primary_key }
+            if relation && arel_columns(select_values, references: false).any? { |column| column.name.to_s != primary_key }
               relation.distinct! if limits_distinct_values?
             end
             relation || apply_join_dependency

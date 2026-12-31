@@ -1482,14 +1482,18 @@ module ActiveRecord
     # The joins only repeat the values of the relation's own columns, and DISTINCT
     # merges them again, also within each group. Returns self if it needs the joins.
     def distinct_without_removable_joins(column_names) # :nodoc:
-      columns = arel_columns(column_names + group_values, references: false)
-
-      if columns.all? { |column| column.is_a?(Arel::Attributes::Attribute) && column.relation == table }
+      if own_columns?(column_names + group_values)
         relation = except(:group).without_removable_joins&.distinct!
         relation.group_values = group_values if relation
       end
 
       relation || self
+    end
+
+    def own_columns?(column_names) # :nodoc:
+      arel_columns(column_names, references: false).all? do |column|
+        column.is_a?(Arel::Attributes::Attribute) && column.relation == table
+      end
     end
 
     # Unlike #pluck, returns each record's key once, not once for each joined row.
