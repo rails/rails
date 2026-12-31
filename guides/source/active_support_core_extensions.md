@@ -4332,11 +4332,11 @@ as well:
 ```ruby
 d = DateTime.current  # => Tue, 05 May 2026 12:00:00 +0000
 d.advance(years: 1, months: 1, days: 1, hours: 1, minutes: 1, seconds: 1)
-# => Fri, 06 Jun 2027 13:01:01 +0000
+# => Sun, 06 Jun 2027 13:01:01 +0000
 
 t = Time.current      # => Tue, 05 May 2026 12:00:00 UTC +00:00
 t.advance(years: 1, months: 1, days: 1, hours: 1, minutes: 1, seconds: 1)
-# => Fri, 06 Jun 2027 13:01:01 UTC +00:00
+# => Sun, 06 Jun 2027 13:01:01 UTC +00:00
 ```
 
 In both cases, the date level keys are processed *before* the time level keys.
