@@ -230,6 +230,17 @@ module ActiveRecord
       assert_empty relation
     end
 
+    def test_block_on_a_self_referential_association_merges_joins_from_the_association
+      welcome, thinking = posts(:welcome, :thinking)
+      comments(:more_greetings).update_columns(post_id: thinking.id)
+
+      relation = Comment.where.associated(:children) { merge(Comment.joins(:post)).where(posts: { title: thinking.title }) }
+      assert_equal [comments(:greetings)], relation.to_a
+
+      relation = Comment.where.associated(:children) { merge(Comment.joins(:post)).where(posts: { title: welcome.title }) }
+      assert_empty relation
+    end
+
     def test_block_on_a_self_referential_association_left_joins_from_the_association
       comments(:more_greetings).update_columns(post_id: 0)
 
