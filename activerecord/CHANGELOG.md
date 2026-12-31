@@ -16,6 +16,31 @@
 
     *Naman Singh*
 
+*   Fix `count` of a column with a `limit` or `offset` on relations with
+    `eager_load` or `includes` of a singular association.
+
+    The order was left out and the limit was of distinct values instead of
+    records, so values of other records could be counted:
+
+    ```ruby
+    Post.eager_load(:author).order(id: :desc).limit(3).count(:author_id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(count_column) FROM (
+      SELECT DISTINCT posts.author_id AS count_column FROM posts
+      LEFT OUTER JOIN authors ON authors.id = posts.author_id
+      LIMIT 3)
+    -- After
+    SELECT COUNT(DISTINCT count_column) FROM (
+      SELECT posts.author_id AS count_column FROM posts
+      LEFT OUTER JOIN authors ON authors.id = posts.author_id
+      ORDER BY posts.id DESC LIMIT 3)
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `unscope(where:)` to remove conditions on aliased attributes.
 
     ```ruby

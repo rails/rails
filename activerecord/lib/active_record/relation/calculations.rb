@@ -260,14 +260,16 @@ module ActiveRecord
 
         if operation == "count"
           unless distinct_value || distinct_select?(column_name || select_for_count(references: false))
+            if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
+              # DISTINCT in the subquery would limit values, not records, and rule out their order.
+              return relation.execute_simple_calculation(operation, column_name, true)
+            end
+
             relation.distinct!
             relation.select_values = Array(model.primary_key || table[Arel.star])
           end
           # PostgreSQL: ORDER BY expressions must appear in SELECT list when using DISTINCT
-          if group_values.empty?
-            relation.order_values = []
-            relation.fallback_order_values = []
-          end
+          relation.order_values = relation.fallback_order_values = [] if group_values.empty?
 
           if relation.distinct_value
             columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
@@ -454,6 +456,55 @@ module ActiveRecord
       async.ids
     end
 
+    def execute_simple_calculation(operation, column_name, distinct) # :nodoc:
+      if build_count_subquery?(operation, column_name, distinct)
+        # Shortcut when limit is zero.
+        return @async ? Promise::Complete.new(0) : 0 if limit_value == 0
+
+        relation = self
+        query_builder = build_count_subquery(spawn, column_name, distinct)
+      else
+        # PostgreSQL doesn't like ORDER BY when there are no GROUP BY
+        relation = except(:order, :fallback_order).distinct!(false)
+
+        column = relation.aggregate_column(column_name)
+        select_value = operation_over_aggregate_column(column, operation, distinct)
+        select_value.distinct = true if distinct && (operation == "sum" || operation == "average")
+
+        relation.select_values = [select_value]
+
+        query_builder = relation.arel
+      end
+
+      query_result = if relation.where_clause.contradiction?
+        if @async
+          FutureResult.wrap(ActiveRecord::Result.empty)
+        else
+          ActiveRecord::Result.empty
+        end
+      else
+        skip_query_cache_if_necessary do
+          model.with_connection do |c|
+            if @async
+              model._async_select_all(c, query_builder, "#{model.name} #{operation.capitalize}")
+            else
+              c.select_all(query_builder, "#{model.name} #{operation.capitalize}")
+            end
+          end
+        end
+      end
+
+      query_result.then do |result|
+        if operation != "count"
+          type = column.try(:type_caster) ||
+            lookup_cast_type_from_join_dependencies(column_name.to_s) || Type.default_value
+          type = type.subtype if Enum::EnumType === type
+        end
+
+        type_cast_calculated_value(result.cast_values.first, operation, type)
+      end
+    end
+
     protected
       def aggregate_column(column_name)
         case column_name
@@ -580,55 +631,6 @@ module ActiveRecord
 
       def operation_over_aggregate_column(column, operation, distinct)
         operation == "count" ? column.count(distinct) : column.public_send(operation)
-      end
-
-      def execute_simple_calculation(operation, column_name, distinct) # :nodoc:
-        if build_count_subquery?(operation, column_name, distinct)
-          # Shortcut when limit is zero.
-          return @async ? Promise::Complete.new(0) : 0 if limit_value == 0
-
-          relation = self
-          query_builder = build_count_subquery(spawn, column_name, distinct)
-        else
-          # PostgreSQL doesn't like ORDER BY when there are no GROUP BY
-          relation = except(:order, :fallback_order).distinct!(false)
-
-          column = relation.aggregate_column(column_name)
-          select_value = operation_over_aggregate_column(column, operation, distinct)
-          select_value.distinct = true if distinct && (operation == "sum" || operation == "average")
-
-          relation.select_values = [select_value]
-
-          query_builder = relation.arel
-        end
-
-        query_result = if relation.where_clause.contradiction?
-          if @async
-            FutureResult.wrap(ActiveRecord::Result.empty)
-          else
-            ActiveRecord::Result.empty
-          end
-        else
-          skip_query_cache_if_necessary do
-            model.with_connection do |c|
-              if @async
-                model._async_select_all(c, query_builder, "#{model.name} #{operation.capitalize}")
-              else
-                c.select_all(query_builder, "#{model.name} #{operation.capitalize}")
-              end
-            end
-          end
-        end
-
-        query_result.then do |result|
-          if operation != "count"
-            type = column.try(:type_caster) ||
-              lookup_cast_type_from_join_dependencies(column_name.to_s) || Type.default_value
-            type = type.subtype if Enum::EnumType === type
-          end
-
-          type_cast_calculated_value(result.cast_values.first, operation, type)
-        end
       end
 
       def execute_grouped_calculation(operation, column_name, distinct) # :nodoc:
@@ -796,7 +798,7 @@ module ActiveRecord
 
       def build_count_subquery(relation, column_name, distinct)
         # The order cannot change how many rows or distinct primary keys are counted.
-        if column_name == :all || distinct && column_name == primary_key
+        if column_name == :all || relation.distinct_value && column_name == primary_key
           relation.order_values = relation.fallback_order_values = []
         end
 
@@ -809,7 +811,8 @@ module ActiveRecord
         end
 
         subquery_alias = SUBQUERY_FOR_COUNT_ALIAS
-        select_value = operation_over_aggregate_column(column_alias, "count", false)
+        distinct_values = distinct && column_name != :all && !relation.distinct_value
+        select_value = operation_over_aggregate_column(column_alias, "count", distinct_values)
 
         relation.build_subquery(subquery_alias, select_value)
       end

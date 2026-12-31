@@ -102,6 +102,17 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_not @account.premium?
   end
 
+  test "assigning the accessor of another model copies its data" do
+    other = Account.new
+    other.settings.max_invites = 5
+
+    @account.settings = other.settings
+    assert_equal other.settings.to_h, @account.settings.to_h
+
+    @account.settings.max_invites = 7
+    assert_equal 5, other.settings.max_invites
+  end
+
   test "schema defaults will not overwrite attribute defaults" do
     assert_not @account.flags_with_defaults.staff?
     assert @account.flags_with_defaults.early_adopter?
@@ -137,6 +148,7 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_raises(NoMethodError) do
       @account.settings = { "max_invites" => "5", "unknown" => "value" }
     end
+    assert_equal 10, @account.settings.max_invites
   end
 
   test "invalid schema types are rejected when declared" do
@@ -384,6 +396,23 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
         assert_equal 5, on_ractor(klass) { |k| k.normalize_value_for(:count, "5") }
         assert_equal "Bob", on_ractor(klass) { |k| k.normalize_value_for(:nickname, "  Bob  ") }
       end
+    end
+  end
+
+  test "normalizes the json attribute as a hash in either order" do
+    json = -> { has_json :flags, nickname: "Al", invites: 0 }
+    normalization = -> { normalizes :flags, with: -> flags { flags.merge("nickname" => flags["nickname"].strip) } }
+
+    [[json, normalization], [normalization, json]].each do |declarations|
+      klass = normalized_model { declarations.each { |declaration| class_exec(&declaration) } }
+      klass.define_singleton_method(:name) { "Account" }
+
+      record = klass.new(flags: { nickname: "  Bob  ", invites: "3" })
+      assert_equal({ "nickname" => "Bob", "invites" => 3 }, record.flags.to_h)
+
+      record.flags.nickname = "  Alice  "
+      assert_predicate record, :valid?
+      assert_equal({ "nickname" => "Alice", "invites" => 3 }, record.flags.to_h)
     end
   end
 
