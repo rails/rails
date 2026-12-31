@@ -1,3 +1,8 @@
+*   Don't increment the counter cache in memory when `create` on a `has_many`
+    without a detected inverse fails to save the record.
+
+    *Rafael Mendonça França*
+
 *   Fix `size` of a `has_many` with a counter cache and no detected inverse after
     its records are saved or destroyed.
 

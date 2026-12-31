@@ -1690,6 +1690,18 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_includes replies.target, reply
   end
 
+  def test_size_after_failing_to_create_a_record_with_cached_counter_and_no_inverse
+    model = Class.new(Topic) do
+      def self.name = "Topic"
+      has_many :wrong_replies, foreign_key: "parent_id", counter_cache: "replies_count"
+    end
+    topic = model.create!(title: "A topic")
+
+    assert_not_predicate topic.wrong_replies.create, :persisted?
+    assert_equal 0, topic.replies_count
+    assert_equal 1, topic.wrong_replies.size
+  end
+
   def test_has_many_without_counter_cache_option
     # Ship has a conventionally named `treasures_count` column, but the counter_cache
     # option is not given on the association.

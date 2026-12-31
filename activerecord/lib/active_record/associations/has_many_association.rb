@@ -163,22 +163,15 @@ module ActiveRecord
         end
 
         def concat_records(records, *)
-          update_counter_if_success(super, records.length)
+          super.tap { update_counter_in_memory(records.length) }
         end
 
         def _create_record(attributes, *)
           if attributes.is_a?(Array)
             super
           else
-            update_counter_if_success(super, 1)
+            super.tap { |record| update_counter_in_memory(1) if record.persisted? }
           end
-        end
-
-        def update_counter_if_success(saved_successfully, difference)
-          if saved_successfully
-            update_counter_in_memory(difference)
-          end
-          saved_successfully
         end
 
         def difference(a, b)
