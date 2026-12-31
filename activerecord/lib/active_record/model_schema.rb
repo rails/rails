@@ -625,7 +625,7 @@ module ActiveRecord
       #: () -> void
       def reset_column_information
         connection_pool.active_connection&.clear_cache!
-        ([self] + descendants).each(&:undefine_attribute_methods)
+        ([self] + descendants).each(&:expire_attribute_methods)
         schema_cache.clear_data_source_cache!(table_name)
 
         reload_schema_from_cache

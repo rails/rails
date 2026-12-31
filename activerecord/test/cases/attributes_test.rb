@@ -339,6 +339,18 @@ module ActiveRecord
       assert_equal "b", topic.author_name
     end
 
+    test "existing records keep their attribute methods after reset_column_information" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.reset_column_information
+
+      assert_equal "A", topic.title
+    end
+
     test "existing records keep their attribute methods when generating them again fails" do
       klass = Class.new(ActiveRecord::Base) do
         self.table_name = "topics"
