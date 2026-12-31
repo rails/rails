@@ -122,14 +122,15 @@ module ActiveRecord
       # ```
       #
       # The block is evaluated on a relation of the associated model, so a scope
-      # of its own can be called in it.
+      # of its own can be called in it. `associated` and `missing` match with a
+      # subquery in it too, whether the config is enabled or not.
       def associated(*associations, &block)
         check_association_block(associations, &block)
 
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if block || ActiveRecord.where_association_uses_subquery
+          if block || association_uses_subquery?
             @scope.where!(semi_join(reflection, &block))
             next
           end
@@ -198,7 +199,7 @@ module ActiveRecord
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if block || ActiveRecord.where_association_uses_subquery
+          if block || association_uses_subquery?
             @scope._where!(anti_join(reflection, &block))
             next
           end
@@ -212,6 +213,12 @@ module ActiveRecord
       end
 
       private
+        # A block is new syntax, so nothing in it relies on the join that the
+        # config keeps for existing code.
+        def association_uses_subquery?
+          ActiveRecord.where_association_uses_subquery || @scope.where_association_uses_subquery_value
+        end
+
         # Matches the association with a correlated `EXISTS` subquery:
         #
         #   EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
@@ -234,6 +241,7 @@ module ActiveRecord
 
           if block
             scope = association_block_scope(relation, reflection)
+            scope.where_association_uses_subquery_value = true
             relation = relation.merge(scope.instance_exec(&block) || scope)
             relation.drop_global_optimizer_hints!
           end
@@ -260,11 +268,8 @@ module ActiveRecord
           return Relation.create(reflection.klass) if table.name != relation.table.name
 
           name = reflection.name.to_s
-          if name == table.name
-            name = reflection.alias_candidate(relation.model.table_name)
-          else
-            relation.references!(Arel.sql(name, retryable: true))
-          end
+          name = reflection.alias_candidate(name) if name == table.name
+          relation.references!(Arel.sql(name, retryable: true))
 
           Relation.create(reflection.klass, table: table.alias(name))
         end
