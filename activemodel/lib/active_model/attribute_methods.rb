@@ -108,7 +108,7 @@ module ActiveModel
       def attribute_method_prefix(*prefixes, parameters: nil)
         prefixes.map! { |prefix| AttributeMethodPattern.new(prefix: prefix, parameters: parameters) }
         add_attribute_method_patterns(prefixes)
-        undefine_attribute_methods
+        expire_attribute_methods
       end
 
       # Declares a method available for all attributes with the given suffix.
@@ -149,7 +149,7 @@ module ActiveModel
       def attribute_method_suffix(*suffixes, parameters: nil)
         suffixes.map! { |suffix| AttributeMethodPattern.new(suffix: suffix, parameters: parameters) }
         add_attribute_method_patterns(suffixes)
-        undefine_attribute_methods
+        expire_attribute_methods
       end
 
       # Declares a method available for all attributes with the given prefix
@@ -192,7 +192,7 @@ module ActiveModel
       def attribute_method_affix(*affixes)
         affixes.map! { |affix| AttributeMethodPattern.new(**affix) }
         add_attribute_method_patterns(affixes)
-        undefine_attribute_methods
+        expire_attribute_methods
       end
 
       # Allows you to make aliases for attributes.
@@ -399,6 +399,13 @@ module ActiveModel
         @generated_attribute_methods&.module_eval do
           undef_method(*instance_methods)
         end
+      end
+
+      # Called when the attribute methods have to be generated again. Active
+      # Record generates them lazily, so it keeps the current ones until then.
+      #: () -> void
+      def expire_attribute_methods # :nodoc:
+        undefine_attribute_methods
       end
 
       private

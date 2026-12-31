@@ -36,14 +36,12 @@ module ActiveRecord
         end
 
         if ActiveRecord._raise_on_assign_to_attr_readonly
-          # The code generator changed, also for subclasses that already
-          # generated their own writers.
-          undefine_attribute_methods
-          descendants.each(&:undefine_attribute_methods)
-          # Records of this class reach the writers of its ancestors when an
-          # override in an ancestor calls super.
-          concrete_ancestors.each(&:expire_attribute_methods)
           include(HasReadonlyAttributes)
+          # The code generator changed, also for subclasses that already
+          # generated their own writers, and for ancestors, whose writers the
+          # records of this class reach when an override there calls super.
+          concrete_ancestors.each(&:expire_attribute_methods)
+          regenerate_attribute_methods
         end
       end
 
