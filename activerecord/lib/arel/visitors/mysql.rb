@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/array/wrap"
+
 module Arel # :nodoc: all
   module Visitors
     class MySQL < Arel::Visitors::ToSql
@@ -103,7 +105,7 @@ module Arel # :nodoc: all
           Nodes::SelectStatement.new.tap do |stmt|
             core = stmt.cores.last
             core.froms = Nodes::Grouping.new(subselect).as("__active_record_temp")
-            core.projections = [Arel.sql(quote_column_name(key.name), retryable: true)]
+            core.projections = Array.wrap(key).map { |column| Arel.sql(quote_column_name(column.name), retryable: true) }
           end
         end
     end
