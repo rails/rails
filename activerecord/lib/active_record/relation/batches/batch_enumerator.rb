@@ -93,6 +93,8 @@ module ActiveRecord
       # ```
       #
       # See Relation#update_all for details of how each batch is updated.
+      #
+      #: (String | Array[top] | Hash[String | Symbol, top]) -> Integer
       def update_all(updates)
         sum do |relation|
           relation.update_all(updates)

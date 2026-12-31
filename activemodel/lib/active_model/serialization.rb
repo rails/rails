@@ -181,6 +181,8 @@ module ActiveModel
     #   end
     # end
     # ```
+    #
+    #: (String | Symbol) -> top
     def read_attribute_for_serialization(key)
       send(key)
     end

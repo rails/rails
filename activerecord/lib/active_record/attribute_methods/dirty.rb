@@ -105,6 +105,8 @@ module ActiveRecord
       # attribute during the save that triggered the callbacks to run. It can be
       # invoked as `saved_change_to_name` instead of
       # `saved_change_to_attribute("name")`.
+      #
+      #: (String | Symbol) -> [ top, top ]?
       def saved_change_to_attribute(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_before_last_save.change_to_attribute(attr_name.to_s)
@@ -116,6 +118,8 @@ module ActiveRecord
       # attribute before the save that triggered the callbacks to run. It can be
       # invoked as `name_before_last_save` instead of
       # `attribute_before_last_save("name")`.
+      #
+      #: (String | Symbol) -> top
       def attribute_before_last_save(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_before_last_save.original_value(attr_name.to_s)
@@ -166,6 +170,8 @@ module ActiveRecord
       #
       # If the attribute will change, the result will be an array containing the
       # original value and the new value about to be saved.
+      #
+      #: (String | Symbol) -> [ top, top ]?
       def attribute_change_to_be_saved(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_from_database.change_to_attribute(attr_name.to_s)
@@ -179,6 +185,8 @@ module ActiveRecord
       # original value of an attribute prior to any changes about to be
       # saved. It can be invoked as `name_in_database` instead of
       # `attribute_in_database("name")`.
+      #
+      #: (String | Symbol) -> top
       def attribute_in_database(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_from_database.original_value(attr_name.to_s)

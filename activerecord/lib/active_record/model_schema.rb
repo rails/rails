@@ -563,6 +563,8 @@ module ActiveRecord
       # person.column_for_attribute(:nothing)
       # # => #<ActiveRecord::ConnectionAdapters::NullColumn:0xXXX @name=nil, @sql_type=nil, @cast_type=#<Type::Value>, ...>
       # ```
+      #
+      #: (String | Symbol) -> ActiveRecord::ConnectionAdapters::Column
       def column_for_attribute(name)
         name = name.to_s
         columns_hash.fetch(name) do

@@ -521,6 +521,8 @@ module ActiveRecord
     # ```
     # account.memberships.preload(:user).collect(&:user)
     # ```
+    #
+    #: (Symbol) -> Array[(ActiveRecord::Base | ActiveRecord::Associations::CollectionProxy)?]
     def extract_associated(association)
       preload(association).collect(&association)
     end
@@ -1484,6 +1486,8 @@ module ActiveRecord
     #
     # This is short-hand for `unscope(where: conditions.keys).where(conditions)`.
     # Note that unlike reorder, we're only unscoping the named conditions -- not the entire where statement.
+    #
+    #: ((Hash[String | Symbol | Array[String | Symbol], top] | ActionController::Parameters)?) -> ActiveRecord::Relation
     def rewhere(conditions)
       return unscope(:where) if conditions.nil?
 
@@ -1576,6 +1580,7 @@ module ActiveRecord
     # # SELECT `posts`.* FROM `posts` WHERE `posts`.`id` IN (1, 2) AND `posts`.`id` IN (2, 3)
     # ```
     #
+    #: (ActiveRecord::Relation) -> ActiveRecord::Relation
     def and(other)
       if other.is_a?(Relation)
         spawn.and!(other)
@@ -1610,6 +1615,7 @@ module ActiveRecord
     # # SELECT `posts`.* FROM `posts` WHERE (`posts`.`id` = 1 OR `posts`.`author_id` = 3)
     # ```
     #
+    #: (ActiveRecord::Relation) -> ActiveRecord::Relation
     def or(other)
       if other.is_a?(Relation)
         if @none
@@ -1660,6 +1666,8 @@ module ActiveRecord
     #
     # User.limit(10).limit(20) # generated SQL has 'LIMIT 20'
     # ```
+    #
+    #: ((Integer | String)?) -> ActiveRecord::Relation
     def limit(value)
       spawn.limit!(value)
     end
@@ -1681,6 +1689,8 @@ module ActiveRecord
     # ```
     # User.offset(10).order(name: :asc)
     # ```
+    #
+    #: ((Integer | String)?) -> ActiveRecord::Relation
     def offset(value)
       spawn.offset!(value)
     end
@@ -1836,6 +1846,8 @@ module ActiveRecord
     # users = users.create_with(nil)
     # users.new.name # => 'Oscar'
     # ```
+    #
+    #: ((Hash[String | Symbol, top] | ActionController::Parameters)?) -> ActiveRecord::Relation
     def create_with(value)
       spawn.create_with!(value)
     end

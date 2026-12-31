@@ -40,6 +40,8 @@ module ActiveRecord
       # User.authenticate_by(email: "jdoe@example.com") # => ArgumentError
       # User.authenticate_by(password: "abc123")        # => ArgumentError
       # ```
+      #
+      #: (_ToH[String | Symbol, top]) -> ActiveRecord::Base?
       def authenticate_by(attributes)
         passwords, identifiers = attributes.to_h.partition do |name, value|
           !has_attribute?(name) && has_attribute?("#{name}_digest")
