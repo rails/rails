@@ -884,6 +884,24 @@ class BasicsTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.nickname = "changed" }
   end
 
+  def test_readonly_attributes_added_to_a_subclass_raise_from_the_parent_on_existing_records
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "customers"
+      alias_attribute :nickname, :name
+
+      def name=(value)
+        super(value)
+      end
+    end
+    child = Class.new(parent)
+    customer = child.create!(name: "cannot change this")
+    child.attr_readonly :name
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.nickname = "changed" }
+    assert_equal "cannot change this", customer.name
+  end
+
   def test_readonly_attributes_raise_from_a_writer_defined_on_an_abstract_class
     abstract = Class.new(ActiveRecord::Base) do
       self.abstract_class = true
