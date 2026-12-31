@@ -1,3 +1,27 @@
+*   Fix `size` of a `has_many` with `autosave: true` losing unsaved changes.
+
+    When no record in the database matched the association, `size` dropped the
+    saved records it held in memory, so saving the owner didn't save their changes.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :favorites, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    membership = member.favorites.create!(favorite: false)
+    membership.favorite = true
+    member.favorites.size # => 0
+    member.save!
+
+    # Before
+    membership.reload.favorite # => false
+
+    # After
+    membership.reload.favorite # => true
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix merging a `disable_joins` association with an `offset` into another
     relation.
 
