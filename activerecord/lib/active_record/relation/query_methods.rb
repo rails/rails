@@ -227,12 +227,13 @@ module ActiveRecord
         end
 
         def association_subquery(reflection, &block)
-          # Unscoped so that a default scope joining another table doesn't put
-          # its own join first.
-          relation = @scope.model.unscoped.joins(reflection.name)
+          # Without the default scope, so that one joining another table doesn't
+          # put its own join first. The table is an alias in a block on an
+          # association that is itself joined under one.
+          relation = Relation.create(@scope.model, table: @scope.table).joins(reflection.name)
 
           if block
-            scope = Relation.create(reflection.klass)
+            scope = association_block_scope(relation, reflection)
             relation = relation.merge(scope.instance_exec(&block) || scope)
             relation.drop_global_optimizer_hints!
           end
@@ -249,6 +250,23 @@ module ActiveRecord
           subquery.optimizer_hints(*relation.optimizer_hints_values)
 
           subquery
+        end
+
+        # An association to the table that the subquery is correlated to is
+        # joined under an alias, which the block has to read. Join it under the
+        # name of the association, as conditions on that name do.
+        def association_block_scope(relation, reflection)
+          table = reflection.klass.arel_table
+          return Relation.create(reflection.klass) if table.name != relation.table.name
+
+          name = reflection.name.to_s
+          if name == table.name
+            name = reflection.alias_candidate(relation.model.table_name)
+          else
+            relation.references!(Arel.sql(name, retryable: true))
+          end
+
+          Relation.create(reflection.klass, table: table.alias(name))
         end
 
         # The block narrows the subquery the association is matched with, so it

@@ -154,7 +154,7 @@ module ActiveRecord
         def merge_joins
           return if other.joins_values.empty?
 
-          if other.model == relation.model
+          if joins_from_receiver?
             relation.joins_values |= other.joins_values
           else
             join_values, cte_join_nodes = foreign_join_values(other.joins_values, Arel::Nodes::InnerJoin)
@@ -165,7 +165,7 @@ module ActiveRecord
         def merge_outer_joins
           return if other.left_outer_joins_values.empty?
 
-          if other.model == relation.model
+          if joins_from_receiver?
             relation.left_outer_joins_values |= other.left_outer_joins_values
           else
             join_values, cte_join_nodes = foreign_join_values(other.left_outer_joins_values, Arel::Nodes::OuterJoin)
@@ -175,6 +175,13 @@ module ActiveRecord
             # joins to the tables they refer to.
             relation._joins!(cte_join_nodes) unless cte_join_nodes.empty?
           end
+        end
+
+        # A relation of the same model joins its associations from the table of
+        # the receiver, unless it reads another alias of the table than that.
+        def joins_from_receiver?
+          other.model == relation.model &&
+            (other.table == relation.table || other.table == other.model.arel_table)
         end
 
         # The association names and CTE names in the join values of a relation
