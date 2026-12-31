@@ -1187,12 +1187,12 @@
         }
       };
       xhr.addEventListener("loadend", (() => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            this.dispatch("progress", {
-              progress: 100
-            });
-          }
-        }));
+        if (xhr.status >= 200 && xhr.status < 300) {
+          this.dispatch("progress", {
+            progress: 100
+          });
+        }
+      }));
       requestAnimationFrame(updateProgress);
     }
     estimateResponseTime() {
