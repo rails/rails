@@ -16,6 +16,64 @@
 
     *Naman Singh*
 
+*   Fix a `has_many :through` returning the same record several times if the
+    scope of the association it goes through joins its source.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :pricey_orders, -> { joins(:items).where("items.price": 100..) }, class_name: "Order"
+      has_many :pricey_items, through: :pricey_orders, source: :items
+    end
+
+    user.pricey_items
+    ```
+
+    A pricey item was returned once for each item of its order, and `find` with
+    several ids raised `ActiveRecord::RecordNotFound`. Each is now returned
+    once, as `User.joins(:pricey_items)` joins it.
+
+    *Rafael Mendonça França*
+
+*   Don't increment the counter cache in memory when `create` on a `has_many`
+    without a detected inverse fails to save the record.
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` with a counter cache and no detected inverse after
+    its records are saved or destroyed.
+
+    These changes don't always reach the counter in the owner's memory. Once a
+    record was saved or removed through the collection, count in the database.
+
+    ```ruby
+    class Topic < ActiveRecord::Base
+      has_many :replies, foreign_key: :parent_id
+    end
+
+    class Reply < ActiveRecord::Base
+      belongs_to :topic, foreign_key: :parent_id, counter_cache: true
+    end
+
+    topic.replies.size # => 2
+    topic.replies.build.save!
+
+    # Before
+    topic.replies.size # => 2
+
+    # After
+    topic.replies.size # => 3
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` whose model has a `default_scope` with `group`.
+
+    It returned a hash with the size of each group, or raised an error if the
+    association has a limit or already holds records. Now it returns the number
+    of groups.
+
+    *Rafael Mendonça França*
+
 *   Fix `count` of a column with a `limit` or `offset` on relations with
     `eager_load` or `includes` of a singular association.
 

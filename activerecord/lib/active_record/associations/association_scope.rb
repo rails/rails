@@ -160,6 +160,9 @@ module ActiveRecord
                 unless reflection.equal?(chain_head)
                   taken_names ||= chain.map { |link| link.aliased_table.name } +
                     items.first.flat_map { |_, head_item| joined_names(scope_joins(head_item).first) }
+
+                  read_link = chain[chain.index { |link| link.equal?(reflection) } - 1]
+                  joins_source = joins_source?(item, read_link)
                 end
 
                 rerooted = []
@@ -167,6 +170,9 @@ module ActiveRecord
                   without_redundant_joins(reflection, item, chain, join, rerooted)
                 end
                 scope.joins!(*rerooted) unless rerooted.empty?
+                item.left_outer_joins_values = item.left_outer_joins_values.reject do |join|
+                  redundant_join?(reflection, item, chain, join)
+                end
 
                 aliased_clause = nil
                 unless reflection.equal?(chain_head)
@@ -174,8 +180,7 @@ module ActiveRecord
                   taken_names |= joined_names(joins)
                   tables.delete(item.model.table_name)
                   # If the scope joins the source itself, its conditions are on the source.
-                  read_link = chain[chain.index { |link| link.equal?(reflection) } - 1]
-                  tables.delete(read_link.klass.table_name) if joins_source?(item, read_link)
+                  tables.delete(read_link.klass.table_name) if joins_source
                   aliased_clause = item.where_clause.replace_tables(tables)
                 end
 
@@ -451,6 +456,9 @@ module ActiveRecord
           source_reflection = chain.first.source_reflection
           return false unless source_reflection == item.model._reflect_on_association(name)
 
+          # A join nested under a collection can be of another record in it.
+          return false if source_reflection.collection?
+
           # The nested joins are named on the class the source reflection joins,
           # so the chain has to read that class there, or one of its subclasses.
           return false if source_reflection.polymorphic? || !(chain.first.klass <= source_reflection.klass)
@@ -464,19 +472,19 @@ module ActiveRecord
 
           reflection = item.model._reflect_on_association(join)
 
-          # Dropping a collection join would change how many rows the query
-          # returns, so only singular ones are considered redundant here.
-          return false unless reflection && !reflection.collection? && !reflection.through_reflection?
+          return false unless reflection && !reflection.through_reflection?
 
           # The conditions read the join by the name of the association.
           return false if join.name != reflection.table_name && item.references_values.include?(join.name)
 
-          return true if chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
-
           # The chain reads the source reflection's table as the `FROM` table, and
           # the scope's conditions are qualified with the table name, so they are
-          # applied to it and the scope's own join of it reads the same row.
-          scope_reflection.equal?(chain[1]) && chain.first.source_reflection == reflection
+          # applied to it. Joining a collection again repeats its records. It leaves
+          # some out only if the association's scope removes a condition of the source.
+          return true if scope_reflection.equal?(chain[1]) && chain.first.source_reflection == reflection
+
+          # The scope's join of another collection can read other rows than the chain.
+          !reflection.collection? && chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
         end
 
         # Returns the joins of a scope, which take an alias for the tables in `names`,

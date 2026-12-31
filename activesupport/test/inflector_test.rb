@@ -761,4 +761,12 @@ class InflectorTest < ActiveSupport::TestCase
     assert_predicate input, :frozen?
     assert_not_predicate ActiveSupport::Inflector.pluralize(input), :frozen?
   end
+
+  def test_freezing_inflections_twice
+    inflections = ActiveSupport::Inflector::Inflections.new
+    inflections.uncountable("fish")
+
+    assert_same inflections, inflections.freeze
+    assert_same inflections, inflections.freeze
+  end
 end
