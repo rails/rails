@@ -100,6 +100,47 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute(traffic_light, :state, states)
   end
 
+  test "serializing an encrypted attribute again adds to its first serializer" do
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      serialize :format, coder: JSON
+      encrypts :format, deterministic: true
+    end
+    child = Class.new(parent) do
+      serialize :format, coder: JSON
+    end
+
+    book = child.find(parent.create!(format: { "title" => "Dune" }.to_json).id)
+    assert_equal({ "title" => "Dune" }, book.format)
+    assert_equal book, child.find_by(format: { "title" => "Dune" })
+
+    book.update!(format: { "title" => "Emma" })
+    assert_equal({ "title" => "Emma" }.to_json, parent.find(book.id).format)
+  end
+
+  test "a serializer declared after encrypts is still replaced by a later one" do
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format
+    end
+    child = Class.new(parent) do
+      serialize :format, coder: YAML
+      serialize :format, coder: JSON
+    end
+
+    assert_equal ["Dune"].to_json, parent.find(child.create!(format: ["Dune"]).id).format
+  end
+
+  test "encrypts a JSON column serialized as JSON after encrypts" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :metadata
+      serialize :metadata, coder: JSON
+    end
+
+    assert_encrypted_attribute klass.create!(metadata: { "pages" => 412 }), :metadata, { "pages" => 412 }
+  end
+
   test "reading a NULL serialized attribute doesn't mark the record changed, whichever is declared first" do
     [EncryptedTrafficLight, EncryptedFirstTrafficLight].each do |klass|
       traffic_light = klass.create!(long_state: ["green"]).reload
