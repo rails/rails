@@ -268,11 +268,8 @@ module ActiveRecord
           return Relation.create(reflection.klass) if table.name != relation.table.name
 
           name = reflection.name.to_s
-          if name == table.name
-            name = reflection.alias_candidate(relation.model.table_name)
-          else
-            relation.references!(Arel.sql(name, retryable: true))
-          end
+          name = reflection.alias_candidate(name) if name == table.name
+          relation.references!(Arel.sql(name, retryable: true))
 
           Relation.create(reflection.klass, table: table.alias(name))
         end

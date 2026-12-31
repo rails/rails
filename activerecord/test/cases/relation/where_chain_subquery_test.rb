@@ -213,6 +213,19 @@ module ActiveRecord
       assert_equal [authors(:david)], relation.to_a
     end
 
+    def test_block_on_a_self_referential_association_named_after_the_table
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "comments"
+        self.inheritance_column = nil
+        def self.name = "Comment"
+        has_many :comments, anonymous_class: self, foreign_key: :parent_id
+      end
+
+      relation = model.where.associated(:comments) { where(body: "Thank you again for the welcome") }
+
+      assert_equal [comments(:greetings).id], relation.ids
+    end
+
     def test_missing_with_a_block_on_a_self_referential_association
       relation = Comment.where.missing(:children) { where(body: "Thank you again for the welcome") }
 
