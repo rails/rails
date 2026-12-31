@@ -1,3 +1,11 @@
+*   Fix `size` of a `has_many` whose model has a `default_scope` with `group`.
+
+    It returned a hash with the size of each group, or raised an error if the
+    association has a limit or already holds records. Now it returns the number
+    of groups.
+
+    *Rafael Mendonça França*
+
 *   Fix `count` of a column with a `limit` or `offset` on relations with
     `eager_load` or `includes` of a singular association.
 

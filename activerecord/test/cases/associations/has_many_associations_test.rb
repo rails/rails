@@ -1617,6 +1617,28 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal Client.where(firm_name: nil).order(:id).to_a, firm.clients_using_primary_key.order(:id).to_a
   end
 
+  def test_size_with_grouped_default_scope
+    tire = Class.new(ActiveRecord::Base) do
+      self.table_name = "tires"
+      default_scope { group(:id) }
+    end
+    model = Class.new(Car) do
+      def self.name = "Car"
+      has_many :grouped_tires, anonymous_class: tire, foreign_key: :car_id
+      has_many :limited_tires, -> { limit(1) }, anonymous_class: tire, foreign_key: :car_id
+    end
+    car = model.create!(name: "honda")
+    assert_equal 0, car.grouped_tires.size
+
+    2.times { tire.create!(car_id: car.id) }
+    car.reload
+    assert_equal 2, car.grouped_tires.size
+    assert_equal 1, car.limited_tires.size
+
+    car.grouped_tires.build
+    assert_equal 3, car.grouped_tires.size
+  end
+
   def test_size_without_selecting_the_cached_counter
     topic = Topic.select(:id).find(topics(:first).id)
 

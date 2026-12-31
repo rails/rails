@@ -85,6 +85,9 @@ module ActiveRecord
           else
             scope.count(:all)
           end
+          # With a grouped `default_scope`, the count is a hash with one entry per
+          # group, and each group is one record of the collection.
+          count = count.size if count.is_a?(Hash)
 
           # If there's nothing in the database, @target should only contain new
           # records or be an empty array. This is a documented side-effect of
