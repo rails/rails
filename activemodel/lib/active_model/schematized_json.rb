@@ -85,7 +85,7 @@ module ActiveModel
           defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
 
           # Outermost, so the defaults apply to the value a serializer declared after has_json decodes.
-          decorate_attributes([attr], outermost: true) do |_name, cast_type|
+          decorate_attributes([attr], outermost: :has_json) do |_name, cast_type|
             cast_type = ActiveModel::SchematizedJson::SchemaDefaultsType.unwrap(cast_type)
             ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
           end
