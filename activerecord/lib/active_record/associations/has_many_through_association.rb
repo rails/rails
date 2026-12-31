@@ -25,7 +25,7 @@ module ActiveRecord
       def insert_record(record, validate = true, raise = false)
         ensure_not_nested
 
-        if record.changed_for_autosave?
+        if needs_save?(record)
           return unless super
         end
 
@@ -129,6 +129,15 @@ module ActiveRecord
           end
 
           records
+        end
+
+        # Without autosave, changes nested in the record are not a reason to save it.
+        def needs_save?(record)
+          if options[:autosave]
+            record.changed_for_autosave?
+          else
+            record.new_record? || record.has_changes_to_save?
+          end
         end
 
         # The through record (built with build_record) is temporarily cached
