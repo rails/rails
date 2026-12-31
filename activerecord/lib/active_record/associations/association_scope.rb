@@ -434,7 +434,8 @@ module ActiveRecord
           # so the chain has to read that class there, or one of its subclasses.
           return false if source_reflection.polymorphic? || !(chain.first.klass <= source_reflection.klass)
 
-          scope.joins!(*Array.wrap(nested))
+          # On its own a `String` would be SQL, but nested it is a name.
+          scope.joins!(JoinDependency.make_tree(nested))
           true
         end
 

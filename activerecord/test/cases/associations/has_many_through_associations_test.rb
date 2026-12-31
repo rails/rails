@@ -191,6 +191,22 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [categories(:general)], authors(:david).nested_hash_categories
   end
 
+  def test_has_many_through_with_scope_hash_joining_source_reflection_reads_nested_strings_as_names
+    ["posts", ["posts"], [:categorizations, "posts"], [{ posts: "author" }, "categorizations"]].each do |nested|
+      author = Class.new(ActiveRecord::Base) do
+        def self.name = "Author"
+
+        has_many :welcome_categorizations, -> {
+          joins({ category: nested }, "INNER JOIN authors writers ON writers.id = categorizations.author_id")
+            .where("posts.title": "Welcome to the weblog").where("writers.name = 'David'")
+        }, class_name: "Categorization", foreign_key: :author_id
+        has_many :welcome_categories, through: :welcome_categorizations, source: :category
+      end.find(authors(:david).id)
+
+      assert_equal [categories(:general)], author.welcome_categories.uniq, nested.inspect
+    end
+  end
+
   def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_a_table
     author = SourceTypeAuthor.find(authors(:david).id)
     expected = [posts(:welcome), posts(:thinking)]
