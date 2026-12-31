@@ -1410,6 +1410,26 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_ids_with_eager_load_returns_the_ids_in_the_order_of_the_records
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+    [
+      posts.order("comments.id DESC"),
+      posts.order(comments: { id: :desc }),
+      posts.order("posts.author_id", "comments.id DESC"),
+      posts.order(Arel.sql("comments.id + 1")).reverse_order,
+      posts.order("comments.id DESC").limit(2),
+      posts.order("comments.id DESC").limit(2).offset(1),
+      posts.distinct.order("comments.id DESC"),
+      posts.from(Post.where("id > 1"), :posts).order(:title, :id),
+    ].each do |relation|
+      expected = relation.map(&:id)
+
+      assert_equal expected, relation.spawn.ids
+      assert_async_equal expected, relation.spawn.async_ids
+    end
+  end
+
   def test_count_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments)
 
