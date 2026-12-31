@@ -5,7 +5,10 @@ module ActiveRecord
     class RelationHandler # :nodoc:
       def call(attribute, value)
         if value.eager_loading?
-          value = value.instance_eval { subquery_without_joins || apply_join_dependency }
+          value = value.instance_eval do
+            # Leaving out the joins drops DISTINCT, and the limit would count records.
+            (subquery_without_joins unless select_values.any? && limits_distinct_values?) || apply_join_dependency
+          end
         end
 
         if value.select_values.empty?
