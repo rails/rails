@@ -289,6 +289,15 @@ module ActiveRecord
         (target.empty? ? records_in_memory : records).pluck(*column_names)
       end
 
+      # Rows inserted after a new owner is saved would be missed if an empty
+      # collection stayed loaded.
+      def keep_empty_unloaded
+        was_loaded = @loaded
+        yield
+      ensure
+        @loaded = false if !was_loaded && null_scope? && target.empty?
+      end
+
       def add_to_target(record, skip_callbacks: false, replace: false, &block)
         replace_on_target(record, skip_callbacks, replace: replace || association_scope.distinct_value, &block)
       end

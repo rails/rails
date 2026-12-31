@@ -1121,6 +1121,28 @@ module ActiveRecord
         load_target
       end
 
+      def one?(*args) # :nodoc:
+        return super if args.present? || block_given?
+        @association.keep_empty_unloaded { super }
+      end
+
+      def many? # :nodoc:
+        return super if block_given?
+        @association.keep_empty_unloaded { super }
+      end
+
+      def pick(*) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
+      def compute_cache_version(*) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
+      def in_batches(**) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
       # Adds one or more `records` to the collection by setting their foreign keys
       # to the association's primary key. Since `<<` flattens its argument list and
       # inserts each record, `push` and `concat` behave identically. Returns `self`
