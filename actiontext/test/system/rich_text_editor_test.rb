@@ -104,6 +104,19 @@ class ActionText::RichTextEditorTest < ApplicationSystemTestCase
     assert_direct_upload_event events.last, "error", error: "String"
   end
 
+  test "dispatches direct-upload:progress 100 after storing the file succeeds" do
+    visit new_message_url
+
+    assert_includes capture_progress_for_storage_request(status: 200), 100
+  end
+
+  test "does not dispatch direct-upload:progress 100 when storing the file fails" do
+    visit new_message_url
+
+    assert_not_includes capture_progress_for_storage_request(status: 500), 100
+    assert_empty capture_progress_for_storage_request(status: 0, upload_event: "loadend")
+  end
+
   def assert_direct_upload_event(event, name, target: find(:rich_text_area), **detail)
     detail.with_defaults!(id: "Number", file: "File", attachment: "ManagedAttachment")
 
@@ -140,6 +153,42 @@ class ActionText::RichTextEditorTest < ApplicationSystemTestCase
     while_offline(offline, &block)
 
     evaluate_script("window.capturedEvents").map(&:deep_symbolize_keys!)
+  end
+
+  # Drives AttachmentUpload with a fake storage request that finishes with
+  # the given status, and returns every progress value it dispatched. The
+  # upload event defaults to "load" (the file reached the server); pass
+  # "loadend" to simulate the upload itself failing before that.
+  def capture_progress_for_storage_request(status:, upload_event: "load")
+    progress = evaluate_async_script <<~JS, find(:rich_text_area), status, upload_event
+      const [editor, status, uploadEvent, done] = arguments
+      import("@rails/actiontext").then(({ AttachmentUpload }) => {
+        const file = new File(["hello"], "hello.txt", { type: "text/plain" })
+        const upload = new AttachmentUpload({}, editor, file)
+        const progress = []
+
+        editor.addEventListener("direct-upload:progress", event => {
+          if (event.detail.id === upload.directUpload.id) progress.push(event.detail.progress)
+        })
+
+        const xhr = new EventTarget()
+        xhr.upload = new EventTarget()
+        xhr.status = status
+        xhr.readyState = XMLHttpRequest.DONE
+
+        upload.directUploadWillStoreFileWithXHR(xhr)
+        xhr.upload.dispatchEvent(new Event(uploadEvent))
+        // A successful upload fires "load" and then "loadend"; a failed
+        // one fires only "loadend".
+        if (uploadEvent === "load") xhr.upload.dispatchEvent(new Event("loadend"))
+        xhr.dispatchEvent(new Event("loadend"))
+
+        requestAnimationFrame(() => requestAnimationFrame(() => done(progress)))
+      }).catch(error => done({ error: String(error) }))
+    JS
+
+    flunk progress.fetch("error") if progress.is_a?(Hash)
+    progress
   end
 
   def while_offline(value)
