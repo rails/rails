@@ -1,3 +1,11 @@
+*   Report a `SyntaxError` raised during a request as itself.
+
+    Previously, the error reporter raised an `ArgumentError` for it, which hid
+    the syntax error in development and tests, and replaced the 500 page in
+    production.
+
+    *Thomas Klemm*
+
 *   Escape proc and hash defaults of `_html` translations in controllers and mailers.
 
     When a key ends in `_html` or is named `html`, `translate` returns `html_safe`
