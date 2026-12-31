@@ -420,18 +420,21 @@ module ActiveRecord
     #
     #: () -> Array[top]
     def ids
+      # As symbols, because pluck refuses a string such as "post-id" as raw SQL.
+      column_names = Array(primary_key).map(&:to_sym)
+
       if !loaded? && has_include?(primary_key)
         # The order of a GROUP BY can't use the columns of a joined table or a subquery.
         if group_values.empty? && distinct_on_values.empty? &&
             (![:own, :function].include?(order_columns_source) || !from_clause.empty?)
-          return except(:distinct).pluck(*primary_key).then(&:uniq)
+          return except(:distinct).pluck(*column_names).then(&:uniq)
         end
 
-        relation = without_eager_load || apply_join_dependency(eager_loading: false).group!(*primary_key)
-        return relation.pluck(*primary_key)
+        relation = without_eager_load || apply_join_dependency(eager_loading: false).group!(*column_names)
+        return relation.pluck(*column_names)
       end
 
-      pluck(*primary_key)
+      pluck(*column_names)
     end
 
     # Same as #ids, but performs the query asynchronously and returns an

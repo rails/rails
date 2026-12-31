@@ -1308,6 +1308,30 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [book.id], relation.ids
   end
 
+  def test_ids_with_a_primary_key_that_pluck_refuses
+    weird_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "weirds"
+      self.primary_key = "a$b"
+      has_many :children, anonymous_class: self, foreign_key: "from"
+    end
+    weird_class.create!("a$b" => "parent")
+    2.times { |i| weird_class.create!("a$b" => "child#{i}", "from" => "parent") }
+    weirds = weird_class.where("from" => nil)
+    parents = weirds.eager_load(:children)
+
+    assert_raises(ActiveRecord::UnknownAttributeReference) { weirds.pluck("a$b") }
+    assert_equal ["parent"], weirds.ids
+    assert_async_equal ["parent"], weirds.async_ids
+    assert_equal ["parent"], weirds.all.load.ids
+    assert_equal ["parent"], weird_class.from(weirds, :parents).ids
+    assert_equal ["parent"], parents.ids
+    assert_equal ["parent"], parents.where.not(children: { id: nil }).ids
+    assert_equal ["parent"], parents.order("children.id").ids
+
+    weird_class.primary_key = ["from", "a$b"]
+    assert_equal [["parent", "child0"], ["parent", "child1"]], weird_class.where("from" => "parent").ids.sort
+  end
+
   def test_ids_with_scope
     scoped_ids = [1, 2]
     assert_equal Company.where(id: scoped_ids).map(&:id).sort, Company.where(id: scoped_ids).ids.sort
