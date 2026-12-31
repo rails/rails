@@ -15,11 +15,11 @@ class SessionTest < ActiveSupport::TestCase
   end
 
   def test_https_bang_works_and_sets_truth_by_default
-    assert_not_predicate @session, :https?
+    assert_false @session.https?
     @session.https!
-    assert_predicate @session, :https?
+    assert_true @session.https?
     @session.https! false
-    assert_not_predicate @session, :https?
+    assert_false @session.https?
   end
 
   def test_host!

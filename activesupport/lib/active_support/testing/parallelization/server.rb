@@ -73,6 +73,8 @@ module ActiveSupport
         # run is reported as failed. If no test result was ever recorded
         # there is no reporter to record the failures with, so raise
         # instead: the run must not pass silently.
+        #
+        #: () -> void
         def record_worker_errors
           # Must be called after all workers have exited (see
           # Parallelization#shutdown): a worker that has not finished its

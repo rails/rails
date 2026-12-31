@@ -22,6 +22,7 @@ module ActionView
       # For Ajax requests other than GETs, extract the "csrf-token" from the meta-tag and send as the
       # `X-CSRF-Token` HTTP header.
       #
+      #: () -> ActiveSupport::SafeBuffer?
       def csrf_meta_tags
         if defined?(protect_against_forgery?) && protect_against_forgery? &&
             (!defined?(embed_authenticity_token?) || embed_authenticity_token?)
