@@ -341,7 +341,7 @@ module ActiveRecord
       end
 
       #: () -> bool
-      def supports_values_table?
+      def supports_values_table? # :nodoc:
         true
       end
 
