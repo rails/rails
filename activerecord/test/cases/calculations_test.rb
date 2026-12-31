@@ -1474,6 +1474,25 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal counts.keys.sort_by { |id| [-counts[id], id] }, posts.order(Arel.sql("COUNT(comments.id) DESC"), :id).ids
   end
 
+  def test_ids_with_eager_load_and_a_database_specific_aggregate_in_the_order
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+    aggregates =
+      if current_adapter?(:PostgreSQLAdapter)
+        ["PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY comments.id)", "REGR_COUNT(comments.id, comments.id)"]
+      elsif current_adapter?(:SQLite3Adapter)
+        ["LENGTH(JSON_GROUP_ARRAY(comments.id))"]
+      else
+        ["ROUND(STD(comments.id), 2)"]
+      end
+
+    aggregates.each do |aggregate|
+      order = Arel.sql(aggregate)
+
+      assert_equal Comment.group(:post_id).order(order, :post_id).pluck(:post_id), posts.order(order, :id).ids
+    end
+  end
+
   def test_ids_with_eager_load_and_having
     posts = Post.eager_load(:comments).having("COUNT(comments.id) > 1")
     max_ids = Comment.group(:post_id).having("COUNT(*) > 1").maximum(:id)
