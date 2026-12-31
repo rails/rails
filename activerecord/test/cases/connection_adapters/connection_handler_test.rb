@@ -359,6 +359,22 @@ module ActiveRecord
         end
       end
 
+      def test_clean_up_connection_handler_removes_non_default_shards
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+        pool_manager = without_ractor_proxy do
+          ActiveRecord::Base.connection_handler.send(:connection_name_to_pool_manager)["ActiveRecord::Base"]
+        end
+        default_pool_config = pool_manager.get_pool_config(:writing, :default)
+
+        pool_config = ConnectionAdapters::PoolConfig.new(ActiveRecord::Base, db_config, :writing, :shard_one)
+        pool_manager.set_pool_config(:writing, :shard_one, pool_config)
+
+        clean_up_connection_handler
+
+        assert_equal [:default], pool_manager.shard_names
+        assert_same default_pool_config, pool_manager.get_pool_config(:writing, :default)
+      end
+
       if Process.respond_to?(:fork)
         def test_connection_pool_per_pid
           object_id = ActiveRecord::Base.lease_connection.object_id
