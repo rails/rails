@@ -404,6 +404,45 @@ class InsertAllTest < ActiveRecord::TestCase
     assert_equal 7, book.author_id, "Should not have updated the author_id"
   end
 
+  def test_upsert_all_resolves_option_aliases_when_inserts_use_column_names
+    skip unless supports_insert_on_duplicate_update?
+
+    Book.upsert_all [{ id: 102, name: "Perelandra", author_id: 7, isbn: "1974522599" }]
+    Book.upsert_all [{ id: 102, name: "Perelandra 2", author_id: 6, isbn: "222222" }], update_only: %i[ title ]
+
+    book = Book.find(102)
+    assert_equal "Perelandra 2", book.name
+    assert_equal 7, book.author_id
+    assert_equal "1974522599", book.isbn
+
+    if supports_insert_conflict_target?
+      published_on = Date.new(2026, 1, 1)
+      Book.upsert_all [{ name: "Perelandra 2", author_id: 7, isbn: "333333", published_on: published_on }], unique_by: %i[ author_id title ]
+      assert_equal "333333", book.reload.isbn
+
+      aliased_book = Class.new(Book) do
+        self.table_name = "books"
+        alias_attribute :index_books_on_isbn, :name
+      end
+      aliased_book.upsert_all [{ name: "Updated via index name", author_id: 7, isbn: "333333", published_on: published_on }], unique_by: :index_books_on_isbn
+      assert_equal "Updated via index name", book.reload.name
+
+      aliased_book.upsert_all [{ name: "Updated via index name", author_id: 7, isbn: "444444", published_on: published_on }], unique_by: %i[ author_id index_books_on_isbn ]
+      assert_equal "444444", book.reload.isbn
+    end
+  end
+
+  def test_insert_all_resolves_aliases_in_subsequent_rows
+    assert_difference "Book.count", 2 do
+      Book.insert_all! [
+        { name: "First Book", author_id: 1 },
+        { title: "Second Book", author_id: 1 }
+      ]
+    end
+
+    assert_equal ["First Book", "Second Book"], Book.last(2).map(&:name)
+  end
+
   def test_insert_all_and_upsert_all_with_sti
     skip unless supports_insert_on_duplicate_update?
 
