@@ -346,9 +346,9 @@ module ActiveRecord
       # unless the parent is/was a new record itself.
       def associated_records_to_validate_or_save(association, new_record, autosave)
         if new_record || custom_validation_context?
-          association && association.target
+          association && association.autosave_target
         elsif autosave
-          association.target.find_all(&:changed_for_autosave?)
+          association.autosave_target.find_all(&:changed_for_autosave?)
         else
           association.target.find_all(&:new_record?)
         end
@@ -365,7 +365,7 @@ module ActiveRecord
           self.class._reflections.values.any? do |reflection|
             if reflection.options[:autosave]
               association = association_instance_get(reflection.name)
-              association && Array.wrap(association.target).any?(&:changed_for_autosave?)
+              association && Array.wrap(association.autosave_target).any?(&:changed_for_autosave?)
             end
           end
         ensure

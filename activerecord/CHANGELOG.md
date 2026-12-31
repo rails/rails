@@ -1,3 +1,27 @@
+*   Fix loading a `has_many` with `autosave: true` losing unsaved changes.
+
+    Loading the association leaves out the saved records it held in memory that
+    the database didn't return, so saving the owner didn't save their changes.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :favorites, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    membership = member.favorites.create!(favorite: false)
+    membership.favorite = true
+    member.favorites.to_a # => []
+    member.save!
+
+    # Before
+    membership.reload.favorite # => false
+
+    # After
+    membership.reload.favorite # => true
+    ```
+
+    *Rafael Mendonça França*
+
 *   Bump the minimum version of the `pg` gem to 1.3.
 
     Earlier versions cannot be used with Ruby 3.3, the oldest Ruby version
