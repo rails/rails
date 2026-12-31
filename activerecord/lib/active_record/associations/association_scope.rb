@@ -221,12 +221,8 @@ module ActiveRecord
           # are removed by its `unscope` the same way.
           chain.first.keep_sti_type_condition(scope, scope.model, scope.table)
           chain.drop(1).each do |reflection|
-            klass = reflection.klass
             table = reflection.aliased_table
-            if klass.finder_needs_type_condition?
-              reflection.add_sti_type_condition(scope, klass, table)
-            end
-
+            reflection.add_sti_type_condition(scope, reflection.klass, table)
             reflection.keep_source_type_condition(scope, table)
           end
 
@@ -330,7 +326,7 @@ module ActiveRecord
             scopes.inject(inner, &:merge!)
             reflection.keep_owner_conditions(inner, Relation::WhereClause.empty, fixed_clause)
           end
-          reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
+          reflection.add_sti_type_condition(inner, klass, table)
 
           # Without an order, a `has_one` source reads whichever record the join reaches.
           if reflection.source_reflection.reads_one_record?
@@ -388,8 +384,7 @@ module ActiveRecord
         # column does not take the type condition away.
         def apply_link_scope(inner, reflection, table, owner)
           inner = reflection.scope_for(inner, owner) if reflection.scope
-          klass = reflection.klass
-          reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
+          reflection.add_sti_type_condition(inner, reflection.klass, table)
           inner
         end
 

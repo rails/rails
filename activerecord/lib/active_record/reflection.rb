@@ -325,6 +325,8 @@ module ActiveRecord
       # association scope doesn't replace it, unless the association scope
       # removes it with +unscope+ (or +rewhere+).
       def add_sti_type_condition(scope, klass, table) # :nodoc:
+        return unless klass.finder_needs_type_condition?
+
         type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
         kept_clause = type_clause
         unless scope.unscope_values.empty?
