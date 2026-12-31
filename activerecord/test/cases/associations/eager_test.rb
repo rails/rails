@@ -1557,6 +1557,19 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal post, Post.eager_load(:comments).order(order).limit(2).first
   end
 
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_limited_eager_load_with_direction_or_apostrophe_in_double_quotes
+      post = posts(:thinking)
+
+      ["it's", "in desc order"].each do |title|
+        post.update_columns(title: title)
+
+        order = Arel.sql(%{FIELD(posts.title, "#{title}") DESC, FIELD(posts.title, 'x') DESC, posts.id})
+        assert_equal post, Post.eager_load(:comments).order(order).limit(2).first
+      end
+    end
+  end
+
   def test_limited_eager_load_with_binds_in_order
     post = posts(:thinking)
     title = Post.predicate_builder[:title, post.title]
