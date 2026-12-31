@@ -1,3 +1,18 @@
+*   Respect `\A` anchors and namespace isolation in `delete_matched` for
+    `ActiveSupport::Cache::MemoryStore` and `ActiveSupport::Cache::FileStore`.
+
+    Previously, namespaced `delete_matched` patterns using `\A` failed to match,
+    patterns with alternation (such as `/\Afoo|bar/` or `/^foo|bar/`) could
+    delete entries in other namespaces, and case-insensitive flags leaked into
+    the namespace prefix.
+
+    ```ruby
+    cache.write("post:1", 1, namespace: "site")
+    cache.delete_matched(/\Apost:/, namespace: "site")
+    ```
+
+    *Daniele Pestilli*
+
 *   Fix `Enumerable#pick` to read all keys from the first element.
 
     Previously it iterated the enumerable more than once, so on streaming

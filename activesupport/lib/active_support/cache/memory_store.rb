@@ -196,12 +196,11 @@ module ActiveSupport
       # Deletes cache entries if the cache key matches a given pattern.
       def delete_matched(matcher, options = nil)
         options = merged_options(options)
-        matcher = key_matcher(matcher, options)
 
-        instrument(:delete_matched, matcher.inspect) do
+        instrument_delete_matched(matcher, options) do |prefix|
           keys = synchronize { @data.keys }
           keys.each do |key|
-            delete_entry(key, **options) if key.match(matcher)
+            delete_entry(key, **options) if match_key?(key, matcher, prefix)
           end
         end
       end

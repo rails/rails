@@ -102,12 +102,11 @@ module ActiveSupport
 
       def delete_matched(matcher, options = nil)
         options = merged_options(options)
-        matcher = key_matcher(matcher, options)
 
-        instrument(:delete_matched, matcher.inspect) do
+        instrument_delete_matched(matcher, options) do |prefix|
           search_dir(cache_path) do |path|
             key = file_path_key(path)
-            delete_entry(path, **options) if key.match(matcher)
+            delete_entry(path, **options) if match_key?(key, matcher, prefix)
           end
         end
       end
