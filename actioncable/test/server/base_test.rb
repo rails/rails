@@ -3,6 +3,7 @@
 require "test_helper"
 require "stubs/test_server"
 require "active_support/core_ext/hash/indifferent_access"
+require "active_support/core_ext/object/with"
 
 class BaseTest < ActionCable::TestCase
   def setup
@@ -38,6 +39,16 @@ class BaseTest < ActionCable::TestCase
     # so the closed connections must be dropped here or they leak (e.g. on every
     # dev-mode code reload, which calls restart on the singleton server).
     assert_empty @server.connections
+  end
+
+  test "#disconnect disconnects the connections with the given identifiers" do
+    connection_class = Class.new(ActionCable::Connection::Base) { identified_by :user_id }
+
+    @server.config.with(connection_class: -> { connection_class }) do
+      assert_called_with(@server, :broadcast, ["action_cable/1", { type: "disconnect", reconnect: true }]) do
+        @server.disconnect(user_id: 1)
+      end
+    end
   end
 
   test "#each_connection iterates a snapshot so connections can be added during iteration" do

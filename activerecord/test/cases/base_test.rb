@@ -854,6 +854,72 @@ class BasicsTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
   end
 
+  def test_readonly_attributes_of_a_subclass_raise_from_an_override_in_the_parent
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "customers"
+
+      def name=(value)
+        super(value)
+      end
+    end
+    customer = parent.create!(name: "can change this")
+    child = Class.new(parent) { attr_readonly :name }
+    readonly_customer = child.create!(name: "cannot change this")
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { readonly_customer.name = "changed" }
+    assert_equal "cannot change this", readonly_customer.name
+
+    customer.name = "changed"
+    assert_equal "changed", customer.name
+  end
+
+  def test_readonly_attributes_of_a_subclass_raise_from_an_alias_in_the_parent
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "customers"
+      alias_attribute :nickname, :name
+    end
+    child = Class.new(parent) { attr_readonly :name }
+    customer = child.create!(name: "cannot change this")
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.nickname = "changed" }
+  end
+
+  def test_readonly_attributes_added_to_a_subclass_raise_from_the_parent_on_existing_records
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "customers"
+      alias_attribute :nickname, :name
+
+      def name=(value)
+        super(value)
+      end
+    end
+    child = Class.new(parent)
+    customer = child.create!(name: "cannot change this")
+    child.attr_readonly :name
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.nickname = "changed" }
+    assert_equal "cannot change this", customer.name
+  end
+
+  def test_readonly_attributes_raise_from_a_writer_defined_on_an_abstract_class
+    abstract = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      define_attribute_method :name
+
+      def name=(value)
+        super(value)
+      end
+    end
+    klass = Class.new(abstract) do
+      self.table_name = "customers"
+      attr_readonly :name
+    end
+    customer = klass.create!(name: "cannot change this")
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
+  end
+
   def test_readonly_attributes_when_configured_to_not_raise
     with_raise_on_assign_to_attr_readonly_disabled do
       assert_equal [ "title" ], NonRaisingPost.readonly_attributes

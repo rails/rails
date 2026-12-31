@@ -109,6 +109,21 @@ class ForbiddenAttributesProtectionTest < ActiveRecord::TestCase
     assert_empty Person.where.not(params).select { |p| p.first_name == "Guille" }
   end
 
+  def test_rewhere_checks_permitted
+    params = ProtectedParams.new(first_name: "Guille")
+
+    assert_raises(ActiveModel::ForbiddenAttributesError) do
+      Person.where(first_name: "Xavier").rewhere(params)
+    end
+  end
+
+  def test_rewhere_works_with_permitted_params
+    guille = Person.create!(first_name: "Guille")
+    params = ProtectedParams.new(first_name: "Guille").permit!
+
+    assert_equal [guille], Person.where(first_name: "Xavier").rewhere(params)
+  end
+
   def test_strong_params_style_objects_work_with_singular_associations
     params = ProtectedParams.new(name: "Stern", ship_attributes: ProtectedParams.new(name: "The Black Rock").permit!).permit!
     part = ShipPart.new(params)

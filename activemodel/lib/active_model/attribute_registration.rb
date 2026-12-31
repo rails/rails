@@ -33,8 +33,9 @@ module ActiveModel
       end
 
       # An +outermost+ decoration, like encryption, keeps wrapping the decorations declared after it. Its type
-      # exposes what it wraps with +cast_type+ and rewraps another type with +with_cast_type+.
-      def decorate_attributes(names = nil, decorator = nil, outermost: false, &block) # :nodoc:
+      # exposes what it wraps with +cast_type+ and rewraps another type with +with_cast_type+. Pass what it's for, like
+      # +:encryption+: declared again after a new type, it replaces the earlier ones for the same thing.
+      def decorate_attributes(names = nil, decorator = nil, outermost: nil, &block) # :nodoc:
         names = names&.map { |name| resolve_attribute_name(name) }
         decorator ||= block
 
@@ -92,12 +93,10 @@ module ActiveModel
       # Applies this class's (and its ancestors') attribute declarations to
       # +attributes+, a hash of name => Attribute, and returns it.
       def apply_pending_attribute_modifications(attributes) # :nodoc:
-        if superclass.respond_to?(:apply_pending_attribute_modifications, true)
-          superclass.send(:apply_pending_attribute_modifications, attributes)
-        end
+        modifications = inherited_pending_attribute_modifications
 
-        pending_attribute_modifications.each do |modification|
-          modification.apply_to(attributes)
+        modifications.each.with_index(1) do |modification, index|
+          modification.apply_to(attributes) unless replaced_after_new_type?(modification, modifications.drop(index))
         end
 
         attributes
@@ -158,6 +157,23 @@ module ActiveModel
         end
 
         attr_reader :pending_attribute_modifications
+
+        def inherited_pending_attribute_modifications
+          return pending_attribute_modifications unless superclass.respond_to?(:inherited_pending_attribute_modifications, true)
+
+          superclass.send(:inherited_pending_attribute_modifications) + pending_attribute_modifications
+        end
+
+        # Whether an outermost decoration is followed by a new type for its attribute, and then by another one for the
+        # same thing.
+        def replaced_after_new_type?(modification, later)
+          return false unless PendingDecorator === modification && modification.outermost
+
+          after_new_type = later.drop_while { |other| !(PendingType === other && other.type && modification.names == [other.name]) }
+          after_new_type.any? do |other|
+            PendingDecorator === other && other.names == modification.names && other.outermost == modification.outermost
+          end
+        end
 
         def add_pending_accessor_modifications(modifications)
           @pending_accessor_modifications += modifications

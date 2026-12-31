@@ -9,6 +9,124 @@
 
     *Vikash Agarwal*
 
+*   Fix `count` with `group` and `having` on relations with `eager_load` or
+    `includes` on PostgreSQL and MySQL.
+
+    The primary key was selected next to the count, which raised an error unless
+    the query was grouped by it:
+
+    ```ruby
+    Post.eager_load(:author).group(:title).having("MAX(posts.tags_count) > 10").count
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(DISTINCT posts.id), posts.id, posts.title FROM posts ...
+    GROUP BY posts.title HAVING (MAX(posts.tags_count) > 10)
+    -- After
+    SELECT COUNT(DISTINCT posts.id), posts.title FROM posts ...
+    GROUP BY posts.title HAVING (MAX(posts.tags_count) > 10)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix a `has_many :through` returning the same record several times if the
+    scope of the association it goes through joins its source.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :pricey_orders, -> { joins(:items).where("items.price": 100..) }, class_name: "Order"
+      has_many :pricey_items, through: :pricey_orders, source: :items
+    end
+
+    user.pricey_items
+    ```
+
+    A pricey item was returned once for each item of its order, and `find` with
+    several ids raised `ActiveRecord::RecordNotFound`. Each is now returned
+    once, as `User.joins(:pricey_items)` joins it.
+
+    *Rafael Mendonça França*
+
+*   Don't increment the counter cache in memory when `create` on a `has_many`
+    without a detected inverse fails to save the record.
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` with a counter cache and no detected inverse after
+    its records are saved or destroyed.
+
+    These changes don't always reach the counter in the owner's memory. Once a
+    record was saved or removed through the collection, count in the database.
+
+    ```ruby
+    class Topic < ActiveRecord::Base
+      has_many :replies, foreign_key: :parent_id
+    end
+
+    class Reply < ActiveRecord::Base
+      belongs_to :topic, foreign_key: :parent_id, counter_cache: true
+    end
+
+    topic.replies.size # => 2
+    topic.replies.build.save!
+
+    # Before
+    topic.replies.size # => 2
+
+    # After
+    topic.replies.size # => 3
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` whose model has a `default_scope` with `group`.
+
+    It returned a hash with the size of each group, or raised an error if the
+    association has a limit or already holds records. Now it returns the number
+    of groups.
+
+    *Rafael Mendonça França*
+
+*   Fix `count` of a column with a `limit` or `offset` on relations with
+    `eager_load` or `includes` of a singular association.
+
+    The order was left out and the limit was of distinct values instead of
+    records, so values of other records could be counted:
+
+    ```ruby
+    Post.eager_load(:author).order(id: :desc).limit(3).count(:author_id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(count_column) FROM (
+      SELECT DISTINCT posts.author_id AS count_column FROM posts
+      LEFT OUTER JOIN authors ON authors.id = posts.author_id
+      LIMIT 3)
+    -- After
+    SELECT COUNT(DISTINCT count_column) FROM (
+      SELECT posts.author_id AS count_column FROM posts
+      LEFT OUTER JOIN authors ON authors.id = posts.author_id
+      ORDER BY posts.id DESC LIMIT 3)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `unscope(where:)` to remove conditions on aliased attributes.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      alias_attribute :text, :body
+    end
+
+    Post.where(text: "hello").unscope(where: :text)
+    # Before: SELECT "posts".* FROM "posts" WHERE "posts"."body" = 'hello'
+    # After:  SELECT "posts".* FROM "posts"
+    ```
+
+    *Joel CJ*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was

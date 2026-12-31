@@ -789,6 +789,22 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_size_with_counter_cache_shared_with_the_through_association
+    model = Class.new(Post) do
+      def self.name = "Post"
+      has_many :counted_tags, through: :taggings, source: :tag, counter_cache: :tags_count
+    end
+    general = tags(:general)
+    tags = model.create!(title: "title", body: "body").counted_tags
+    assert_no_queries { assert_equal 0, tags.size }
+
+    tags << general
+    assert_equal 1, tags.size
+
+    tags.destroy(general)
+    assert_equal 0, tags.size
+  end
+
   def test_update_counter_caches_on_destroy_with_indestructible_through_record
     post = posts(:welcome)
     tag  = post.indestructible_tags.create!(name: "doomed")
@@ -1581,6 +1597,8 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
   def test_has_many_through_reads_records_inserted_after_an_empty_read_on_new_owner
     reads = [-> { _1.people.empty? }, -> { _1.people.include?(people(:michael)) }, -> { _1.person_ids }]
     reads << -> { _1.people.pluck(:first_name) } << -> { _1.people.ids }
+    reads << -> { _1.people.one? } << -> { _1.people.many? } << -> { _1.people.pick(:first_name) }
+    reads << -> { _1.people.cache_key } << -> { _1.people.find_each { } }
 
     reads.each do |read|
       post = Post.new(title: "t", body: "b")
@@ -1631,6 +1649,16 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
       post.save!
 
       assert_equal [built], post.reload.categories, "read #{read} build"
+    end
+
+    [-> { _1.one? { true } }, -> { _1.one?(Category) }, -> { _1.many? { true } }].each do |read|
+      post = post_class.new(title: "t", body: "b")
+      read.call(post.categories)
+      built = post.categories.build(name: "Built")
+      built.save!
+      post.save!
+
+      assert_equal [built], post.reload.categories
     end
 
     post = post_class.new(title: "t", body: "b")

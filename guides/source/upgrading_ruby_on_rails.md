@@ -282,6 +282,19 @@ end
 
 `Rails.application.routes.default_url_options` is not affected.
 
+### Inflection rules are frozen after boot
+
+Adding or clearing inflection rules once the application has booted now raises a `FrozenError`. Look for calls to
+`ActiveSupport::Inflector.inflections` in code that first runs or runs again after boot, such as a model autoloaded in
+development or a `to_prepare` block on a reload, and move the rules to an initializer:
+
+```ruby
+# config/initializers/inflections.rb
+ActiveSupport::Inflector.inflections(:en) do |inflect|
+  inflect.irregular "cactus", "cacti"
+end
+```
+
 ### The old Active Record 6.1 marshalling format was removed.
 
 If your application still sets `active_record.marshalling_format_version = 6.1`, which may
@@ -449,6 +462,39 @@ store :settings, accessors: [:color, :nested], coder: JSON
 Existing payloads load under either declaration, though a Hash stored with
 Symbol keys is written back with String keys once the column is declared with
 `store`.
+
+### `attribute` no longer removes the encryption declared by `encrypts`
+
+Declaring the type of an attribute after `encrypts`, in the same class or in a subclass, used to drop the encryption,
+and the attribute was stored in plaintext without a warning. It's now encrypted:
+
+```ruby
+class User < ApplicationRecord
+  encrypts :email
+  attribute :email, :string
+end
+```
+
+The rows such a model already has are still in plaintext, so reading the attribute raises
+`ActiveRecord::Encryption::Errors::Decryption`, and queries by it no longer find them. New values are
+encrypted, which a column such as an `integer` or a short `string`
+[can't store](active_record_encryption.html#important-storage-considerations), so change its type first if needed. Then
+allow plaintext for the attribute while you encrypt the existing rows:
+
+```ruby
+class User < ApplicationRecord
+  encrypts :email, support_unencrypted_data: true
+  attribute :email, :string
+end
+
+User.find_each { |user| user.with_lock { user.encrypt } }
+```
+
+Remove `support_unencrypted_data` once every row is encrypted. For an attribute with deterministic encryption, set
+`config.active_record.encryption.extend_queries = true` in the meantime, so that queries by a string find the plaintext rows too.
+
+If the attribute is meant to stay in plaintext, remove `encrypts`. If only a subclass relied on this, declare `encrypts`
+in the classes that need it instead of in their parent.
 
 ### Removed Active Record deprecations
 

@@ -110,6 +110,8 @@ module ActionMailer
       # ```
       #
       # See Parameterized documentation for full example.
+      #
+      #: (Hash[Symbol, top]) -> ActionMailer::Parameterized::Mailer
       def with(params)
         ActionMailer::Parameterized::Mailer.new(self, params)
       end

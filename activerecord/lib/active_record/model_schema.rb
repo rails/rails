@@ -563,6 +563,8 @@ module ActiveRecord
       # person.column_for_attribute(:nothing)
       # # => #<ActiveRecord::ConnectionAdapters::NullColumn:0xXXX @name=nil, @sql_type=nil, @cast_type=#<Type::Value>, ...>
       # ```
+      #
+      #: (String | Symbol) -> ActiveRecord::ConnectionAdapters::Column
       def column_for_attribute(name)
         name = name.to_s
         columns_hash.fetch(name) do
@@ -625,7 +627,7 @@ module ActiveRecord
       #: () -> void
       def reset_column_information
         connection_pool.active_connection&.clear_cache!
-        ([self] + descendants).each(&:undefine_attribute_methods)
+        expire_attribute_methods
         schema_cache.clear_data_source_cache!(table_name)
 
         reload_schema_from_cache

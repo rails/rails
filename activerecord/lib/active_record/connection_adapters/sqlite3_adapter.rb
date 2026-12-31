@@ -341,6 +341,11 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_values_table? # :nodoc:
+        true
+      end
+
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end

@@ -132,6 +132,8 @@ module AbstractController
       end
 
       # Refresh the cached action_methods when a new action_method is added.
+      #
+      #: (Symbol) -> void
       def method_added(name)
         super
         clear_action_methods!

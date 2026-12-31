@@ -73,7 +73,7 @@ module ActiveRecord
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value, :where_association_uses_subquery_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -362,6 +362,8 @@ module ActiveRecord
     end
 
     # Serializes the relation objects Array.
+    #
+    #: (Psych::Coder) -> void
     def encode_with(coder)
       coder.represent_seq(nil, records)
     end
@@ -627,6 +629,8 @@ module ActiveRecord
     #
     #   # Update all books with 'Rails' in their title
     #   Book.where('title LIKE ?', '%Rails%').update_all(title: Arel.sql("title + ' - volume 1'"))
+    #
+    #: (String | Array[top] | Hash[String | Symbol, top]) -> Integer
     def update_all(updates)
       raise ArgumentError, "Empty list of attributes to change" if updates.blank?
 
@@ -1012,6 +1016,8 @@ module ActiveRecord
     #
     #   # For Posts by a given author increment the comment_count by 1.
     #   Post.where(author_id: author.id).update_counters(comment_count: 1)
+    #
+    #: (Hash[String | Symbol, top]) -> Integer
     def update_counters(counters)
       touch = counters.delete(:touch)
 
@@ -1135,6 +1141,8 @@ module ActiveRecord
     #
     #   # Delete multiple rows
     #   Todo.delete([2,3,4])
+    #
+    #: (top) -> Integer
     def delete(id_or_array)
       return 0 if id_or_array.nil? || (id_or_array.is_a?(Array) && id_or_array.empty?)
 
@@ -1165,6 +1173,8 @@ module ActiveRecord
     #   # Destroy multiple objects
     #   todos = [1,2,3]
     #   Todo.destroy(todos)
+    #
+    #: (top) -> (ActiveRecord::Base | Array[ActiveRecord::Base] | bool)?
     def destroy(id)
       if model.primary_key_definition.expects_multiple_ids?(id)
         find(id).each(&:destroy)
@@ -1352,6 +1362,8 @@ module ActiveRecord
     deprecate :joined_includes_values, deprecator: ActiveRecord.deprecator
 
     # Compares two relations for equality.
+    #
+    #: (top) -> bool
     def ==(other)
       case other
       when Associations::CollectionProxy, AssociationRelation
@@ -1360,6 +1372,8 @@ module ActiveRecord
         other.to_sql == to_sql
       when Array
         records == other
+      else
+        false
       end
     end
 
@@ -1457,6 +1471,13 @@ module ActiveRecord
       end
     end
 
+    def without_eager_load # :nodoc:
+      # For a statement that loads nothing from the eager loaded tables: one row per
+      # record, for a limit to count, or nil if it needs the joined rows. The joins
+      # are built to decide, as the scope of an association can add an inner join.
+      apply_join_dependency(eager_loading: false).without_removable_joins
+    end
+
     # Returns nil if the relation needs its joins. Without them, there is one row
     # per record already.
     def without_removable_joins(order_source = order_columns_source) # :nodoc:
@@ -1466,14 +1487,26 @@ module ActiveRecord
     end
 
     # The joins only repeat the values of the relation's own columns, and DISTINCT
-    # merges them again. Returns nil if a column can be from a joined table.
+    # merges them again, also within each group. Returns self if it needs the joins.
     def distinct_without_removable_joins(column_names) # :nodoc:
-      columns = arel_columns(column_names, references: false)
-
-      if distinct_on_values.empty? &&
-          columns.all? { |column| column.is_a?(Arel::Attributes::Attribute) && column.relation == table }
-        without_removable_joins&.distinct!
+      if own_columns?(column_names + group_values)
+        relation = except(:group).without_removable_joins&.distinct!
+        relation.group_values = group_values if relation
       end
+
+      relation || self
+    end
+
+    def own_columns?(column_names) # :nodoc:
+      arel_columns(column_names, references: false).all? do |column|
+        column.is_a?(Arel::Attributes::Attribute) && column.relation == table
+      end
+    end
+
+    # Unlike #pluck, returns each record's key once, not once for each joined row.
+    def pluck_from_records(*column_names) # :nodoc:
+      relation = eager_loading? ? without_eager_load : except(:includes)
+      relation ? relation.pluck(*column_names) : pluck(*column_names).uniq
     end
 
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
@@ -1582,14 +1615,12 @@ module ActiveRecord
       def arel_for_update_or_delete_all(updates = {})
         return arel unless eager_loading?
 
-        relation = apply_join_dependency
-
         # SQL in the updates can refer to the joined tables.
         if updates.is_a?(Hash) && updates.each_value.none? { |value| Arel.arel_node?(value) }
-          relation = relation.without_removable_joins || relation
+          relation = without_eager_load
         end
 
-        relation.arel
+        (relation || apply_join_dependency).arel
       end
 
       # Each row is distinct already if it is a whole record of the table.
@@ -1792,7 +1823,7 @@ module ActiveRecord
         where_clause.references_only?(table) &&
           # A FROM clause can repeat the records by itself.
           from_clause.empty? &&
-          group_values.empty? && having_clause.empty? &&
+          group_values.empty? && having_clause.empty? && distinct_on_values.empty? &&
           # These are on the tables the query was written with.
           !lock_value && optimizer_hints_values.empty? &&
           build_joins([]).all?(Arel::Nodes::OuterJoin)
@@ -1806,7 +1837,8 @@ module ActiveRecord
       end
 
       def limited_count
-        result = limit_value ? count(:all) : limit(2).count(:all)
+        # `limit` returns an array if the records are sorted in memory.
+        result = limit_value ? count(:all) : limit(2).size
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result

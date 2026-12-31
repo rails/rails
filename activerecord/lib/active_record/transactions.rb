@@ -439,11 +439,10 @@ module ActiveRecord
     def committed!(should_run_callbacks: true) # :nodoc:
       @_start_transaction_state = nil
       if should_run_callbacks
-        @_committed_already_called = true
         _run_commit_callbacks
       end
     ensure
-      @_committed_already_called = @_trigger_update_callback = @_trigger_destroy_callback = false
+      @_trigger_update_callback = @_trigger_destroy_callback = false
     end
 
     # Call the #after_rollback callbacks. The `force_restore_state` argument indicates if the record
@@ -495,13 +494,12 @@ module ActiveRecord
     end
 
     private
-      attr_reader :_committed_already_called, :_trigger_update_callback, :_trigger_destroy_callback
+      attr_reader :_trigger_update_callback, :_trigger_destroy_callback
 
       def init_internals
         super
         @_start_transaction_state = nil
         @_last_transaction_return_status = nil
-        @_committed_already_called = nil
         @_new_record_before_last_commit = nil
       end
 
@@ -537,11 +535,7 @@ module ActiveRecord
           transaction_state: self.class.with_connection(&:current_transaction).state
         }
 
-        if _committed_already_called
-          @_new_record_before_last_commit = false
-        else
-          @_new_record_before_last_commit = @_start_transaction_state[:new_record]
-        end
+        @_new_record_before_last_commit = @_start_transaction_state[:new_record]
       end
 
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.

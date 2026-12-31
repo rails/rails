@@ -314,7 +314,7 @@ class RoutingAssertionsIntegrationTest < ActionDispatch::IntegrationTest
 
     with_routing do |routes|
       routes.draw {  }
-      assert_predicate integration_session, :https?
+      assert_true integration_session.https?
       assert_equal "newhost.com", integration_session.host
     end
   end
@@ -346,7 +346,7 @@ class RoutingAssertionsIntegrationTest < ActionDispatch::IntegrationTest
     end
 
     test "https and host settings are set on new session" do
-      assert_predicate integration_session, :https?
+      assert_true integration_session.https?
       assert_equal "newhost.com", integration_session.host
     end
   end

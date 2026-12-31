@@ -230,6 +230,8 @@ module ActiveRecord
       # Returns the class for the provided `type_name`.
       #
       # It is used to find the class correspondent to the value stored in the inheritance column.
+      #
+      #: (String) -> Class
       def sti_class_for(type_name)
         if store_full_sti_class && store_full_class_name
           type_name.constantize
@@ -256,6 +258,8 @@ module ActiveRecord
       # Returns the class for the provided `name`.
       #
       # It is used to find the class correspondent to the value stored in the polymorphic type column.
+      #
+      #: (String) -> Class
       def polymorphic_class_for(name)
         if store_full_class_name
           name.constantize

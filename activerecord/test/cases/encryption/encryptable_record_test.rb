@@ -841,6 +841,50 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute(book, :name, "Dune")
   end
 
+  test "encrypting a redeclared attribute again replaces the encryption of the parent" do
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :name
+    end
+    child = Class.new(parent) do
+      attribute :name, :string
+      encrypts :name, deterministic: true
+    end
+
+    # EncryptedBook encrypts only once, with the scheme of the child.
+    book = child.find(EncryptedBook.create!(name: "Dune").id)
+    assert_equal "Dune", book.name
+    assert_equal book, child.find_by(name: "Dune")
+
+    book.update!(name: "Emma")
+    assert_equal "Emma", EncryptedBook.find(book.id).name
+    assert_not_predicate parent.type_for_attribute(:name), :deterministic?
+  end
+
+  test "encrypting a redeclared attribute again keeps the other decorations" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :name
+      has_json :name, staff: true, beta: false
+      attribute :name, :json
+      encrypts :name, deterministic: true
+    end
+
+    book = klass.create!(name: { beta: true })
+    assert_equal({ "beta" => true, "staff" => true }, JSON.parse(EncryptedBook.find(book.id).name))
+  end
+
+  test "encrypting an attribute again without redeclaring it encrypts with each scheme" do
+    klass = Class.new(EncryptedBook) do
+      encrypts :name
+    end
+
+    type = klass.type_for_attribute(:name)
+    assert_not_predicate type, :deterministic?
+    assert_predicate type.cast_type, :deterministic?
+    assert_equal "Dune", klass.create!(name: "Dune").reload.name
+  end
+
   test "encryption methods work when encrypts is declared before enum" do
     book = EncryptedBookWithEnumSecond.create!(format: :hardcover)
     assert book.encrypted_attribute?(:format)

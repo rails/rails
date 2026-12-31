@@ -38,6 +38,9 @@ module ActiveModel
       # a.flags.staff? # => false
       # a.flags.to_h # => { "beta" => false, "staff" => nil }
       # ```
+      #
+      # A `normalizes` for the attribute is called with its data as a hash with string keys, not with the access
+      # object. Keys missing from the hash it returns get their default value.
       def has_json(attr, **schema)
         types = schema.to_h { |key, declaration| [ key.to_s, SchematizedJson.type_for(declaration) ] }
 
@@ -80,12 +83,12 @@ module ActiveModel
 
       private
         def define_json_attribute(attr, schema, &types)
-          attr_name = attr.to_s
+          attr_name = resolve_attribute_name(attr)
           # Types declared by symbol have no default, so they're nulled out.
           defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
 
           # Outermost, so the defaults apply to the value a serializer declared after has_json decodes.
-          decorate_attributes([attr], outermost: true) do |_name, cast_type|
+          decorate_attributes([attr], outermost: :has_json) do |_name, cast_type|
             cast_type = ActiveModel::SchematizedJson::SchemaDefaultsType.unwrap(cast_type)
             ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
           end
@@ -112,12 +115,14 @@ module ActiveModel
           end
 
           define_method("#{attr}=") do |data|
-            if data.nil?
-              # Reset the attribute to the schema defaults.
-              _write_attribute(attr_name, nil)
-            else
-              public_send(attr).assign_data_with_type_casting(data)
+            unless data.nil? || ActiveModel::SchematizedJson::DataAccessor === data
+              accessor = ActiveModel::SchematizedJson::DataAccessor.new(instance_exec(&types), data: public_send(attr).to_h)
+              accessor.assign_data_with_type_casting(data)
+              data = accessor
             end
+
+            # Written through the attribute's type, which normalizes the data. A nil resets it to the schema defaults.
+            _write_attribute(attr_name, data&.to_h)
           end
 
           ActiveSupport::ClassAttribute.update(self, :schematized_json_attributes) do |attributes|

@@ -419,6 +419,8 @@ module ActiveRecord
       # person.pets.replace(["doo", "ggie", "gaga"])
       # # => ActiveRecord::AssociationTypeMismatch: Pet expected, got String
       # ```
+      #
+      #: (Array[ActiveRecord::Base]) -> void
       def replace(other_array)
         @association.replace(other_array)
       end
@@ -1067,6 +1069,8 @@ module ActiveRecord
       # person.pets == other
       # # => true
       # ```
+      #
+      #: (top) -> bool
       def ==(other)
         load_target == other
       end
@@ -1115,6 +1119,28 @@ module ActiveRecord
 
       def records # :nodoc:
         load_target
+      end
+
+      def one?(*args) # :nodoc:
+        return super if args.present? || block_given?
+        @association.keep_empty_unloaded { super }
+      end
+
+      def many? # :nodoc:
+        return super if block_given?
+        @association.keep_empty_unloaded { super }
+      end
+
+      def pick(*) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
+      def compute_cache_version(*) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
+      def in_batches(**) # :nodoc:
+        @association.keep_empty_unloaded { super }
       end
 
       # Adds one or more `records` to the collection by setting their foreign keys

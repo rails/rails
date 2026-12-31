@@ -23,6 +23,8 @@ module ActiveSupport
         end
 
         # Clear all pending work (called on interrupt).
+        #
+        #: () -> void
         def interrupt
           # Optional
         end
@@ -35,6 +37,8 @@ module ActiveSupport
         end
 
         # Close the distributor. No more work will be accepted.
+        #
+        #: () -> void
         def close
           # Optional
         end

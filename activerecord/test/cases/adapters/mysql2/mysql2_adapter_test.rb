@@ -230,6 +230,18 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
     assert_equal expected, @conn.columns_for_distinct("posts.id", [Arel.sql(sql).desc])
   end
 
+  def test_columns_for_distinct_with_direction_or_apostrophe_in_other_quotes
+    [
+      %q{FIELD(posts.title, "it's")},
+      %q{FIELD(posts.title, "it's ""in desc order""")},
+      %q{FIELD(posts.title, "it's \"in desc order\"")},
+      "posts.`it's in desc order`",
+    ].each do |sql|
+      assert_equal "#{sql}, FIELD(posts.title, 'x') AS alias_0, posts.id",
+        @conn.columns_for_distinct("posts.id", ["#{sql} DESC, FIELD(posts.title, 'x') DESC"])
+    end
+  end
+
   def test_columns_for_distinct_with_arel_order
     Arel::Table.engine = nil # should not rely on the global Arel::Table.engine
 

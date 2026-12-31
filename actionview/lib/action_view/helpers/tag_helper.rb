@@ -1867,6 +1867,8 @@ module ActionView
       # cdata_section("hello]]>world")
       # # => <![CDATA[hello]]]]><![CDATA[>world]]>
       # ```
+      #
+      #: (_ToS) -> ActiveSupport::SafeBuffer
       def cdata_section(content)
         splitted = content.to_s.gsub(/\]\]>/, "]]]]><![CDATA[>")
         "<![CDATA[#{splitted}]]>".html_safe
@@ -1881,6 +1883,8 @@ module ActionView
       # escape_once("&lt;&lt; Accept & Checkout")
       # # => "&lt;&lt; Accept &amp; Checkout"
       # ```
+      #
+      #: (_ToS) -> ActiveSupport::SafeBuffer
       def escape_once(html)
         ERB::Util.html_escape_once(html)
       end

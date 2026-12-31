@@ -118,6 +118,8 @@ module ActiveRecord
     #
     # Use ClassMethods#generates_token_for to define a token purpose and
     # behavior.
+    #
+    #: (Symbol) -> String
     def generate_token_for(purpose)
       self.class.token_definitions.fetch(purpose).generate_token(self)
     end

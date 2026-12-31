@@ -339,6 +339,75 @@ module ActiveRecord
       assert_equal "b", topic.author_name
     end
 
+    test "existing records keep their attribute methods after reset_column_information" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.reset_column_information
+
+      assert_equal "A", topic.title
+    end
+
+    test "existing records keep their attribute methods after attribute_method_suffix" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+        def attribute_test(name) = "test #{name}"
+      end
+      topic = klass.new(title: "a")
+
+      klass.attribute_method_suffix("_test")
+
+      assert_equal "A", topic.title
+      assert_equal "test title", topic.title_test
+    end
+
+    test "existing records keep their attribute methods after a composite primary key is set" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.primary_key = [:id, :title]
+
+      assert_equal "A", topic.title
+    end
+
+    test "existing records keep their attribute methods after attr_readonly and can't write the attribute" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.create!(title: "a")
+
+      klass.attr_readonly :title
+
+      assert_equal "A", topic.title
+      assert_raises(ActiveRecord::ReadonlyAttributeError) { topic.title = "b" }
+    end
+
+    test "attr_readonly doesn't need the table of a model that generated its attribute methods" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.create!(title: "a")
+
+      klass.table_name = "nonexistent_topics"
+      klass.reset_column_information
+      klass.attr_readonly :title
+      assert_equal "A", topic.title
+
+      klass.table_name = "topics"
+      klass.new
+      assert_equal "A", topic.title
+      assert_raises(ActiveRecord::ReadonlyAttributeError) { topic.title = "b" }
+    end
+
     test "existing records keep their attribute methods when generating them again fails" do
       klass = Class.new(ActiveRecord::Base) do
         self.table_name = "topics"

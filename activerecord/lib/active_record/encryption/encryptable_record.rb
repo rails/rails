@@ -100,6 +100,8 @@ module ActiveRecord
         end
 
         # Given an attribute name, it returns the name of the source attribute when it's a preserved one.
+        #
+        #: (String | Symbol) -> String?
         def source_attribute_from_preserved_attribute(attribute_name)
           attribute_name.to_s.sub(ORIGINAL_ATTRIBUTE_PREFIX, "") if attribute_name.start_with?(ORIGINAL_ATTRIBUTE_PREFIX)
         end
@@ -150,10 +152,10 @@ module ActiveRecord
 
             # Encryption stays the outermost decoration, so that an enum, serializer or normalizer declared after
             # +encrypts+ still transforms the value before it's encrypted. An attribute encrypted again keeps
-            # encrypting with each scheme in order.
+            # encrypting with each scheme in order, unless its type was declared again in between.
             scheme_options = { key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data,
               downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties }
-            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: true)
+            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: :encryption)
 
             preserve_original_encrypted(name) if ignore_case
             ActiveRecord::Encryption.encrypted_attribute_was_declared(self, name)
@@ -221,6 +223,8 @@ module ActiveRecord
       end
 
       # Returns the ciphertext for `attribute_name`.
+      #
+      #: (String | Symbol) -> String?
       def ciphertext_for(attribute_name)
         if encrypted_attribute?(attribute_name)
           read_attribute_before_type_cast(attribute_name)

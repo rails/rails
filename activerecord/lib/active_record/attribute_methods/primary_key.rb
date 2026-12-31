@@ -172,11 +172,7 @@ module ActiveRecord
             include CompositePrimaryKey if definition.composite?
             reload_schema_from_cache
             # Regenerate so the id_value reader is replaced by an alias.
-            if definition.composite?
-              ([self] + descendants).each do |model|
-                model.undefine_attribute_methods if model.attribute_methods_generated?
-              end
-            end
+            expire_attribute_methods if definition.composite?
           end
 
           def primary_key_from_prefix(base_name) # :nodoc:

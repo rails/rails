@@ -62,10 +62,10 @@ module ActionDispatch # :nodoc:
     Header = Headers
 
     # The request that the response is responding to.
-    attr_accessor :request
+    attr_accessor :request #: ActionDispatch::Request?
 
     # The HTTP status code.
-    attr_reader :status
+    attr_reader :status #: Integer
 
     # The headers for the response.
     #
@@ -80,7 +80,7 @@ module ActionDispatch # :nodoc:
     #     headers["Content-Type"] # => "application/json"
     #
     # Also aliased as `header` for compatibility.
-    attr_reader :headers
+    attr_reader :headers #: Hash[String, top]
 
     alias_method :header, :headers
 
@@ -191,7 +191,7 @@ module ActionDispatch # :nodoc:
     end
 
     # The underlying body, as a streamable object.
-    attr_reader :stream
+    attr_reader :stream #: top
 
     def initialize(status = 200, headers = nil, body = [])
       super()
@@ -271,6 +271,8 @@ module ActionDispatch # :nodoc:
     # Sets the location of the response
 
     # Sets the HTTP status code.
+    #
+    #: (Integer | String | Symbol) -> void
     def status=(status)
       @status = Response.rack_status_code(status)
     end
@@ -287,6 +289,8 @@ module ActionDispatch # :nodoc:
     # If a character set has been defined for this response (see #charset=) then the
     # character set information will also be included in the content type
     # information.
+    #
+    #: ((String | Symbol | Mime::Type)?) -> void
     def content_type=(content_type)
       case content_type
       when NilClass
@@ -306,11 +310,15 @@ module ActionDispatch # :nodoc:
     end
 
     # Content type of response.
+    #
+    #: () -> String?
     def content_type
       super.presence
     end
 
     # Media type of response.
+    #
+    #: () -> String?
     def media_type
       parsed_content_type_header.mime_type&.dup
     end
@@ -326,6 +334,8 @@ module ActionDispatch # :nodoc:
     #
     #     response.charset = 'utf-16' # => 'utf-16'
     #     response.charset = nil      # => 'utf-8'
+    #
+    #: ((String | false)?) -> void
     def charset=(charset)
       content_type = parsed_content_type_header.mime_type&.dup
       if false == charset
@@ -337,17 +347,23 @@ module ActionDispatch # :nodoc:
 
     # The charset of the response. HTML wants to know the encoding of the content
     # you're giving them, so we need to send that along.
+    #
+    #: () -> String?
     def charset
       header_info = parsed_content_type_header
       header_info.charset&.dup || self.class.default_charset
     end
 
     # The response code of the request.
+    #
+    #: () -> Integer
     def response_code
       @status
     end
 
     # Returns a string to ensure compatibility with `Net::HTTPResponse`.
+    #
+    #: () -> String
     def code
       @status.to_s
     end
@@ -360,6 +376,7 @@ module ActionDispatch # :nodoc:
     #     response.status = 404
     #     response.message # => "Not Found"
     #
+    #: () -> String?
     def message
       Rack::Utils::HTTP_STATUS_CODES[@status]
     end
@@ -367,6 +384,8 @@ module ActionDispatch # :nodoc:
 
     # Returns the content of the response as a string. This contains the contents of
     # any calls to `render`.
+    #
+    #: () -> String
     def body
       if @stream.respond_to?(:to_ary)
         @stream.to_ary.join
@@ -382,6 +401,8 @@ module ActionDispatch # :nodoc:
     end
 
     # Allows you to manually set or override the response body.
+    #
+    #: (top) -> void
     def body=(body)
       # Prevent ActionController::Metal::Live::Response from committing the response prematurely.
       synchronize do
@@ -422,6 +443,8 @@ module ActionDispatch # :nodoc:
     end
 
     # Send the file stored at `path` as the response body.
+    #
+    #: (String) -> void
     def send_file(path)
       commit!
       @stream = FileBody.new(path)
@@ -458,6 +481,8 @@ module ActionDispatch # :nodoc:
     # body. Allows explicit splatting:
     #
     #     status, headers, body = *response
+    #
+    #: () -> [Integer, Hash[String, top], top]
     def to_a
       commit!
       rack_response @status, @headers.to_hash
@@ -467,6 +492,8 @@ module ActionDispatch # :nodoc:
     # Returns the response cookies, converted to a Hash of (name => value) pairs
     #
     #     assert_equal 'AuthorOfNewPage', r.cookies['author']
+    #
+    #: () -> Hash[String, String?]
     def cookies
       cookies = {}
       if header = get_header(SET_COOKIE)

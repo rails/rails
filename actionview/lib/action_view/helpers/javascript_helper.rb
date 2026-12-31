@@ -29,6 +29,8 @@ module ActionView
       # ```
       # $('some_element').replaceWith('<%= j render 'some/element_template' %>');
       # ```
+      #
+      #: (_ToS) -> String
       def escape_javascript(javascript)
         javascript = javascript.to_s
         if javascript.empty?

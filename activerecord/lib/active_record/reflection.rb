@@ -76,6 +76,8 @@ module ActiveRecord
     # classes.
     module ClassMethods
       # Returns an array of AggregateReflection objects for all the aggregations in the class.
+      #
+      #: () -> Array[ActiveRecord::Reflection::AggregateReflection]
       def reflect_on_all_aggregations
         aggregate_reflections.values
       end
@@ -84,6 +86,7 @@ module ActiveRecord
       #
       #   Account.reflect_on_aggregation(:balance) # => the balance AggregateReflection
       #
+      #: (String | Symbol) -> ActiveRecord::Reflection::AggregateReflection?
       def reflect_on_aggregation(aggregation)
         aggregate_reflections[aggregation.to_sym]
       end
@@ -92,6 +95,7 @@ module ActiveRecord
       #
       #   Account.reflections # => {"balance" => AggregateReflection}
       #
+      #: () -> Hash[String, ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection]
       def reflections
         normalized_reflections.stringify_keys
       end
@@ -136,6 +140,7 @@ module ActiveRecord
       #   Account.reflect_on_association(:owner)             # returns the owner AssociationReflection
       #   Invoice.reflect_on_association(:line_items).macro  # returns :has_many
       #
+      #: (String | Symbol) -> (ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection)?
       def reflect_on_association(association)
         normalized_reflections[association.to_sym]
       end
@@ -145,6 +150,8 @@ module ActiveRecord
       end
 
       # Returns an array of AssociationReflection objects for all associations which have <tt>:autosave</tt> enabled.
+      #
+      #: () -> Array[ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection]
       def reflect_on_all_autosave_associations
         reflections = normalized_reflections.values
         reflections.select! { |reflection| reflection.options[:autosave] }
@@ -234,19 +241,7 @@ module ActiveRecord
 
       def join_scope(table, foreign_table, foreign_klass)
         predicate_builder = klass.predicate_builder.with(TableMetadata.new(klass, table))
-        scope_chain_items = join_scopes(table, predicate_builder)
-        klass_scope       = klass_join_scope(table, predicate_builder)
-
-        route = association_route_for_join(foreign_klass)
-        where_clause = klass_scope.where_clause
-        route.destination_fixed_values.each do |column, value|
-          klass_scope._where!(column => value)
-        end
-        unless scope_chain_items.empty?
-          fixed_clause = klass_scope.where_clause - where_clause
-          scope_chain_items.inject(klass_scope, &:merge!)
-          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
-        end
+        klass_scope = merged_join_scope(table, foreign_klass, predicate_builder)
 
         # Add the STI type condition after merging the association scope, so
         # that it is not removed by a condition on the inheritance column in
@@ -257,6 +252,26 @@ module ActiveRecord
 
         join_correlation(table, foreign_table, foreign_klass, predicate_builder).each do |predicate|
           klass_scope._where!(predicate)
+        end
+
+        klass_scope
+      end
+
+      # The klass's default scopes with the scopes of the association merged over
+      # them, before the STI type condition and the predicates that tie the rows
+      # to their owner's.
+      def merged_join_scope(table, foreign_klass, predicate_builder, record = nil) # :nodoc:
+        scope_chain_items = join_scopes(table, predicate_builder, klass, record)
+        klass_scope       = klass_join_scope(table, predicate_builder)
+
+        where_clause = klass_scope.where_clause
+        association_route_for_join(foreign_klass).destination_fixed_values.each do |column, value|
+          klass_scope._where!(column => value)
+        end
+        unless scope_chain_items.empty?
+          fixed_clause = klass_scope.where_clause - where_clause
+          scope_chain_items.inject(klass_scope, &:merge!)
+          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
         end
 
         klass_scope
@@ -318,6 +333,8 @@ module ActiveRecord
       # association scope doesn't replace it, unless the association scope
       # removes it with +unscope+ (or +rewhere+).
       def add_sti_type_condition(scope, klass, table) # :nodoc:
+        return unless klass.finder_needs_type_condition?
+
         type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
         kept_clause = type_clause
         unless scope.unscope_values.empty?
@@ -586,7 +603,7 @@ module ActiveRecord
       #
       # <tt>composed_of :balance, class_name: 'Money'</tt> returns <tt>:balance</tt>
       # <tt>has_many :clients</tt> returns <tt>:clients</tt>
-      attr_reader :name
+      attr_reader :name #: Symbol
 
       attr_reader :scope
 
@@ -594,7 +611,7 @@ module ActiveRecord
       #
       # <tt>composed_of :balance, class_name: 'Money'</tt> returns <tt>{ class_name: "Money" }</tt>
       # <tt>has_many :clients</tt> returns <tt>{}</tt>
-      attr_reader :options
+      attr_reader :options #: Hash[Symbol, top]
 
       attr_reader :active_record
 
@@ -634,6 +651,8 @@ module ActiveRecord
       # <b>Note:</b> Do not call +klass.new+ or +klass.create+ to instantiate
       # a new association object. Use +build_association+ or +create_association+
       # instead. This allows plugins to hook into association object creation.
+      #
+      #: () -> Class
       def klass
         _klass(class_name)
       end
@@ -660,6 +679,8 @@ module ActiveRecord
 
       # Returns +true+ if +self+ and +other_aggregation+ have the same +name+ attribute, +active_record+ attribute,
       # and +other_aggregation+ has an options hash assigned to it.
+      #
+      #: (top) -> bool
       def ==(other_aggregation)
         super ||
           other_aggregation.kind_of?(self.class) &&
@@ -1805,8 +1826,6 @@ module ActiveRecord
       def association_route(**)
         @route
       end
-
-      def all_includes; yield; end
     end
   end
 end

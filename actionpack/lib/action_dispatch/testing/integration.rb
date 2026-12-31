@@ -106,34 +106,38 @@ module ActionDispatch
       delegate :path, to: :request, allow_nil: true
 
       # The hostname used in the last request.
+      #
+      #: () -> String
       def host
         @host || DEFAULT_HOST
       end
       attr_writer :host
 
       # The remote_addr used in the last request.
-      attr_accessor :remote_addr
+      attr_accessor :remote_addr #: String
 
       # The Accept header to send.
-      attr_accessor :accept
+      attr_accessor :accept #: String
 
       # A map of the cookies returned by the last response, and which will be sent
       # with the next request.
+      #
+      #: () -> Rack::Test::CookieJar
       def cookies
         _mock_session.cookie_jar
       end
 
       # A reference to the controller instance used by the last request.
-      attr_reader :controller
+      attr_reader :controller #: ActionController::Metal?
 
       # A reference to the request instance used by the last request.
-      attr_reader :request
+      attr_reader :request #: ActionDispatch::Request?
 
       # A reference to the response instance used by the last request.
-      attr_reader :response
+      attr_reader :response #: ActionDispatch::TestResponse?
 
       # A running counter of the number of requests processed.
-      attr_accessor :request_count
+      attr_accessor :request_count #: Integer
 
       include ActionDispatch::Routing::UrlFor
 
@@ -161,6 +165,8 @@ module ActionDispatch
       # existing session instance, so it can be used from a clean-slate condition.
       #
       #     session.reset!
+      #
+      #: () -> void
       def reset!
         @https = false
         @controller = @request = @response = nil
@@ -194,6 +200,8 @@ module ActionDispatch
       #     if session.https?
       #       # ...
       #     end
+      #
+      #: () -> bool
       def https?
         @https
       end
@@ -376,6 +384,8 @@ module ActionDispatch
 
       # Reset the current session. This is useful for testing multiple sessions in a
       # single test case.
+      #
+      #: () -> void
       def reset!
         @integration_session = create_session(app)
       end

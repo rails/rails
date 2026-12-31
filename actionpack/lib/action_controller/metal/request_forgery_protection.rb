@@ -367,6 +367,8 @@ module ActionController # :nodoc:
 
         # This is the method that defines the application behavior when a request is
         # found to be unverified.
+        #
+        #: () -> void
         def handle_unverified_request
           request = @controller.request
           request.session = NullSessionHash.new(request)
@@ -384,6 +386,8 @@ module ActionController # :nodoc:
             end
 
             # no-op
+            #
+            #: () -> void
             def destroy; end
 
             def exists?

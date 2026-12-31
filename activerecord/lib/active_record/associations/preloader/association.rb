@@ -671,7 +671,7 @@ module ActiveRecord
         def self.reflection_scope_for(reflection, klass, record = nil)
           scope = reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass, record)
             .inject(Relation.create(klass), &:merge!)
-          reflection.add_sti_type_condition(scope, klass, klass.arel_table) if klass.finder_needs_type_condition?
+          reflection.add_sti_type_condition(scope, klass, klass.arel_table)
           scope
         end
 

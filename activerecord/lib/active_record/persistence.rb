@@ -599,6 +599,8 @@ module ActiveRecord
     # Updates the attributes of the model from the passed-in hash and saves the
     # record, all wrapped in a transaction. If the object is invalid, the saving
     # will fail and false will be returned.
+    #
+    #: (Hash[String | Symbol, top] | ActionController::Parameters) -> boolish
     def update(attributes)
       # The following transaction covers any possible database side-effects of the
       # attributes assignment. For example, setting the IDs of a child collection.
@@ -610,6 +612,8 @@ module ActiveRecord
 
     # Updates its receiver just like #update but calls #save! instead
     # of `save`, so an exception is raised if the record is invalid and saving will fail.
+    #
+    #: (Hash[String | Symbol, top] | ActionController::Parameters) -> boolish
     def update!(attributes)
       # The following transaction covers any possible database side-effects of the
       # attributes assignment. For example, setting the IDs of a child collection.
@@ -759,6 +763,7 @@ module ActiveRecord
     # user.banned? # => true
     # ```
     #
+    #: (String | Symbol) -> self
     def toggle(attribute)
       self[attribute] = !public_send("#{attribute}?")
       self
@@ -768,6 +773,8 @@ module ActiveRecord
     # its non-bang version in the sense that it passes through the attribute setter.
     # Saving is not subjected to validation checks. Returns `true` if the
     # record could be saved.
+    #
+    #: (String | Symbol) -> boolish
     def toggle!(attribute)
       toggle(attribute).update_attribute(attribute, self[attribute])
     end

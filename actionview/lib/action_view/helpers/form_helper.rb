@@ -1977,6 +1977,8 @@ module ActionView
       # `form` HTML attribute, we hint to the browser that the generated
       # `<button>` element should be treated as the `<form>`
       # element's submit button, regardless of where it exists in the DOM.
+      #
+      #: () -> String?
       def id
         options.dig(:html, :id) || options[:id]
       end

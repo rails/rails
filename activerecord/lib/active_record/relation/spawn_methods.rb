@@ -34,6 +34,10 @@ module ActiveRecord
     #
     # For conditions that exist in both relations, those from `other` will take precedence.
     # To find the intersection of two relations, use QueryMethods#and.
+    #
+    #: (ActiveRecord::Relation | Hash[Symbol, top]) -> ActiveRecord::Relation
+    #: (Array[ActiveRecord::Base]) -> Array[ActiveRecord::Base]
+    #: [R] (^() [self: ActiveRecord::Relation] -> R) -> R
     def merge(other)
       if other.is_a?(Array)
         records & other

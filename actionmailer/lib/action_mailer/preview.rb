@@ -43,6 +43,8 @@ module ActionMailer
       # Register an Interceptor which will be called before mail is previewed.
       # Either a class or a string can be passed in as the Interceptor. If a
       # string is passed in it will be constantized.
+      #
+      #: (String | Symbol | Class) -> void
       def register_preview_interceptor(interceptor)
         preview_interceptor = interceptor_class_for(interceptor)
 
@@ -54,6 +56,8 @@ module ActionMailer
       # Unregister a previously registered Interceptor.
       # Either a class or a string can be passed in as the Interceptor. If a
       # string is passed in it will be constantized.
+      #
+      #: (String | Symbol | Class) -> void
       def unregister_preview_interceptor(interceptor)
         preview_interceptors.delete(interceptor_class_for(interceptor))
       end

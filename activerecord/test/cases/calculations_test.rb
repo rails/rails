@@ -2,6 +2,7 @@
 
 require "cases/helper"
 require "models/book"
+require "models/categorization"
 require "models/club"
 require "models/company"
 require "models/contract"
@@ -1308,6 +1309,30 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [book.id], relation.ids
   end
 
+  def test_ids_with_a_primary_key_that_pluck_refuses
+    weird_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "weirds"
+      self.primary_key = "a$b"
+      has_many :children, anonymous_class: self, foreign_key: "from"
+    end
+    weird_class.create!("a$b" => "parent")
+    2.times { |i| weird_class.create!("a$b" => "child#{i}", "from" => "parent") }
+    weirds = weird_class.where("from" => nil)
+    parents = weirds.eager_load(:children)
+
+    assert_raises(ActiveRecord::UnknownAttributeReference) { weirds.pluck("a$b") }
+    assert_equal ["parent"], weirds.ids
+    assert_async_equal ["parent"], weirds.async_ids
+    assert_equal ["parent"], weirds.all.load.ids
+    assert_equal ["parent"], weird_class.from(weirds, :parents).ids
+    assert_equal ["parent"], parents.ids
+    assert_equal ["parent"], parents.where.not(children: { id: nil }).ids
+    assert_equal ["parent"], parents.order("children.id").ids
+
+    weird_class.primary_key = ["from", "a$b"]
+    assert_equal [["parent", "child0"], ["parent", "child1"]], weird_class.where("from" => "parent").ids.sort
+  end
+
   def test_ids_with_scope
     scoped_ids = [1, 2]
     assert_equal Company.where(id: scoped_ids).map(&:id).sort, Company.where(id: scoped_ids).ids.sort
@@ -1410,6 +1435,68 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_ids_with_eager_load_returns_the_ids_in_the_order_of_the_records
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+    [
+      posts.order("comments.id DESC"),
+      posts.order(comments: { id: :desc }),
+      posts.order("posts.author_id", "comments.id DESC"),
+      posts.order(Arel.sql("comments.id + 1")).reverse_order,
+      posts.order("comments.id DESC").limit(2),
+      posts.order("comments.id DESC").limit(2).offset(1),
+      posts.distinct.order("comments.id DESC"),
+      posts.from(Post.where("id > 1"), :posts).order(:title, :id),
+    ].each do |relation|
+      expected = relation.map(&:id)
+
+      assert_equal expected, relation.spawn.ids
+      assert_async_equal expected, relation.spawn.async_ids
+    end
+  end
+
+  def test_ids_with_eager_load_and_an_aggregate_in_the_order
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+    max_ids = Comment.group(:post_id).maximum(:id)
+    counts = Comment.group(:post_id).count
+    by_max_id = max_ids.keys.sort_by { |id| -max_ids[id] }
+
+    [
+      posts.order(Arel.sql("MAX(comments.id) DESC")),
+      posts.order(Comment.arel_table[:id].maximum.desc),
+      posts.order(Arel.sql("COALESCE(MAX(comments.id), 0) DESC")),
+      posts.from(Post.all, :posts).order(Arel.sql("MAX(comments.id) DESC")),
+    ].each do |relation|
+      assert_equal by_max_id, relation.ids
+    end
+
+    assert_equal by_max_id.first(2), posts.order(Arel.sql("MAX(comments.id) DESC")).limit(2).ids
+    assert_equal counts.keys.sort_by { |id| [-counts[id], id] }, posts.order(Arel.sql("COUNT(comments.id) DESC"), :id).ids
+  end
+
+  def test_ids_with_eager_load_and_having
+    posts = Post.eager_load(:comments).having("COUNT(comments.id) > 1")
+    max_ids = Comment.group(:post_id).having("COUNT(*) > 1").maximum(:id)
+
+    assert_equal max_ids.keys.sort_by { |id| -max_ids[id] }, posts.order(Arel.sql("MAX(comments.id) DESC")).ids
+
+    if current_adapter?(:SQLite3Adapter)
+      assert_equal max_ids.keys.sort, posts.order("comments.id DESC").ids.sort
+    end
+  end
+
+  def test_distinct_pluck_with_eager_load_and_group_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).distinct.group(:author_id).order(:author_id)
+
+    queries = capture_sql do
+      assert_equal Post.distinct.order(:author_id).pluck(:author_id), posts.pluck(:author_id)
+    end
+    assert_no_match(/JOIN/, queries.last)
+
+    assert_equal Post.joins(:comments).distinct.pluck("comments.id").sort,
+      Post.eager_load(:comments).distinct.group("comments.id").pluck("comments.id").compact.sort
+  end
+
   def test_count_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments)
 
@@ -1465,6 +1552,37 @@ class CalculationsTest < ActiveRecord::TestCase
 
       assert_match(/JOIN/, queries.first)
     end
+  end
+
+  def test_eager_load_with_joins_of_a_has_one_that_matches_several_rows_uses_each_record_once
+    2.times { |i| VerySpecialComment.create!(post: posts(:welcome), body: "Comment #{i}") }
+    relation = Post.eager_load(:author).joins(:very_special_comment).order(:id)
+    ids = relation.map(&:id)
+
+    assert_equal ids.uniq, ids
+    assert_equal ids.size, relation.count
+    assert_equal ids, relation.ids
+    assert_equal ids, relation.reorder(nil).in_batches(of: 1).flat_map(&:ids)
+  end
+
+  def test_eager_load_with_a_scope_that_joins_on_the_owners_table_keeps_the_joins
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name; "Post"; end
+      # The join can't be nested in the one of the comments, so it leaves posts out.
+      has_many :comments_of_david, -> { joins("INNER JOIN authors ON authors.id = posts.author_id").where("authors.name = 'David'") },
+        class_name: "Comment", foreign_key: :post_id
+    end
+    relation = post_class.eager_load(:comments_of_david).order(:id)
+    ids = relation.map(&:id)
+
+    assert_equal Post.where(author_id: authors(:david).id).order(:id).ids, ids
+    assert_equal ids.size, relation.count
+    assert_equal ids, relation.ids
+    assert_equal ids.each_slice(2).to_a, relation.reorder(nil).in_batches(of: 2).map { |batch| batch.ids.sort }
+    assert_not relation.where(author_id: authors(:mary).id).exists?
+    assert_equal ids.size, relation.reorder(nil).update_all(title: "Updated")
   end
 
   def test_many_with_eager_load_counts_records_in_one_query
@@ -1649,6 +1767,47 @@ class CalculationsTest < ActiveRecord::TestCase
       posts.group(:id).having("COUNT(comments.id) > 1").maximum(:id).keys.sort
   end
 
+  def test_grouped_count_with_eager_load_and_having_counts_the_records_of_each_group
+    [
+      Post.group(:author_id).having("MAX(posts.id) > 5"),
+      Post.group(:author_id).having("posts.author_id > 0"),
+      Post.group(:author_id).having(author_id: 1),
+      Post.group(:author_id, :type).having("COUNT(DISTINCT posts.id) > 1"),
+      Post.group(:author).having("MAX(posts.id) > 5"),
+      Post.group(:author_id).having("MAX(posts.id) > 1").order(Arel.sql("MAX(posts.id) DESC")).limit(2).offset(1),
+    ].each do |posts|
+      expected = posts.count
+      assert_not_empty expected
+
+      [:author, :comments].each do |association|
+        eager_loaded = posts.eager_load(association)
+
+        assert_equal expected, eager_loaded.count
+        assert_equal expected, eager_loaded.count(:all)
+        assert_equal expected, eager_loaded.count(:id)
+        assert_equal expected, eager_loaded.distinct.count
+        assert_equal posts.distinct.count(:type), eager_loaded.count(:type)
+      end
+    end
+  end
+
+  def test_grouped_count_with_eager_load_and_having_on_a_joined_table
+    posts = Post.eager_load(:comments)
+    joined = Post.left_joins(:comments).distinct
+
+    [
+      -> relation { relation.group(:author_id).having("COUNT(comments.id) > 1") },
+      -> relation { relation.group("comments.type").having(comments: { type: "SpecialComment" }) },
+      -> relation { relation.group(:author_id).having("COUNT(comments.id) > 0").order(Arel.sql("MAX(comments.id) DESC")).limit(1) },
+    ].each do |build|
+      expected = build.call(joined).count
+      assert_not_empty expected
+
+      assert_equal expected, build.call(posts).count
+      assert_equal expected, build.call(posts).count(:all)
+    end
+  end
+
   def test_distinct_pluck_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments).distinct
     author_ids = Post.all.map(&:author_id).uniq.sort
@@ -1720,6 +1879,31 @@ class CalculationsTest < ActiveRecord::TestCase
 
     assert_equal Comment.where(post_id: post_ids).maximum(:id),
       Post.includes(:comments).order(:id).limit(2).maximum("comments.id")
+  end
+
+  def test_count_of_a_column_with_eager_load_and_limit_counts_values_of_the_ordered_records
+    posts = Post.eager_load(:author)
+
+    [
+      posts.order(id: :desc).limit(3),
+      posts.order(:id).limit(2),
+      posts.order(:id).offset(2).limit(3),
+      posts.order(:id).offset(5),
+      posts.order(:id).reverse_order.limit(3),
+      posts.order("posts.id DESC").limit(3),
+      posts.order(Arel.sql("ABS(posts.id - 100)")).limit(3),
+      posts.order("authors.name", :id).limit(3),
+      posts.joins(:author).order(id: :desc).limit(3),
+      Post.includes(:author).references(:author).order(id: :desc).limit(3),
+      Post.includes(:author).order(id: :desc).limit(3),
+    ].each do |relation|
+      expected = relation.to_a.map(&:author_id).uniq.size
+
+      assert_queries_count(1) do
+        assert_equal expected, relation.count(:author_id), relation.to_sql
+      end
+      assert_equal relation.to_a.filter_map { |post| post.author&.name }.uniq.size, relation.count("authors.name"), relation.to_sql
+    end
   end
 
   def test_group_by_with_order_by_virtual_count_attribute
@@ -2000,6 +2184,29 @@ class CalculationsTest < ActiveRecord::TestCase
     end
     assert_queries_count(1) do
       assert_equal last_comment.id, posts.order("comments.id DESC").pick("comments.id")
+    end
+  end
+
+  def test_pick_with_distinct_eager_load_and_offset_skips_distinct_values
+    posts = Post.distinct.order(:author_id)
+    author_ids = posts.pluck(:author_id)
+    posts = posts.eager_load(:author)
+
+    queries = capture_sql do
+      assert_equal author_ids.first, posts.pick(:author_id)
+      assert_equal author_ids.third, posts.offset(2).pick(:author_id)
+      assert_async_equal author_ids.third, posts.offset(2).async_pick(:author_id)
+    end
+
+    assert_equal 3, queries.size
+    queries.each { |sql| assert_no_match(/JOIN/, sql) }
+  end
+
+  def test_pick_with_distinct_eager_load_of_a_collection_and_offset_skips_records
+    post = Post.order(:id).third
+
+    assert_queries_count(1) do
+      assert_equal post.author_id, Post.eager_load(:comments).distinct.order(:id).offset(2).pick(:author_id)
     end
   end
 

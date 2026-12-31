@@ -131,6 +131,8 @@ module ActiveRecord
     #
     # If the application has multiple databases `find_db_config` will return
     # the first `DatabaseConfig` for the environment.
+    #
+    #: (String | Symbol) -> ActiveRecord::DatabaseConfigurations::DatabaseConfig?
     def find_db_config(env)
       env = env.to_s
       configurations.find do |db_config|

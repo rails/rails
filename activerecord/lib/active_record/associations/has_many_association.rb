@@ -51,6 +51,11 @@ module ActiveRecord
         super
       end
 
+      def reset
+        super
+        @records_removed = false
+      end
+
       private
         def each_destroy_async_batch(relation, primary_key, &block)
           batch_size = owner.class.destroy_association_async_batch_size
@@ -68,7 +73,8 @@ module ActiveRecord
 
         # Returns the number of records in this collection.
         #
-        # If the association has a counter cache it gets that value. Otherwise
+        # If the association has a counter cache it gets that value, unless
+        # changes to the collection may have left it outdated. Otherwise
         # it will attempt to do a count via SQL, bounded to `:limit` if
         # there's one. Some configuration options like :group make it impossible
         # to do an SQL count, in those cases the array count will be used.
@@ -80,11 +86,14 @@ module ActiveRecord
         # If the collection is empty the target is set to an empty array and
         # the loaded flag is set to true as well.
         def count_records
-          count = if reflection.has_active_cached_counter?
+          count = if reflection.has_active_cached_counter? && !cached_counter_outdated?
             owner.read_attr(reflection.counter_cache_column).to_i
           else
             scope.count(:all)
           end
+          # With a grouped `default_scope`, the count is a hash with one entry per
+          # group, and each group is one record of the collection.
+          count = count.size if count.is_a?(Hash)
 
           # If there's nothing in the database, @target should only contain new
           # records or be an empty array. This is a documented side-effect of
@@ -96,6 +105,18 @@ module ActiveRecord
           end
 
           [association_scope.limit_value, count].compact.min
+        end
+
+        # Without a detected inverse, saving or removing a record may change the
+        # counter in the database and not the one in memory.
+        def cached_counter_outdated?
+          !reflection.inverse_updates_counter_in_memory? &&
+            (@records_removed || !target.all?(&:new_record?))
+        end
+
+        def remove_records(...)
+          @records_removed = true
+          super
         end
 
         def update_counter(difference, reflection = reflection())
@@ -142,22 +163,15 @@ module ActiveRecord
         end
 
         def concat_records(records, *)
-          update_counter_if_success(super, records.length)
+          super.tap { update_counter_in_memory(records.length) }
         end
 
         def _create_record(attributes, *)
           if attributes.is_a?(Array)
             super
           else
-            update_counter_if_success(super, 1)
+            super.tap { |record| update_counter_in_memory(1) if record.persisted? }
           end
-        end
-
-        def update_counter_if_success(saved_successfully, difference)
-          if saved_successfully
-            update_counter_in_memory(difference)
-          end
-          saved_successfully
         end
 
         def difference(a, b)

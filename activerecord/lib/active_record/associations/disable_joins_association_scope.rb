@@ -54,9 +54,7 @@ module ActiveRecord
             if head && scope_chain_item == reflection.scope
               scope.merge! item.except(:where, :includes, :unscope, :order)
             end
-            reflection.all_includes do
-              scope.includes_values |= item.includes_values
-            end
+            scope.includes_values |= item.includes_values if head
             scope.unscope!(*item.unscope_values)
             scope.where_clause += item.where_clause
             scope.order_values = item.order_values | scope.order_values

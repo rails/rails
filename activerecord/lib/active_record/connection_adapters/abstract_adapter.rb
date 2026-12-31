@@ -892,7 +892,7 @@ module ActiveRecord
       # rows for a query to join against?
       #
       #: () -> bool
-      def supports_values_table?
+      def supports_values_table? # :nodoc:
         false
       end
 
