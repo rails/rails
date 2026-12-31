@@ -2003,6 +2003,29 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_pick_with_distinct_eager_load_and_offset_skips_distinct_values
+    posts = Post.distinct.order(:author_id)
+    author_ids = posts.pluck(:author_id)
+    posts = posts.eager_load(:author)
+
+    queries = capture_sql do
+      assert_equal author_ids.first, posts.pick(:author_id)
+      assert_equal author_ids.third, posts.offset(2).pick(:author_id)
+      assert_async_equal author_ids.third, posts.offset(2).async_pick(:author_id)
+    end
+
+    assert_equal 3, queries.size
+    queries.each { |sql| assert_no_match(/JOIN/, sql) }
+  end
+
+  def test_pick_with_distinct_eager_load_of_a_collection_and_offset_skips_records
+    post = Post.order(:id).third
+
+    assert_queries_count(1) do
+      assert_equal post.author_id, Post.eager_load(:comments).distinct.order(:id).offset(2).pick(:author_id)
+    end
+  end
+
   def test_pick_with_eager_load_and_offset_skips_records
     posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order(:id)
 

@@ -719,6 +719,13 @@ module ActiveRecord
         )
       end
 
+      # With DISTINCT, a limit or an offset counts distinct values, unless it has
+      # to count the records of a joined collection.
+      def limits_distinct_values?
+        distinct_value && has_limit_or_offset? &&
+          apply_join_dependency(eager_loading: false) { |_, join_dependency| !limit_needs_distinct_records?(join_dependency) }
+      end
+
       def using_limitable_reflections?(reflections)
         reflections.none?(&:collection?)
       end
