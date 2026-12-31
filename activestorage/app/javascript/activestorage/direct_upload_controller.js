@@ -67,8 +67,9 @@ export class DirectUploadController {
     this.dispatch("before-storage-request", { xhr })
     xhr.upload.addEventListener("progress", event => this.uploadRequestDidProgress(event))
 
-    // Start simulating progress after upload completes
-    xhr.upload.addEventListener("loadend", () => {
+    // Start simulating progress after upload completes. "load" fires only
+    // when the upload itself succeeded; "loadend" also fires on error/abort.
+    xhr.upload.addEventListener("load", () => {
       this.simulateResponseProgress(xhr)
     })
   }
@@ -92,9 +93,12 @@ export class DirectUploadController {
       }
     }
 
-    // Stop simulation when response arrives
+    // Report completion only when the file was stored successfully;
+    // "loadend" also fires for HTTP errors, network errors and aborts.
     xhr.addEventListener("loadend", () => {
-      this.dispatch("progress", { progress: 100 })
+      if (xhr.status >= 200 && xhr.status < 300) {
+        this.dispatch("progress", { progress: 100 })
+      }
     })
 
     requestAnimationFrame(updateProgress)
