@@ -761,6 +761,13 @@ module ActiveRecord
         klass
       end
 
+      # The class if it can be found already. Unlike `klass`, this doesn't remember
+      # it, as a class that takes precedence may still be defined.
+      def find_klass # :nodoc:
+        klass = "::#{class_name}".safe_constantize if active_record.name&.demodulize == class_name
+        klass || active_record.find_type(class_name)
+      end
+
       attr_reader :type, :foreign_type, :extensions
       attr_accessor :parent_reflection # Reflection
 

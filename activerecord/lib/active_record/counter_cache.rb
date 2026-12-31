@@ -6,6 +6,22 @@ module ActiveRecord
   module CounterCache
     extend ActiveSupport::Concern
 
+    # `belongs_to` reflections with a counter cache whose class wasn't defined yet.
+    UNREGISTERED_REFLECTIONS = Concurrent::Map.new # :nodoc:
+
+    class << self
+      def register_column(reflection) # :nodoc:
+        if klass = reflection.find_klass
+          if klass.respond_to?(:_counter_cache_columns)
+            klass._counter_cache_columns = (klass._counter_cache_columns | [reflection.counter_cache_column]).freeze
+          end
+          UNREGISTERED_REFLECTIONS.delete(reflection)
+        elsif !reflection.polymorphic?
+          UNREGISTERED_REFLECTIONS[reflection] = true
+        end
+      end
+    end
+
     included do
       class_attribute :_counter_cache_columns, instance_accessor: false, default: [].freeze
       class_attribute :counter_cached_association_names, instance_writer: false, default: [].freeze
@@ -220,6 +236,12 @@ module ActiveRecord
 
         self.counter_cached_association_names = (counter_cached_association_names | association_names).freeze
       end
+
+      private
+        def inherited(child_class)
+          super
+          UNREGISTERED_REFLECTIONS.each_key { |reflection| CounterCache.register_column(reflection) }
+        end
     end
 
     def initialize_dup(other) # :nodoc:
