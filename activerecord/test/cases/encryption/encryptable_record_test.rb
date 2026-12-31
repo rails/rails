@@ -721,6 +721,21 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal [unnamed], books.where(name: [""]).to_a
   end
 
+  test "queries values normalized to nil in an attribute encrypted twice" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      normalizes :format, with: ->(value) { value.presence }
+      encrypts :format, deterministic: true
+      encrypts :format, deterministic: true
+    end
+    blank = klass.create!(format: "")
+    book = klass.create!(format: "ebook")
+    books = klass.where(id: [blank, book]).order(:id)
+
+    assert_equal [blank], books.where(format: "").to_a
+    assert_equal [blank, book], books.where(format: ["", "ebook"]).to_a
+  end
+
   test "tuples of normalized encrypted values are encrypted when the query runs" do
     klass = Class.new(EncryptedBook) do
       normalizes :name, with: ->(value) { value.strip }
