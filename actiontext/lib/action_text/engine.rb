@@ -50,6 +50,14 @@ module ActionText
       ActiveSupport.on_load(:active_storage_blob) do
         include ActionText::Attachable
 
+        def attachable_sgid
+          if ActionText.require_embeddable_sgid
+            to_sgid(expires_in: nil, for: ActionText::Attachable::EMBEDDABLE_LOCATOR_NAME).to_s
+          else
+            super
+          end
+        end
+
         def previewable_attachable?
           representable?
         end
@@ -134,6 +142,8 @@ module ActionText
     end
 
     config.after_initialize do |app|
+      ActionText.require_embeddable_sgid = app.config.action_text.require_embeddable_sgid || false
+
       if klass = app.config.action_text.sanitizer_vendor
         ActiveSupport.on_load(:action_view) do
           ActionText::ContentHelper.sanitizer = klass.safe_list_sanitizer.new

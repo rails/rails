@@ -50,6 +50,10 @@ module ActionText
     end
 
     def render_action_text_attachment(attachment, locals: {}) # :nodoc:
+      if sgid = attachment.node["sgid"]
+        attachment.node["sgid"] = ActionText::Attachable.displayable_sgid(sgid)
+      end
+
       options = { locals: locals, object: attachment, partial: attachment }
 
       if attachment.respond_to?(:to_attachable_partial_path)

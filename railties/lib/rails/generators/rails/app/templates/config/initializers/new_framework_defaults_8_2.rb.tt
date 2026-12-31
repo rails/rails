@@ -205,6 +205,16 @@
 #++
 # Rails.application.config.active_storage.require_attachable_signed_id = true
 
+###
+# Only embed a blob in rich text when it is referenced using its `attachable_sgid`,
+# or when that rich text already embeds it. The `sgid` in rendered rich text can
+# otherwise be used by any reader to embed the blob in a record of their own.
+#
+# Enable this once all servers run Rails 8.2, because Rails 8.1 does not
+# recognize the `attachable_sgid` of a blob which is generated with this setting.
+#++
+# Rails.application.config.action_text.require_embeddable_sgid = true
+
 # Controls whether the `rescue_from_handled.action_controller` notification payload includes the full backtrace.
 #
 # When set to `:array`, the full backtrace is included as an array of strings.

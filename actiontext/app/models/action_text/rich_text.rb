@@ -56,7 +56,23 @@ module ActionText
     has_many_attached :embeds
 
     before_validation do
-      self.embeds = body.attachables.grep(ActiveStorage::Blob).uniq if body.present?
+      self.embeds = blobs_to_embed if body.present?
+    end
+
+    # Has to wait until validation passes, since a form that gets re-rendered must still contain
+    # the SGIDs which allow embedding
+    before_save do
+      self.body = body.with_displayable_sgids if body_changed? && body
+    end
+
+    def initialize_dup(other) # :nodoc:
+      super
+      @copied_from = other
+    end
+
+    def body=(body) # :nodoc:
+      @copied_from = body.is_a?(RichText) ? body : nil
+      super
     end
 
     def render_in(view_context, ...)
@@ -139,6 +155,25 @@ module ActionText
     end
 
     delegate :blank?, :empty?, :present?, to: :to_plain_text
+
+    protected
+      def embedded_blob_ids
+        (embeds_attachments + embeds.attachments).map(&:blob_id)
+      end
+
+    private
+      def blobs_to_embed
+        blobs = body.attachables.grep(ActiveStorage::Blob).uniq
+        return blobs unless ActionText.require_embeddable_sgid
+
+        # The SGID in rendered content is visible to every reader, so it only works for what is embedded already
+        referenced_blobs = blobs - body.embeddable_blobs
+        return blobs if referenced_blobs.empty?
+
+        allowed_ids = embedded_blob_ids
+        allowed_ids += @copied_from.embedded_blob_ids if @copied_from
+        blobs - referenced_blobs.reject { |blob| allowed_ids.include?(blob.id) }
+      end
   end
 end
 

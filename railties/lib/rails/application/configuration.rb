@@ -403,6 +403,10 @@ module Rails
             active_storage.require_attachable_signed_id = true
           end
 
+          if respond_to?(:action_text)
+            action_text.require_embeddable_sgid = true
+          end
+
           if respond_to?(:active_job)
             active_job.enqueue_after_transaction_commit = true
           end

@@ -453,6 +453,10 @@ content within your frontend code using the `<action-text-attachment>` tag:
 <action-text-attachment sgid="BAh7CEkiCG…"></action-text-attachment>
 ```
 
+The `attachable_sgid` of a blob allows embedding it, so only return it to those who may do that. The `sgid` in rendered
+rich text is a different one, and
+[can't be used to embed the blob](configuring.html#config-action-text-require-embeddable-sgid) in another record.
+
 ## Miscellaneous
 
 ### Avoiding N+1 Queries

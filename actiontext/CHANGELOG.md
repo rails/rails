@@ -1,3 +1,17 @@
+*   Add `config.action_text.require_embeddable_sgid` to stop blobs from being embedded using the `sgid` found
+    in rendered rich text.
+
+    Everyone who could read rich text could take the `sgid` of an attachment from its HTML and embed the blob in
+    a record of their own, which also prevented the blob from being purged. With this setting the blob's
+    `attachable_sgid` has a separate purpose, and gets replaced with a displayable one when rich text is saved.
+    Blobs that the rich text already embeds stay embedded.
+
+    Enabled with `load_defaults 8.2`.
+
+    Fixes #61297.
+
+    *Julik Tarkhanov*
+
 *   Show previews of videos, PDFs, and images like HEIC when editing rich text.
 
     Trix displayed these attachments as broken images, because it used the URL

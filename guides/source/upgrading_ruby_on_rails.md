@@ -247,6 +247,27 @@ During a rolling deploy from Rails 8.1, or after a rollback to it, submitting an
 raises `InvalidSignature`. This includes direct uploads made on an 8.2 server, which have to be uploaded again. Once the
 setting is enabled, pages which were loaded before step 2 have to be reloaded.
 
+### Embedding a blob in rich text requires its `attachable_sgid`
+
+With the 8.2 framework defaults, the `sgid` in rendered rich text can no longer be used to embed a blob in another record.
+Files uploaded in the editor are not affected, and rich text that is already stored needs no migration.
+
+Enable `config.action_text.require_embeddable_sgid` only after all servers run Rails 8.2. Rails 8.1 does not recognize the
+new `attachable_sgid`, and would save a file uploaded during the deploy as a missing attachment.
+
+A blob that is not embedded is still displayed, but only until it is purged. Check your application for code that takes
+an attachment from one rich text and saves it in another:
+
+```ruby
+# Embeds nothing, since the HTML only contains displayable SGIDs
+copy.content = original.content.body.to_html
+
+# Embeds the same blobs as the original
+copy.content = original.content
+```
+
+This also applies when a user copies an attachment from one editor and pastes it into the editor of another record.
+
 ### Enums declared with an Array store names on string columns
 
 With `config.active_record.enum_array_uses_column_type`, the default for new

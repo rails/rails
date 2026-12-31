@@ -4870,6 +4870,33 @@ module ApplicationTests
       assert_equal true, ActiveStorage.require_attachable_signed_id
     end
 
+    test "ActionText.require_embeddable_sgid is true by default for new apps" do
+      app "development"
+
+      assert_equal true, ActionText.require_embeddable_sgid
+    end
+
+    test "ActionText.require_embeddable_sgid is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+
+      app "development"
+
+      assert_equal false, ActionText.require_embeddable_sgid
+    end
+
+    test "ActionText.require_embeddable_sgid can be configured via config.action_text.require_embeddable_sgid" do
+      remove_from_config '.*config\.load_defaults.*\n'
+
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.action_text.require_embeddable_sgid = true
+      RUBY
+
+      app "development"
+
+      assert_equal true, ActionText.require_embeddable_sgid
+    end
+
     test "ActiveStorage.variant_processor uses vips by default" do
       app "development"
 

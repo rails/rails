@@ -9,7 +9,7 @@ module ActionText
 
       #: (String?) -> void
       def initialize(sgid)
-        @sgid = SignedGlobalID.parse(sgid, for: ActionText::Attachable::LOCATOR_NAME)
+        @sgid = ActionText::Attachable.parse_sgid(sgid)
       end
 
       def to_partial_path

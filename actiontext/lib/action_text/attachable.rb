@@ -18,6 +18,9 @@ module ActionText
 
     LOCATOR_NAME = "attachable"
 
+    # Purpose of the SGIDs which allow a blob to be embedded. These must never end up in HTML shown to a reader
+    EMBEDDABLE_LOCATOR_NAME = "embeddable" # :nodoc:
+
     class << self
       # Extracts the `ActionText::Attachable` from the attachment HTML node:
       #
@@ -39,8 +42,13 @@ module ActionText
       end
 
       def from_attachable_sgid(sgid, options = {})
-        method = sgid.is_a?(Array) ? :locate_many_signed : :locate_signed
-        record = GlobalID::Locator.public_send(method, sgid, options.merge(for: LOCATOR_NAME))
+        options = options.merge(for: LOCATOR_NAME)
+
+        record = if sgid.is_a?(Array)
+          GlobalID::Locator.locate_many(sgid.filter_map { |id| parse_sgid(id) }, options)
+        else
+          GlobalID::Locator.locate(parse_sgid(sgid, options), options)
+        end
         record || raise(ActiveRecord::RecordNotFound)
       end
 
@@ -54,7 +62,7 @@ module ActionText
       #     # => { sgid => person }
       def from_attachable_sgids(sgids) # :nodoc:
         gids_by_sgid = Array(sgids).uniq.each_with_object({}) do |sgid, hash|
-          if gid = SignedGlobalID.parse(sgid, for: LOCATOR_NAME)
+          if gid = parse_sgid(sgid)
             hash[sgid] = gid
           end
         end
@@ -94,6 +102,24 @@ module ActionText
         ActiveSupport::IsolatedExecutionState[:action_text_located_attachable] = previous
       end
 
+      def parse_sgid(sgid, options = {}) # :nodoc:
+        SignedGlobalID.parse(sgid, options.merge(for: LOCATOR_NAME)) ||
+          SignedGlobalID.parse(sgid, options.merge(for: EMBEDDABLE_LOCATOR_NAME))
+      end
+
+      def embeddable_sgid?(sgid) # :nodoc:
+        SignedGlobalID.parse(sgid, for: EMBEDDABLE_LOCATOR_NAME).present?
+      end
+
+      # Replaces an SGID which allows embedding with one that only refers to the attachable.
+      def displayable_sgid(sgid) # :nodoc:
+        if gid = SignedGlobalID.parse(sgid, for: EMBEDDABLE_LOCATOR_NAME)
+          SignedGlobalID.new(gid.uri, expires_in: nil, for: LOCATOR_NAME).to_s
+        else
+          sgid
+        end
+      end
+
       private
         def attachable_from_sgid(sgid)
           from_attachable_sgid(sgid)
@@ -131,6 +157,10 @@ module ActionText
 
     # Returns the Signed Global ID for the attachable. The purpose of the ID is set
     # to 'attachable' so it can't be reused for other purposes.
+    #
+    # For an ActiveStorage::Blob the ID also allows embedding the blob in rich text
+    # when `config.action_text.require_embeddable_sgid` is enabled, so only give it
+    # to those who may do that. Rendered rich text contains a different ID.
     #
     #: () -> String
     def attachable_sgid

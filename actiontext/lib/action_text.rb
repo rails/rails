@@ -46,6 +46,8 @@ module ActionText
     autoload :TrixConversion
   end
 
+  mattr_accessor :require_embeddable_sgid, default: false
+
   class << self
     def html_document_class
       return @html_document_class if defined?(@html_document_class)

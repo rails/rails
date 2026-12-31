@@ -96,9 +96,26 @@ module ActionText
       end
     end
 
+    # Returns the blobs which are referenced using an SGID that allows embedding them.
+    def embeddable_blobs # :nodoc:
+      attachment_nodes.zip(attachables).filter_map do |node, attachable|
+        attachable if attachable.is_a?(ActiveStorage::Blob) && ActionText::Attachable.embeddable_sgid?(node["sgid"])
+      end.uniq
+    end
+
+    def with_displayable_sgids # :nodoc:
+      return self if attachment_nodes.none? { |node| ActionText::Attachable.embeddable_sgid?(node["sgid"]) }
+
+      content = fragment.replace(ActionText::Attachment.tag_name) do |node|
+        node["sgid"] = ActionText::Attachable.displayable_sgid(node["sgid"]) if node["sgid"]
+        node
+      end
+      self.class.new(content, canonicalize: false)
+    end
+
     def append_attachables(attachables)
       attachments = ActionText::Attachment.from_attachables(attachables)
-      self.class.new([self.to_s.presence, *attachments].compact.join("\n"))
+      self.class.new([to_s_with_embeddable_sgids.presence, *attachments].compact.join("\n"))
     end
 
     def render_attachments(**options, &block)
@@ -238,6 +255,13 @@ module ActionText
       attr_writer :attachables_by_sgid
 
     private
+      # Rendering makes the SGIDs displayable, but content which is still being composed has to stay embeddable
+      def to_s_with_embeddable_sgids
+        attachment_nodes.filter_map { |node| node["sgid"] }.uniq.reduce(to_s) do |html, sgid|
+          html.gsub(ActionText::Attachable.displayable_sgid(sgid), sgid)
+        end
+      end
+
       def attachment_nodes
         @attachment_nodes ||= fragment.find_all(ActionText::Attachment.tag_name)
       end

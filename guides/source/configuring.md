@@ -66,6 +66,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_controller.rescue_from_event_backtrace`](#config-action-controller-rescue-from-event-backtrace): `:array`
 - [`config.action_dispatch.default_headers`](#config-action-dispatch-default-headers): `{ "X-Frame-Options" => "SAMEORIGIN", "X-Content-Type-Options" => "nosniff", "X-Permitted-Cross-Domain-Policies" => "none", "Referrer-Policy" => "strict-origin-when-cross-origin" }`
 - [`config.action_dispatch.strict_accept_header`](#config-action-dispatch-strict-accept-header): `true`
+- [`config.action_text.require_embeddable_sgid`](#config-action-text-require-embeddable-sgid): `true`
 - [`config.action_view.erb_implementation`](#config-action-view-erb-implementation): `:herb`
 - [`config.active_job.enqueue_after_transaction_commit`](#config-active-job-enqueue-after-transaction-commit): `true`
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
@@ -4324,6 +4325,21 @@ of use cases. If you need multiple byte range support, you can increase that set
 #### `config.action_text.attachment_tag_name`
 
 Accepts a string for the HTML tag used to wrap attachments. Defaults to `"action-text-attachment"`.
+
+#### `config.action_text.require_embeddable_sgid`
+
+Determines whether a blob can only be embedded in rich text using its `attachable_sgid`, which direct uploads return.
+
+When `true`, the `sgid` in rendered rich text still displays the blob, but does not embed it in another record. Blobs that
+the rich text already embeds stay embedded when it is edited. When `false`, anyone who can read rich text can use the
+`sgid` from its HTML to embed the blob in a record of their own, which also prevents the blob from being purged.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
 
 #### `config.action_text.sanitizer_vendor`
 
