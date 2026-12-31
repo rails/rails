@@ -6,8 +6,13 @@ module ActiveRecord
       def call(attribute, value)
         if value.eager_loading?
           value = value.instance_eval do
-            # Leaving out the joins drops DISTINCT, and the limit would count records.
-            (subquery_without_joins unless select_values.any? && limits_distinct_values?) || apply_join_dependency
+            relation = subquery_without_joins
+            # DISTINCT is left out with the joins, but a limit has to count distinct values.
+            # Only the primary keys are distinct already.
+            if relation && arel_columns(select_values).any? { |column| column.name.to_s != primary_key }
+              relation.distinct! if limits_distinct_values?
+            end
+            relation || apply_join_dependency
           end
         end
 
