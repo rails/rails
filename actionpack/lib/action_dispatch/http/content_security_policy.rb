@@ -245,6 +245,7 @@ module ActionDispatch # :nodoc:
     #
     #     policy.report_uri "/csp-violation-report-endpoint"
     #
+    #: (String) -> void
     def report_uri(uri)
       @directives["report-uri"] = [uri]
     end

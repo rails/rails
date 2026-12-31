@@ -114,12 +114,16 @@ module ActionMailbox
     end
 
     # Enqueues the given `message` for delivery and changes the inbound email's status to `:bounced`.
+    #
+    #: (ActionMailer::MessageDelivery) -> void
     def bounce_with(message)
       inbound_email.bounced!
       message.deliver_later
     end
 
     # Immediately sends the given `message` and changes the inbound email's status to `:bounced`.
+    #
+    #: (ActionMailer::MessageDelivery) -> void
     def bounce_now_with(message)
       inbound_email.bounced!
       message.deliver_now

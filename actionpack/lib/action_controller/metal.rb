@@ -311,6 +311,8 @@ module ActionController
     alias :response_code :status # :nodoc:
 
     # Basic `url_for` that can be overridden for more robust functionality.
+    #
+    #: (String) -> String
     def url_for(string)
       string
     end

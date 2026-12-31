@@ -246,6 +246,8 @@ module ActionController
 
       # Sets the default wrapper key or model which will be used to determine wrapper
       # key and attribute names. Called automatically when the module is inherited.
+      #
+      #: (Class) -> void
       def inherited(klass)
         if klass._wrapper_options.format.any?
           params = klass._wrapper_options.dup

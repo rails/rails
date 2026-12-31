@@ -28,6 +28,8 @@ module ActionView
       #   created_at:
       # </pre>
       # ```
+      #
+      #: (top) -> ActiveSupport::SafeBuffer
       def debug(object)
         Marshal.dump(object)
         object = ERB::Util.html_escape(object.to_yaml)

@@ -116,6 +116,7 @@ module AbstractController
       # *   `only`   - The callback should be run only for this action.
       # *   `except`  - The callback should be run for all actions except this action.
       #
+      #: (Hash[Symbol, top]) -> void
       def _normalize_callback_options(options)
         _normalize_callback_option(options, :only, :if)
         _normalize_callback_option(options, :except, :unless)

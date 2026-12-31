@@ -145,6 +145,8 @@ module ActionView
       end
 
       # Sanitizes a block of CSS code. Used by #sanitize when it comes across a style attribute.
+      #
+      #: (String) -> String
       def sanitize_css(style)
         self.class.safe_list_sanitizer.sanitize_css(style)
       end
@@ -169,6 +171,9 @@ module ActionView
       # apply further text transformations, such as +squish+, +truncate+ or joining
       # values, do them before calling +strip_tags+. Otherwise the result can be
       # escaped twice or lose its HTML-safe status.
+      #
+      #: (String) -> ActiveSupport::SafeBuffer
+      #: (nil) -> nil
       def strip_tags(html)
         stripped = self.class.full_sanitizer.sanitize(html)
         ERB::Util.html_escape_once(stripped) if stripped
@@ -189,6 +194,9 @@ module ActionView
       # strip_links('<<a href="https://example.org">malformed & link</a>')
       # # => &lt;malformed &amp; link
       # ```
+      #
+      #: (String) -> String
+      #: (nil) -> nil
       def strip_links(html)
         self.class.link_sanitizer.sanitize(html)
       end
