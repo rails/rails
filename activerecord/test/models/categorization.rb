@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "models/category"
+
 class Categorization < ActiveRecord::Base
   belongs_to :post
   belongs_to :post_with_fallback_order_scope, foreign_key: :post_id
