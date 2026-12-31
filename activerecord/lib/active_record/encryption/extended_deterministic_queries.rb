@@ -146,6 +146,11 @@ module ActiveRecord
       end
 
       module ExtendedEncryptableType
+        def force_equality?(value)
+          # With previous types, an array lists the value encrypted with each of them.
+          super && previous_types.empty?
+        end
+
         def serialize(data)
           if data.is_a?(AdditionalValue)
             data.value

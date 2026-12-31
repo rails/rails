@@ -141,6 +141,48 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute klass.create!(metadata: { "pages" => 412 }), :metadata, { "pages" => 412 }
   end
 
+  test "queries an array as one value when serialize is declared after encrypts" do
+    serialized_last = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format, deterministic: true
+      serialize :format, coder: YAML
+    end
+    serialized_first = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      serialize :format, coder: YAML
+      encrypts :format, deterministic: true
+    end
+
+    one, other = serialized_last.create!([{ format: "one" }, { format: ["one", "other"] }])
+    assert_equal [other.id], serialized_last.where(format: ["one", "other"]).ids
+    assert_equal [one.id], serialized_first.where(format: ["one", "other"]).ids
+  end
+
+  test "a query by an attribute serialized after encrypts keeps the value it was built with" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format, deterministic: true
+      serialize :format, coder: YAML
+    end
+
+    book, _ = klass.create!([{ format: ["one"] }, { format: ["other"] }])
+    formats = [+"one"].freeze
+    query = klass.where(format: formats)
+    formats.first.replace("other")
+    assert_equal [book.id], query.ids
+  end
+
+  test "queries an empty hash stored as NULL when serialize is declared after encrypts" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format, deterministic: true
+      serialize :format, type: Hash, coder: YAML
+    end
+
+    book = klass.create!(format: {})
+    assert_equal [book.id], klass.where(id: book.id, format: {}).ids
+  end
+
   test "reading a NULL serialized attribute doesn't mark the record changed, whichever is declared first" do
     [EncryptedTrafficLight, EncryptedFirstTrafficLight].each do |klass|
       traffic_light = klass.create!(long_state: ["green"]).reload

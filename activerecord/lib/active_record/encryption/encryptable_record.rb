@@ -16,6 +16,10 @@ module ActiveRecord
       # The serializer or JSON type that an attribute had before +encrypts+. Hides which one it is, so that a +serialize+
       # declared after +encrypts+ adds its coder to it, instead of replacing the serializer or rejecting the JSON type.
       class TypeBeforeEncryption < ActiveSupport::Delegation::DelegateClass(Type::Serialized) # :nodoc:
+        # Queries ask this to find a serializer declared after +encrypts+.
+        def serialized?
+          false
+        end
       end
 
       # Builds the type of an encrypted attribute. It's an object rather than a block, so that it can be shared between
