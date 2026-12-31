@@ -65,9 +65,10 @@ module ActiveRecord
 
       #: (top, top) -> bool
       def changed_in_place?(raw_old_value, new_value)
-        if raw_old_value.nil?
-          # NULL isn't encrypted, so let the cast type compare it. It may read NULL as a default.
-          cast_type.changed_in_place?(nil, new_value)
+        if raw_old_value.nil? || serialized?
+          # The cast type may read NULL, which isn't encrypted, as a default. A serializer compares the text it writes,
+          # as equal values can differ there, like 1 and 1.0.
+          cast_type.changed_in_place?(decrypt(raw_old_value), new_value)
         else
           deserialize(raw_old_value) != new_value
         end
