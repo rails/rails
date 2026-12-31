@@ -1924,6 +1924,15 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_clearing_new_owner_with_counter_cache
+    topic = Topic.new(title: "New", replies: [topics(:second)])
+    topic.replies.clear
+    topic.save!
+
+    assert_equal 0, topic.reload.replies.count
+    assert_equal 0, topic.replies_count
+  end
+
   def test_clearing_updates_counter_cache_when_inverse_counter_cache_is_a_symbol_with_dependent_destroy
     car = Car.first
     car.engines.create!
@@ -2515,6 +2524,17 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     firm = Firm.new(name: "Startup")
 
     assert_equal [], firm.clients.pluck(:name)
+  end
+
+  def test_pluck_and_ids_on_new_record_keep_records_inserted_after_save_visible
+    [[:pluck, :name], [:ids]].each do |read|
+      firm = Firm.new(name: "Startup")
+      firm.clients.public_send(*read)
+      firm.save!
+      Client.insert!({ name: "Inserted", firm_id: firm.id, type: "Client" })
+
+      assert_equal ["Inserted"], firm.clients.map(&:name)
+    end
   end
 
   def test_ids_reader_cache_should_be_cleared_when_collection_is_deleted

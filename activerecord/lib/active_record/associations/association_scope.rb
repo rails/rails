@@ -274,7 +274,7 @@ module ActiveRecord
         # The records the chain's last link reads for the owner, read by a
         # query of its own: the join around it stands for every record it has.
         def match_limited_records(scope, reflection, owner)
-          return scope unless reflection.limits_own_records?
+          return scope unless reflection.limits_own_records?(owner: owner)
 
           keys = reflection.key_columns
           return scope if keys.empty?
@@ -501,7 +501,7 @@ module ActiveRecord
         end
 
         def joined_names(joins)
-          joins.map(&:left).grep_v(String).map(&:name)
+          AliasTracker.unnest_joins(joins).map(&:left).grep_v(String).map(&:name)
         end
 
         def eval_scope(reflection, scope, owner)

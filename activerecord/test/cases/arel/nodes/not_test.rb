@@ -23,6 +23,20 @@ module Arel
         array = [Not.new("foo"), Not.new("baz")]
         assert_equal 2, array.uniq.size
       end
+
+      test "fetch_attribute yields the attributes of the negated node" do
+        table = Table.new(name: :users)
+        node = table[:id].eq(1).and(table[:name].eq("a")).not
+
+        fetched = []
+        assert node.fetch_attribute { |attribute| fetched << attribute }
+        assert_equal [table[:id], table[:name]], fetched
+      end
+
+      test "fetch_attribute yields nothing for a negated SQL string" do
+        assert_nil Not.new(Arel.sql("id = 1")).fetch_attribute { flunk }
+        assert_nil Not.new("id = 1").fetch_attribute { flunk }
+      end
     end
   end
 end

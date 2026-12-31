@@ -6,13 +6,15 @@ require "models/post"
 require "models/comment"
 require "models/category"
 require "models/categorization"
+require "models/tag"
+require "models/tagging"
 
 # Applying a `limit` or `offset` in an association's scope to each owner's own
 # records takes a `LATERAL` subquery, and so is opt-in per association. Both
 # loading strategies are covered here: `includes` picks between them, so they
 # must agree.
 class AssociationScopeLimitTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :posts, :comments
+  fixtures :authors, :author_addresses, :posts, :comments, :categories, :categorizations, :tags, :taggings
 
   # The option is declared on the association, so the shared associations of
   # `Author` are declared again here with it.
@@ -26,6 +28,15 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
     def self.name
       "LimitedAuthor"
+    end
+  end
+
+  class ThroughJoinsAuthor < Author
+    has_many :first_general_posts, -> { order(:id).limit(1) },
+      through: :general_categorizations, source: :post, limits_per_record: true
+
+    def self.name
+      "ThroughJoinsAuthor"
     end
   end
 
@@ -311,6 +322,17 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
+    def test_eager_load_through_a_scope_with_joins_and_limit_returns_per_owner_rows
+      author = ThroughJoinsAuthor.create!(name: "Without categorizations")
+
+      expected = ThroughJoinsAuthor.order(:id).map { |a| [a, a.first_general_posts.to_a] }
+      actual = ThroughJoinsAuthor.eager_load(:first_general_posts).order(:id).map { |a| [a, a.first_general_posts.to_a] }
+
+      assert_equal expected, actual
+      assert_equal [author, []], actual.last
+      assert_equal [posts(:welcome)], actual.first.last
+    end
+
     def test_eager_load_association_with_limit_greater_than_one_returns_per_owner_rows
       klass = Class.new(Author) do
         has_many :limited_posts, -> { order(:id).limit(2) }, class_name: "Post", foreign_key: :author_id,
@@ -499,6 +521,25 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         picked = LimitedAuthor.find(author.id).posts_sorted_by_id_limited.map(&:id)
         assert_equal Comment.where(post_id: picked).ids.sort, author.unordered_comments.map(&:id).sort
       end
+    end
+
+    # The link nests the joins of its scope, and the subquery takes it in whole.
+    def test_eager_load_a_limit_on_a_through_association_whose_link_filters_on_its_own_outer_joins
+      klass = Class.new(Author) do
+        has_many :top_tagging, -> { order(id: :desc).limit(1) }, through: :posts_missing_comments, source: :taggings,
+          limits_per_record: true
+
+        def self.name
+          "OuterJoinLinkAuthor"
+        end
+      end
+
+      expected = klass.order(:id).map { |author| author.top_tagging.map(&:id) }
+      assert_includes expected, []
+      assert_predicate expected.flatten, :any?
+
+      authors = klass.eager_load(:top_tagging).order(:id).to_a
+      assert_equal expected, authors.map { |author| author.top_tagging.map(&:id) }
     end
 
     # The source association picks its records for each record in between, so
@@ -1383,6 +1424,10 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       limits_per_record: true
     has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
       source: :comments, limits_per_record: true
+    has_one :second_comment, -> { order(:id).offset(1) }, through: :first_post,
+      source: :comments, limits_per_record: true
+    has_one :newest_comment, -> { order(id: :desc) }, through: :first_post,
+      source: :comments, limits_per_record: true
     has_many :first_post_comments, through: :first_post, source: :comments
     has_many :singular_posts, class_name: "AssociationScopeLimitSingularTest::SingularPost",
       foreign_key: :author_id
@@ -1610,6 +1655,29 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
           strategy.inspect
       end
     end
+
+    def test_eager_load_with_an_offset_through_a_record_in_between_reads_one_row_for_each_owner
+      posts(:welcome).comments.create!(body: "Third")
+      authors = SingularAuthor.order(:id)
+      assert_equal authors.ids, authors.eager_load(:second_comment).pluck(:id)
+
+      expected = authors.map { |author| [author.id, author.second_comment&.id] }
+      assert_predicate expected.filter_map(&:last), :any?
+      loaded = authors.eager_load(:second_comment).map { |author| [author.id, author.second_comment&.id] }
+      assert_equal expected, loaded
+    end
+
+    def test_eager_load_with_an_order_through_a_record_in_between_reads_one_row_for_each_owner
+      posts(:welcome).comments.create!(body: "Newest")
+      authors = SingularAuthor.order(:id)
+      assert_equal authors.ids, authors.eager_load(:newest_comment).pluck(:id)
+      assert_equal authors.limit(2).ids, authors.eager_load(:newest_comment).limit(2).map(&:id)
+
+      expected = authors.map { |author| [author.id, author.newest_comment&.id] }
+      assert_predicate expected.filter_map(&:last), :any?
+      loaded = authors.eager_load(:newest_comment).map { |author| [author.id, author.newest_comment&.id] }
+      assert_equal expected, loaded
+    end
   end
 
   private
@@ -1631,6 +1699,108 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 
       authors.each_with_index do |author, index|
         assert_equal expected[index], author.public_send(name), name.inspect
+      end
+    end
+end
+
+class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
+  fixtures :posts, :tags, :taggings
+
+  class TypedTag < ActiveRecord::Base
+    self.table_name = "tags"
+
+    has_one :latest_tagging, -> { order(id: :desc) }, class_name: "Tagging", foreign_key: :tag_id,
+      limits_per_record: true
+    has_many :latest_tagged_posts, through: :latest_tagging, source: :taggable, source_type: "Post"
+    has_many :latest_taggings, -> { order(id: :desc).limit(4) }, class_name: "Tagging",
+      foreign_key: :tag_id, limits_per_record: true
+    has_many :latest_taggings_posts, through: :latest_taggings, source: :taggable,
+      source_type: "Post"
+
+    {
+      "Post" => "post",
+      ["Post", "Item"] => "post_or_item"
+    }.each do |types, name|
+      has_one :"latest_#{name}_tagging", -> { where(taggable_type: types).order(id: :desc) },
+        class_name: "Tagging", foreign_key: :tag_id, limits_per_record: true
+      has_many :"latest_#{name}_tagging_posts", through: :"latest_#{name}_tagging",
+        source: :taggable, source_type: "Post"
+      has_many :"latest_#{name}_taggings", -> { where(taggable_type: types).order(id: :desc).limit(2) },
+        class_name: "Tagging", foreign_key: :tag_id, limits_per_record: true
+      has_many :"latest_#{name}_taggings_posts", through: :"latest_#{name}_taggings",
+        source: :taggable, source_type: "Post"
+    end
+
+    has_one :latest_tagging_with_owner, ->(_tag) { order(id: :desc) }, class_name: "Tagging",
+      foreign_key: :tag_id, limits_per_record: true
+    has_many :latest_tagging_with_owner_posts, through: :latest_tagging_with_owner,
+      source: :taggable, source_type: "Post"
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # What the option asks for takes a `LATERAL` subquery or a window function.
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    # The link reads the first of all its records, of the `source_type` or not.
+    def test_a_has_one_link_is_read_before_the_source_type_is_applied
+      expected = TypedTag.order(:id).map do |tag|
+        [tag.latest_tagging].compact.select { |tagging| tagging.taggable_type == "Post" }.map(&:taggable_id)
+      end
+      assert_includes expected, []
+      assert_predicate expected.flatten, :any?
+
+      assert_source_type_applied_last expected, :latest_tagged_posts
+    end
+
+    def test_a_limited_link_is_read_before_the_source_type_is_applied
+      expected = TypedTag.order(:id).map do |tag|
+        tag.latest_taggings.select { |tagging| tagging.taggable_type == "Post" }.map(&:taggable_id).uniq.sort
+      end
+      of_the_type = TypedTag.order(:id).map do |tag|
+        Tagging.where(tag_id: tag.id, taggable_type: "Post").order(id: :desc).limit(4).pluck(:taggable_id).uniq.sort
+      end
+      assert_not_equal of_the_type, expected
+
+      assert_source_type_applied_last expected, :latest_taggings_posts
+    end
+
+    def test_a_link_keeps_its_own_condition_on_the_type_of_the_source
+      first, second, third = posts(:welcome, :thinking, :authorless).map(&:id)
+      TypedTag.where.not(id: create_tag("Post" => first).id).delete_all
+      create_tag({ "Post" => first }, { "Post" => second }, { "Post" => third }, { "Item" => 1 }, { "Other" => 1 })
+
+      assert_source_type_applied_last [[first], [third]], :latest_post_tagging_posts
+      assert_source_type_applied_last [[first], [second, third].sort], :latest_post_taggings_posts
+      assert_source_type_applied_last [[first], []], :latest_post_or_item_tagging_posts
+      assert_source_type_applied_last [[first], [third]], :latest_post_or_item_taggings_posts
+    end
+
+    def test_a_has_one_link_whose_scope_takes_the_owner_is_read_before_the_source_type_is_applied
+      post_id = posts(:welcome).id
+      TypedTag.where.not(id: create_tag("Post" => post_id).id).delete_all
+      create_tag({ "Post" => post_id }, { "Item" => 1 })
+
+      assert_source_type_applied_last [[post_id], []], :latest_tagging_with_owner_posts
+    end
+  end
+
+  private
+    def create_tag(*taggables)
+      TypedTag.create!(name: "typed").tap do |tag|
+        taggables.each do |taggable|
+          type, id = taggable.first
+          Tagging.insert!({ tag_id: tag.id, taggable_type: type, taggable_id: id })
+        end
+      end
+    end
+
+    # A join reads a record once, however many of the link's records lead to it.
+    def assert_source_type_applied_last(expected, name)
+      assert_equal expected, TypedTag.order(:id).map { |tag| tag.public_send(name).map(&:id).uniq.sort }
+      [:preload, :eager_load].each do |strategy|
+        tags = TypedTag.public_send(strategy, name).order(:id).to_a
+        assert_equal expected, tags.map { |tag| tag.public_send(name).map(&:id).uniq.sort }, strategy.inspect
       end
     end
 end
@@ -2164,6 +2334,12 @@ class AssociationScopeLimitCompositeKeyTest < ActiveRecord::TestCase
     has_many :first_book, -> { order(:id).limit(1) }, foreign_key: :author_id,
       class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
     has_many :first_book_chapters, through: :first_book, source: :chapters
+    has_many :last_first_book_chapter, -> { order(id: :desc).limit(1) }, through: :first_book,
+      source: :chapters, limits_per_record: true
+    has_many :last_book, -> { order(id: :desc).limit(1) }, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
+    has_many :first_last_book_chapter, -> { order(:id).limit(1) }, through: :last_book,
+      source: :chapters, limits_per_record: true
 
     has_one :earliest_book, -> { order(:id) }, foreign_key: :author_id,
       class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
@@ -2219,6 +2395,11 @@ class AssociationScopeLimitCompositeKeyTest < ActiveRecord::TestCase
       assert_strategies_agree :earliest_book_chapters, @first_books_chapters
     end
 
+    def test_preload_and_eager_load_agree_with_a_limit_through_a_link_with_a_limit
+      assert_strategies_agree :last_first_book_chapter, [[@author.id, 12]]
+      assert_strategies_agree :first_last_book_chapter, [[@author.id, 21]]
+    end
+
     def test_preload_and_eager_load_agree_through_a_source_with_a_limit
       assert_strategies_agree :first_chapters, @first_chapter_of_each_book
     end
@@ -2230,6 +2411,111 @@ class AssociationScopeLimitCompositeKeyTest < ActiveRecord::TestCase
       [:preload, :eager_load].each do |strategy|
         author = Author.public_send(strategy, name).find(@author.id)
         assert_equal expected, author.public_send(name).map(&:id).sort, strategy.inspect
+      end
+    end
+end
+
+class AssociationScopeLimitThroughLimitedLinkTest < ActiveRecord::TestCase
+  class Comment < ActiveRecord::Base
+    self.table_name = "comments"
+    self.inheritance_column = nil
+
+    has_many :replies, class_name: "AssociationScopeLimitThroughLimitedLinkTest::Comment", foreign_key: :parent_id
+  end
+
+  class Post < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, class_name: "AssociationScopeLimitThroughLimitedLinkTest::Comment"
+  end
+
+  class Author < ActiveRecord::Base
+    self.table_name = "authors"
+
+    with_options class_name: "AssociationScopeLimitThroughLimitedLinkTest::Post", limits_per_record: true do
+      has_many :last_posts, -> { order(id: :desc).limit(2) }
+      has_many :later_posts, -> { order(:id).offset(1) }
+      has_one :last_post, -> { order(id: :desc) }
+      has_one :second_last_post, -> { order(id: :desc).offset(1) }
+      has_many :last_posts_with_owner, ->(_author) { order(id: :desc).limit(2) }
+      has_many :last_posts_by_owner, ->(author) { order(id: :desc).limit(author.name.size) }
+    end
+
+    [:last_posts, :later_posts, :last_post, :second_last_post, :last_posts_with_owner, :last_posts_by_owner].each do |link|
+      has_many :"#{link}_comments", through: link, source: :comments
+      has_many :"#{link}_first_comments", -> { order(:id).limit(3) }, through: link,
+        source: :comments, limits_per_record: true
+      has_many :"#{link}_later_comments", -> { order(:id).offset(1) }, through: link,
+        source: :comments, limits_per_record: true
+      has_many :"#{link}_first_replies", -> { order(:id).limit(3) }, through: :"#{link}_comments",
+        source: :replies, limits_per_record: true
+    end
+  end
+
+  setup do
+    @authors = { "ab" => [2, 2, 2], "c" => [1, 0, 3], "de" => [4], "f" => [] }.map do |name, counts|
+      Author.create!(name: name).tap do |author|
+        counts.each do |count|
+          post = Post.create!(author_id: author.id, title: "A post", body: "A body")
+          comments = Array.new(count) { Comment.create!(post_id: post.id, body: "A comment") }
+          comments.each { |comment| 2.times { comment.replies.create!(post_id: 0, body: "A reply") } }
+        end
+      end
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    def test_a_limit_of_a_link_whose_scope_takes_the_owner
+      assert_reads(:last_posts_with_owner_comments) { |author| comment_ids(author, :last_posts_with_owner) }
+    end
+
+    # A join has no owner to read the limit of.
+    def test_a_limit_that_a_link_reads_off_the_owner
+      assert_reads(:last_posts_by_owner_comments, eager_load: false) { |author| comment_ids(author, :last_posts_by_owner) }
+      assert_reads(:last_posts_by_owner_first_comments, eager_load: false) do |author|
+        comment_ids(author, :last_posts_by_owner).first(3)
+      end
+    end
+
+    [:last_posts, :later_posts, :last_post, :second_last_post, :last_posts_with_owner].each do |link|
+      define_method(:"test_a_limit_through_#{link}_picks_among_the_records_the_link_leads_to") do
+        assert_reads(:"#{link}_first_comments") { |author| comment_ids(author, link).first(3) }
+        assert_reads(:"#{link}_later_comments") { |author| comment_ids(author, link).drop(1) }
+      end
+
+      define_method(:"test_a_limit_further_out_than_#{link}_picks_among_the_records_the_link_leads_to") do
+        assert_reads(:"#{link}_first_replies") do |author|
+          Comment.where(parent_id: comment_ids(author, link)).ids.sort.first(3)
+        end
+      end
+    end
+  end
+
+  private
+    def comment_ids(author, link)
+      Array(author.public_send(link)).flat_map { |post| post.comments.ids }.sort
+    end
+
+    def assert_reads(name, eager_load: true, &block)
+      authors = Author.where(id: @authors).order(:id)
+      expected = authors.map(&block)
+      assert_predicate expected.flatten, :any?
+
+      read = -> relation { relation.map { |author| author.public_send(name).map(&:id).sort } }
+      assert_equal expected, read.(authors), "reader"
+
+      connection = ActiveRecord::Base.lease_connection
+      laterals = [connection.supports_lateral_joins?]
+      laterals |= [false] if connection.supports_window_functions?
+      laterals.each do |lateral|
+        connection.stub(:supports_lateral_joins?, lateral) do
+          assert_equal expected, read.(authors.preload(name)), "preload, lateral: #{lateral}"
+          assert_equal expected, read.(authors.eager_load(name)), "eager_load, lateral: #{lateral}" if eager_load
+        end
       end
     end
 end

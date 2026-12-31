@@ -168,6 +168,11 @@ module ActiveRecord
         relation._select!(-> { aliases.columns })
       end
 
+      # The table of an association of the base class, once the joins are built.
+      def table_for(name)
+        join_root.children.find { |child| child.reflection.name == name }.table
+      end
+
       def each(&block)
         join_root.each(&block)
       end

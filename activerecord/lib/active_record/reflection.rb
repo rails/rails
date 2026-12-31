@@ -367,6 +367,16 @@ module ActiveRecord
       def keep_source_type_condition(scope, table) # :nodoc:
       end
 
+      def source_type_clause(table) # :nodoc:
+        Relation::WhereClause.empty
+      end
+
+      # Merging the scopes leaves one condition on the type, so the `source_type`
+      # cannot be told from the link's own condition afterwards.
+      def without_source_type # :nodoc:
+        self
+      end
+
       def association_scope_cache(klass, routes, connection, &block)
         key = [self, *routes]
         klass.cached_find_by_statement(connection, key, &block)
@@ -503,14 +513,14 @@ module ActiveRecord
 
       # Whether the scope picks the records this reads for each owner of its
       # own, which a chain reading through it reaches no further than.
-      def limits_own_records?(klass = nil)
+      def limits_own_records?(klass = nil, owner: nil)
         return false unless limits_per_record?
         # One that takes the owner reads a different limit for each of them.
-        return false unless scope && scope.arity == 0
+        return false unless scope && (scope.arity == 0 || owner)
 
         # Read after the guards: a polymorphic one has no class to read here.
         klass ||= self.klass
-        scope_for(klass.unscoped).has_limit_or_offset?
+        scope_for(klass.unscoped, owner).has_limit_or_offset?
       end
 
       # Whether the source association picks the records it reads for each
@@ -1697,10 +1707,11 @@ module ActiveRecord
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
                :association_route, :association_route_for_join, :has_one?, to: :@reflection
 
-      def initialize(reflection, previous_reflection)
+      def initialize(reflection, previous_reflection, source_type: true)
         super()
         @reflection = reflection
         @previous_reflection = previous_reflection
+        @source_type = source_type
       end
 
       def join_scopes(table, predicate_builder = nil, klass = self.klass, record = nil) # :nodoc:
@@ -1708,7 +1719,8 @@ module ActiveRecord
         unless @previous_reflection.through_reflection?
           scopes += @previous_reflection.join_scopes(table, predicate_builder, klass, record)
         end
-        scopes << build_scope(table, predicate_builder, klass).instance_exec(record, &source_type_scope)
+        scopes << build_scope(table, predicate_builder, klass).instance_exec(record, &source_type_scope) if @source_type
+        scopes
       end
 
       def constraints
@@ -1747,15 +1759,19 @@ module ActiveRecord
         MSG
       end
 
+      def source_type_clause(table) # :nodoc:
+        build_scope(table).instance_exec(nil, &source_type_scope).where_clause
+      end
+
+      def without_source_type # :nodoc:
+        self.class.new(@reflection, @previous_reflection, source_type: false)
+      end
+
       private
         def source_type_scope
           type = @previous_reflection.foreign_type
           source_type = @previous_reflection.options[:source_type]
           lambda { |object| where(type => source_type) }
-        end
-
-        def source_type_clause(table)
-          build_scope(table).instance_exec(nil, &source_type_scope).where_clause
         end
 
         # Records of a type in the same table are still correctly classed.

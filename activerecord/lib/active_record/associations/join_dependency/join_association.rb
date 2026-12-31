@@ -44,7 +44,8 @@ module ActiveRecord
           # The chain starts with the target table, but we want to end with it here (makes
           # more sense in this context), so we reverse. The index is kept so that a
           # link can look at the one the chain is about to join next.
-          reused_join = reused_constraints = nil
+          reused_join = reused_constraints = nesting_join = nil
+          outer_orders = alias_tracker.orders.dup
 
           (chain.length - 1).downto(0) do |index|
             reflection, table = chain[index]
@@ -56,7 +57,7 @@ module ActiveRecord
               raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
             end
 
-            applies = applied_limits(reflection, index, chain.length)
+            applies = applied_limits(reflection, index, chain.length, scope)
             partition = partition_join(scope, alias_tracker, applies, own: index.zero?)
 
             # The source association picks its records for each record in
@@ -74,12 +75,23 @@ module ActiveRecord
               scope = reflection.join_scope(scope_table, foreign_table, foreign_klass)
             end
 
+            # A link picks its records among all of them, and the join around
+            # the subquery keeps the ones of the `source_type`.
+            source_type = nil
+            if partition && index > 0
+              type_clause = reflection.source_type_clause(table)
+              unless type_clause.empty?
+                scope = reflection.without_source_type.join_scope(scope_table, foreign_table, foreign_klass)
+                source_type = type_clause.ast
+              end
+            end
+
             # A `has_one` reads one of the records its scope orders, which the
             # subquery picks with a `LIMIT` of its own, an `offset` and all. A
             # source reads it for each record in between.
             if partition
               reader = in_between ? self.reflection.source_reflection : reflection
-              scope.limit!(1) if reader.reads_one_record?
+              scope.limit!(1) if reader.has_one?
             end
 
             # A link of the chain reads one record of its owner's, which the
@@ -125,6 +137,9 @@ module ActiveRecord
             scope = scope.except(:select) if partition && scope.selected_columns
             scope.drop_global_optimizer_hints! if partition
 
+            # The query around the subquery cannot read the numbers of the links in it.
+            alias_tracker.orders.replace(outer_orders) if partition && !in_between
+
             if partition == :lateral
               # The chain's links are joined to the owner's table, outside this
               # subquery: take them in, to correlate the whole chain to the owner.
@@ -149,7 +164,7 @@ module ActiveRecord
               joins = [] unless in_between
               joins << join_type.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(ast), table.name),
-                Arel::Nodes::On.new(Arel::Nodes::True.new)
+                Arel::Nodes::On.new(source_type || Arel::Nodes::True.new)
               )
             elsif partition
               # A subquery of its own cannot read the owner's table, so the
@@ -183,7 +198,7 @@ module ActiveRecord
               joins = [] unless in_between
               joins << join_type.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), table.name),
-                Arel::Nodes::On.new(Arel::Nodes::And.new(outside + number_range(number, scope)))
+                Arel::Nodes::On.new(Arel::Nodes::And.new(outside + number_range(number, scope) + [*source_type]))
               )
             else
               # Only the predicates in `others` carry the scope's joins along, so a
@@ -195,7 +210,19 @@ module ActiveRecord
               arel = scope.arel(aliases, tables)
               nodes = arel.constraints.first
 
-              if reused_join
+              constrained_join = nil
+
+              if reused_join && nesting_join
+                # The join to reuse is nested, where its `ON` cannot read the tables
+                # outside, so the predicates it lacks go on the outer one.
+                own_join = reused_join
+                constrained_join = nesting_join
+                on = own_join.right.expr
+                matched = Relation::WhereClause.new(on.is_a?(Arel::Nodes::And) ? on.children : [on])
+                own_constraints = scope.where_clause - matched
+                append_constraints(constrained_join, [own_constraints.ast]) unless own_constraints.empty?
+                reused_join = nil
+              elsif reused_join
                 # The previous link's scope already joined this table, with only the
                 # foreign key pair in its `ON`. Replace it with this link's own join
                 # scope, which also carries its scope, type condition and default scope.
@@ -207,6 +234,9 @@ module ActiveRecord
                 own_join = join_type.new(table, Arel::Nodes::On.new(nodes))
                 joins << own_join
               end
+
+              constrained_join ||= own_join
+              nesting_join = nil
 
               unless others.empty?
                 join_sources = arel.join_sources
@@ -227,16 +257,40 @@ module ActiveRecord
                     reused_join = join_sources[reused_index] = join_type.new(reused_join.left, reused_join.right)
                   end
                 end
-                joins.concat join_sources
 
-                if reused_join && reused_join.equal?(join_sources.last)
-                  # The next link replaces the `ON` clause of the join it claims,
-                  # so the predicates have to be put back there afterwards.
-                  reused_constraints = [others.ast]
+                nested = nest_joins?(join_type, scope, join_sources, outer_tables)
+                if nested && filter_joined_rows?(join_type, scope, alias_tracker)
+                  # Nested joins are slow here, so give each table only the rows that the joins
+                  # after it have a row for. MySQL can return wrong rows for such an `EXISTS`:
+                  # https://bugs.mysql.com/bug.php?id=113718
+                  own_filter, *filters = joined_row_filters(join_sources, others)
+                  append_constraints(constrained_join, [own_filter])
+                  join_sources = join_sources.zip(filters).map do |join, filter|
+                    join_type.new(join.left, Arel::Nodes::On.new(Arel::Nodes::And.new([join.right.expr, filter])))
+                  end
+                  joins.concat join_sources
+                  if reused_join
+                    reused_join, reused_constraints = join_sources[reused_index], [filters[reused_index]]
+                  end
+                elsif nested
+                  # An outer join keeps the rows its `ON` does not match, so filter the
+                  # joined rows instead.
+                  source = Arel::Nodes::JoinSource.new(own_join.left, join_sources)
+                  own_join.left = Arel::Nodes::Grouping.new(source)
+                  append_constraints(constrained_join, [others.ast])
+                  nesting_join = constrained_join if reused_join
                 else
-                  # Otherwise they go on the last of the scope's joins, the only one
-                  # that has every table the scope joins in scope, or on this link's.
-                  append_constraints(join_sources.last || own_join, [others.ast])
+                  joins.concat join_sources
+
+                  if reused_join && reused_join.equal?(join_sources.last)
+                    # The next link replaces the `ON` clause of the join it claims,
+                    # so the predicates have to be put back there afterwards.
+                    reused_constraints = [others.ast]
+                  else
+                    # Otherwise they go on the last of the scope's joins, the only one
+                    # that has every table the scope joins in scope, or on this link's.
+                    append_constraints(join_sources.last || constrained_join, [others.ast])
+                  end
                 end
               end
             end
@@ -310,7 +364,71 @@ module ActiveRecord
           # Whether a join already built reads a table of this name, which the
           # subquery takes in, and so cannot read under that name itself.
           def joins_table?(joins, name)
-            joins.any? { |join| join.left.name == name if join.left.respond_to?(:name) }
+            AliasTracker.unnest_joins(joins).any? { |join| join.left.name == name if join.left.respond_to?(:name) }
+          end
+
+          # Whether the scope's joins have to be nested in the join of its table for
+          # the predicates on their tables to filter it, as an outer join needs, or
+          # for its inner joins to keep the owners without a record.
+          def nest_joins?(join_type, scope, join_sources, outer_tables)
+            return false if join_sources.empty?
+            return false unless join_type == Arel::Nodes::OuterJoin || join_sources.any? { |join| outer_join?(join) }
+
+            # Only the tables nested along are in reach there. The joins built for
+            # associations read no other, but the ones given as is may.
+            names = outer_tables.map(&:name)
+            scope.joins_values.none? { |value| may_reference_tables?(value, names) }
+          end
+
+          # A join given as is may not be tied to the tables before it, or may hold
+          # several joins in one SQL string.
+          def filter_joined_rows?(join_type, scope, alias_tracker)
+            join_type == Arel::Nodes::OuterJoin && alias_tracker.materializes_nested_joins? &&
+              !reflection.limits_per_record? &&
+              scope.joins_values.none? { |value| value.is_a?(String) || value.is_a?(Arel::Nodes::Join) }
+          end
+
+          # The conditions for the association's table and for the table of each join.
+          def joined_row_filters(joins, where_clause)
+            joins.each_index.map { |index| joined_row_exists(joins.drop(index), where_clause) } << where_clause.ast
+          end
+
+          def joined_row_exists(joins, where_clause)
+            first = joins.first
+            if first.is_a?(Arel::Nodes::OuterJoin)
+              # The table to the left of this join is outside the subquery. Put a single
+              # row in its place, for the outer join to keep when nothing matches.
+              subquery = Arel::SelectManager.new(Arel.sql("(SELECT 1) one_row", retryable: true, preparable: true))
+            else
+              # An inner join keeps only the rows that match, so read its table in the
+              # `FROM` clause, with its `ON` conditions in the `WHERE` clause.
+              subquery = Arel::SelectManager.new(first.left).where(first.right.expr)
+              joins = joins.drop(1)
+            end
+            subquery.join_sources.concat(joins)
+            subquery.project(Arel.sql("1", retryable: true, preparable: true)).where(where_clause.ast).exists
+          end
+
+          def outer_join?(join)
+            case join
+            when Arel::Nodes::OuterJoin, Arel::Nodes::FullOuterJoin, Arel::Nodes::RightOuterJoin
+              true
+            when Arel::Nodes::StringJoin
+              /\b(?:LEFT|RIGHT|FULL)\b/i.match?(join.string)
+            end
+          end
+
+          def may_reference_tables?(join, names)
+            case join
+            when Arel::Nodes::StringJoin
+              may_reference_tables?(join.string, names)
+            when String
+              names.any? { |name| Relation::WhereClause.names_table?(join, name) }
+            when Arel::Nodes::Join
+              return true if Arel::Nodes::TableAlias === join.left && Arel::Nodes::Lateral === join.left.relation
+
+              join.right && Relation::WhereClause.new([join.right]).may_reference_tables?(names)
+            end
           end
 
           # Running the scope once per owner takes a `LATERAL` subquery it can
@@ -348,14 +466,17 @@ module ActiveRecord
           # Which records the limit merged in here picks for, if any: the
           # association's own and the chain's last link pick for the owners, and
           # the source for each record in between. One further in reaches neither.
-          def applied_limits(link, index, length)
+          def applied_limits(link, index, length, scope)
             if index.zero?
               if reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
                 :own
               elsif reflection.source_limits_own_records?
                 :source
+              elsif reflection.limits_per_record? && reflection.has_one? && !scope.has_limit_or_offset?
+                # An order picks the one record of the chain it reads for the owner.
+                :own
               end
-            elsif index == length - 1 && link.limits_own_records?
+            elsif index == length - 1 && link.limits_per_record?
               :own
             end
           end
@@ -363,11 +484,13 @@ module ActiveRecord
           # The record a `has_one` link reads, matched by a query of its own:
           # the join around it stands for every record its owner has.
           def match_one_record(scope, reflection, table, foreign_table, foreign_klass)
+            return unless reflection.reads_one_record?
+
             keys = reflection.key_columns
             return if keys.empty?
 
             inner_table = reflection.klass.arel_table.alias("#{table.name}_one")
-            inner = reflection.join_scope(inner_table, foreign_table, foreign_klass)
+            inner = reflection.without_source_type.join_scope(inner_table, foreign_table, foreign_klass)
             return unless picks_one_record?(reflection, inner)
 
             # The owner's table is out of reach where this goes in a subquery
@@ -389,7 +512,7 @@ module ActiveRecord
 
           # A `belongs_to` matches a key, so an order picks nothing there.
           def picks_one_record?(reflection, scope)
-            reflection.limits_per_record? && reflection.reads_one_record? &&
+            reflection.limits_per_record? && reflection.has_one? &&
               !scope.effective_order_values.empty?
           end
 
@@ -418,8 +541,13 @@ module ActiveRecord
 
             match_one_record(scope, reflection, table, owner_table, owner_klass)
 
-            join = joins.find { |node| node.left.equal?(table) }
-            join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
+            if join = joins.find { |node| AliasTracker.unnest_joins([node]).first.left.equal?(table) }
+              join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
+            else
+              # A link with a limit is joined as a subquery, with its scope inside.
+              join = joins.find { |node| node.left.is_a?(Arel::Nodes::TableAlias) && node.left.name == table.name }
+              join.right.expr = Arel::Nodes::And.new(join.right.expr.children - tie + within.to_a)
+            end
             tie
           end
 

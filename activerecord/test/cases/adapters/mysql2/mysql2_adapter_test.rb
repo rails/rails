@@ -222,6 +222,14 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
       @conn.columns_for_distinct("posts.id", ["posts.created_at desc", "", "   "])
   end
 
+  def test_columns_for_distinct_with_direction_in_string_literal
+    sql = "CASE WHEN posts.title = 'it''s a desc b' THEN 0 ELSE 1 END"
+    expected = "#{sql} AS alias_0, posts.id"
+
+    assert_equal expected, @conn.columns_for_distinct("posts.id", ["#{sql} DESC"])
+    assert_equal expected, @conn.columns_for_distinct("posts.id", [Arel.sql(sql).desc])
+  end
+
   def test_columns_for_distinct_with_arel_order
     Arel::Table.engine = nil # should not rely on the global Arel::Table.engine
 

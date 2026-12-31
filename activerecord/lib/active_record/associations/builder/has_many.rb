@@ -18,6 +18,16 @@ module ActiveRecord::Associations::Builder # :nodoc:
       [:destroy, :delete_all, :nullify, :restrict_with_error, :restrict_with_exception, :destroy_async]
     end
 
-    private_class_method :macro, :valid_options, :valid_dependent_options
+    def self.define_callbacks(model, reflection)
+      super
+      add_counter_cache_column(model, reflection) if reflection.options[:as] && reflection.options[:counter_cache]
+    end
+
+    # A polymorphic `belongs_to` doesn't know its owners, so it can't do this.
+    def self.add_counter_cache_column(model, reflection)
+      model._counter_cache_columns = (model._counter_cache_columns | [reflection.counter_cache_column]).freeze
+    end
+
+    private_class_method :macro, :valid_options, :valid_dependent_options, :add_counter_cache_column
   end
 end

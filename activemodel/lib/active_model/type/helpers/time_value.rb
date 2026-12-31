@@ -36,7 +36,9 @@ module ActiveModel
         end
 
         def type_cast_for_schema(value)
-          value.to_fs(:db).inspect
+          formatted = value.to_fs(:db)
+          formatted << "." << sprintf("%06d", value.usec) if value.usec > 0
+          formatted.inspect
         end
 
         def user_input_in_time_zone(value)

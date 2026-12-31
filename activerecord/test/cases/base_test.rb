@@ -810,6 +810,20 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal "changed via []=", post.body
   end
 
+  def test_touch_keeps_a_readonly_attribute_changed_in_place
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = nil
+      attr_readonly :title
+    end
+    topic = model.create!(title: +"Rails")
+    topic.title << "!"
+
+    assert topic.touch
+    assert_equal({ "title" => ["Rails", "Rails!"] }, topic.changes)
+    assert_equal "Rails", topic.reload.title
+  end
+
   def test_readonly_attributes_in_abstract_class_descendant
     assert_equal [ "title" ], ReadonlyTitlePostWithAbstractParent.readonly_attributes
 

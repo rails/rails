@@ -22,6 +22,8 @@ require "models/scoped_counter_cache_topic"
 require "models/scoped_counter_cache_child"
 require "models/cpk"
 require "models/post"
+require "models/tag"
+require "models/tagging"
 require "active_support/core_ext/enumerable"
 require "active_support/testing/ractors_assertions"
 
@@ -29,7 +31,7 @@ class CounterCacheTest < ActiveRecord::TestCase
   include ActiveSupport::Testing::RactorsAssertions
 
   fixtures :topics, :categories, :categorizations, :cars, :dogs, :dog_lovers, :people, :friendships, :subscribers, :subscriptions, :books,
-    :cpk_orders, :cpk_books
+    :cpk_orders, :cpk_books, :posts, :tags, :taggings
 
   class ::SpecialTopic < ::Topic
     has_many :special_replies, foreign_key: "parent_id"
@@ -375,6 +377,43 @@ class CounterCacheTest < ActiveRecord::TestCase
     assert_equal 0, other_car.reload.engines_count
   end
 
+  test "duplicating a record does not copy its counter cache" do
+    topic = topics(:first)
+    assert_equal 1, topic.replies_count
+
+    [true, false].each do |partial_inserts|
+      Topic.with(partial_inserts: partial_inserts) do
+        copy = topic.dup
+        assert_equal 0, copy.replies_count
+        assert_not_predicate copy, :replies_count_changed?
+
+        copy.save!
+        assert_equal 0, copy.reload.replies.size
+
+        copy = topic.dup
+        copy.replies.build(title: "re: first", content: "reply")
+        copy.save!
+        assert_equal 1, copy.reload.replies_count
+
+        copy = topic.dup
+        copy.update!(replies_count: 5)
+        assert_equal 5, copy.reload.replies_count
+      end
+    end
+
+    assert_equal 1, topic.reload.replies_count
+  end
+
+  test "duplicating a record does not copy its polymorphic counter cache" do
+    post = posts(:welcome)
+    assert_equal 1, post.tags_count
+
+    copy = post.dup
+    copy.tags = [tags(:misc)]
+    copy.save!
+    assert_equal 1, copy.reload.tags_count
+  end
+
   test "reset the right counter if two have the same foreign key" do
     michael = people(:michael)
     assert_nothing_raised do
@@ -690,6 +729,22 @@ class CounterCacheTest < ActiveRecord::TestCase
   test "counter_cache_column?" do
     assert Person.counter_cache_column?("cars_count")
     assert_not Car.counter_cache_column?("cars_count")
+  end
+
+  test "counter_cache_column? with a polymorphic association" do
+    assert Post.counter_cache_column?("tags_count")
+    assert_not Tagging.counter_cache_column?("tags_count")
+  end
+
+  test "saving a stale record does not overwrite its polymorphic counter cache" do
+    Post.with(partial_updates: false) do
+      post = Post.create!(title: "Tagged", body: "Body")
+      stale_post = Post.find(post.id)
+      Tagging.create!(taggable: post, tag: Tag.create!(name: "New"))
+
+      stale_post.update!(title: "Updated")
+      assert_equal 1, post.reload.tags_count
+    end
   end
 
   test "partial inserts false preserves explicitly assigned counter cache value" do

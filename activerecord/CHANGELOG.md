@@ -9,6 +9,362 @@
 
     *Vikash Agarwal*
 
+*   Fix the size in the collection cache version with `distinct`.
+
+    The rows were counted before `DISTINCT` merged them unless the relation was
+    loaded, so the version changed once it was loaded. Cache entries of the
+    affected relations are invalidated once.
+
+    ```ruby
+    developers = Developer.joins(:projects).distinct
+
+    # Before
+    developers.cache_version      # => "4-20261230180050660361"
+    developers.load.cache_version # => "3-20261230180050660361"
+
+    # After
+    developers.cache_version      # => "3-20261230180050660361"
+    developers.load.cache_version # => "3-20261230180050660361"
+    ```
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `distinct.sum`, `distinct.average`, and
+    `count`, `maximum` and `minimum` with `group` on relations with `eager_load`,
+    if they only use columns of the model's own table.
+
+    ```ruby
+    Post.eager_load(:comments).group(:author_id).maximum(:id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT MAX(posts.id), posts.author_id FROM posts LEFT OUTER JOIN comments ON ... GROUP BY posts.author_id
+    -- After
+    SELECT MAX(posts.id), posts.author_id FROM posts GROUP BY posts.author_id
+    ```
+
+    *Ryuta Kamizono*
+
+*   Run a single query for `pick` on relations with `eager_load`, if the joins
+    are not needed or the condition or the order refers to the joined tables.
+
+    ```ruby
+    Post.eager_load(:comments).order(:created_at).pick(:title)
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts ORDER BY posts.created_at LIMIT 1
+    SELECT posts.title FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1 ORDER BY posts.created_at
+    -- After
+    SELECT posts.title FROM posts ORDER BY posts.created_at LIMIT 1
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix the size in the collection cache version with `eager_load`.
+
+    The joined rows were counted instead of the records unless the relation was
+    loaded, so the version changed once it was loaded. Cache entries of the
+    affected relations are invalidated once.
+
+    ```ruby
+    developers = Developer.eager_load(:projects)
+
+    # Before
+    developers.cache_version      # => "12-20261230180050660361"
+    developers.load.cache_version # => "11-20261230180050660361"
+
+    # After
+    developers.cache_version      # => "11-20261230180050660361"
+    developers.load.cache_version # => "11-20261230180050660361"
+    ```
+
+    *Ryuta Kamizono*
+
+*   Don't copy counter cache columns in `dup`.
+
+    `dup` doesn't copy the associations, but the copy kept their counters, so
+    its counter was wrong once saved.
+
+    ```ruby
+    topic.replies_count # => 1
+
+    copy = topic.dup
+    copy.save!
+    copy.reload.replies.size
+    # Before: 1
+    # After:  0
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `update_all` and `delete_all` raising `NoMethodError` on MySQL for models
+    with a composite primary key, for example with an `offset`, with `group` and
+    `having`, or with joins and an `order`.
+
+    ```ruby
+    class Order < ActiveRecord::Base
+      self.primary_key = [:shop_id, :id]
+    end
+
+    Order.order(:created_at).offset(10).delete_all
+    # Before: undefined method 'name' for an instance of Array (NoMethodError)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `eager_load` and `left_outer_joins` dropping the records without a match
+    when the association scope joins another table.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :flagged, -> { joins(:user).where(users: { flag: 1 }) }, class_name: "Comment"
+    end
+
+    Post.eager_load(:flagged)
+    # Before: the posts without a flagged comment were missing
+    # After: every post, with `flagged` empty for those posts, as with `preload`
+    ```
+
+    Use `joins` to load only the records that have a match. If a SQL string or an
+    Arel node joins the scope to a table outside of it, such as the one of the
+    owner, the records without a match are still dropped.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `IN` subqueries on relations with
+    `eager_load`.
+
+    ```ruby
+    Comment.where(post_id: Post.eager_load(:author).where(published: true))
+    ```
+
+    ```sql
+    -- Before
+    SELECT comments.* FROM comments WHERE comments.post_id IN (
+      SELECT posts.id FROM posts LEFT OUTER JOIN authors ON ... WHERE posts.published = TRUE
+    )
+    -- After
+    SELECT comments.* FROM comments WHERE comments.post_id IN (
+      SELECT posts.id FROM posts WHERE posts.published = TRUE
+    )
+    ```
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `update_all` and `delete_all` on relations
+    with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).where(author_id: 1).delete_all
+    ```
+
+    ```sql
+    -- Before
+    DELETE FROM posts WHERE posts.id IN (
+      SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.author_id = 1
+    )
+    -- After
+    DELETE FROM posts WHERE posts.author_id = 1
+    ```
+
+    `update_all` keeps the joins if the updates have SQL, as it can refer to the
+    joined tables.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `maximum` and `minimum` on relations with
+    `eager_load` or `includes`.
+
+    ```ruby
+    Post.eager_load(:comments).maximum(:id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT MAX(posts.id) FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT MAX(posts.id) FROM posts
+    ```
+
+    *Ryuta Kamizono*
+
+*   Find a record by its primary key in one query on relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).find(1)
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts WHERE posts.id = 1 LIMIT 1
+    SELECT posts.*, comments.* FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1 AND posts.id = 1
+    -- After
+    SELECT posts.*, comments.* FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1
+    ```
+
+    *Ryuta Kamizono*
+
+*   Read the ids of each batch in one query in `in_batches` on relations with
+    `eager_load` or `includes`, and leave unreferenced joins out of it.
+
+    ```ruby
+    Post.includes(:comments).where(published: true).in_batches { |posts| ... }
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts WHERE posts.published = TRUE ORDER BY posts.id LIMIT 1000
+    SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... WHERE ... AND posts.id IN (...) ORDER BY posts.id
+    -- After
+    SELECT posts.id FROM posts WHERE posts.published = TRUE ORDER BY posts.id LIMIT 1000
+    ```
+
+    This also fixes `in_batches` with a `limit`, which counted the joined rows. It
+    could stop before the limit, or raise an error for a negative `LIMIT`.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `count`, `size`, `many?` and `one?` on
+    relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).count
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(DISTINCT posts.id) FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT COUNT(*) FROM posts
+    ```
+
+    With a `limit`, this takes one query instead of two.
+
+    *Ryuta Kamizono*
+
+*   Keep the fractional seconds of `datetime` and `time` defaults in `schema.rb`.
+
+    A default of `"9999-12-31 23:59:59.999999"` was dumped as
+    `"9999-12-31 23:59:59"`, so databases created from the schema had a
+    different default.
+
+    *Mansur Akhmadi*
+
+*   Leave unreferenced joins out of `distinct.pluck` on relations with
+    `eager_load`, if only columns of the model's own table are plucked.
+
+    ```ruby
+    Post.eager_load(:comments).distinct.pluck(:author_id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT DISTINCT posts.author_id FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT DISTINCT posts.author_id FROM posts
+    ```
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `ids` on relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).order(:title).limit(20).ids
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... GROUP BY posts.id ORDER BY posts.title LIMIT 20
+    -- After
+    SELECT posts.id FROM posts ORDER BY posts.title LIMIT 20
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `eager_load` and `left_outer_joins` returning wrong records on MySQL if
+    the scope of the association has a subquery as a condition.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :flagged_posts, -> {
+        where(id: Comment.where(flagged: true).select(:post_id))
+      }, class_name: "Post"
+    end
+
+    Author.eager_load(:flagged_posts)
+    # Before: could also load posts whose comments are not flagged
+    # After:  loads only the posts with a flagged comment, like `preload`
+    ```
+
+    This works around a bug in MySQL, which can lose the conditions of a
+    subquery in the `ON` clause of an outer join. An `IN` subquery there now
+    gets the optimizer hint `NO_SEMIJOIN()`. `where.associated` with a block
+    uses `EXISTS`, which would get slow without an index, so add
+    `optimizer_hints("NO_SEMIJOIN()")` in the block if you need it there.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `exists?`, `any?` and `empty?` on relations
+    with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).limit(20).offset(20).any?
+    ```
+
+    ```sql
+    -- Before
+    SELECT DISTINCT posts.id FROM posts LEFT OUTER JOIN comments ON ... LIMIT 1 OFFSET 20
+    -- After
+    SELECT posts.id FROM posts LIMIT 1 OFFSET 20
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `merge`, `rewhere`, and `unscope(where:)` not recognizing the column of a
+    `where.not` condition with a range such as `1..2`, or with an array that
+    contains `nil` or a range.
+
+    ```ruby
+    Post.where.not(id: 1..2).rewhere(id: 1)
+    # Before: WHERE NOT (id BETWEEN 1 AND 2) AND id = 1
+    # After:  WHERE id = 1
+
+    Post.where(id: 1).merge(Post.where.not(id: [1, nil]))
+    # Before: WHERE id = 1 AND NOT (id = 1 OR id IS NULL)
+    # After:  WHERE NOT (id = 1 OR id IS NULL)
+    ```
+
+    This is already how `where.not(id: 1)` and `where.not(id: [1, 2])` behave.
+
+    *Naman Singh*
+
+*   Fix `exists?`, `any?` and `empty?` with an `offset` and an eager loaded
+    collection.
+
+    The offset was applied to the joined rows, so a page after the last record
+    could look like it had records:
+
+    ```ruby
+    # There are 2 posts with 3 comments each.
+    Post.eager_load(:comments).limit(2).offset(2).any? # => false (was true)
+    ```
+
+    *Tejas*
+
+*   Dump only the current environment's databases in `bin/rails db:prepare`.
+
+    In development, `db:prepare` also dumped the test database, overwriting the
+    development dump when both use the same schema file. It still creates and
+    migrates the test database, but no longer dumps it.
+
+    To update a schema file used only by the test environment, run
+    `RAILS_ENV=test bin/rails db:migrate`.
+
+    *Yasuo Honda*
+
 *   Fix loading a `has_many :through` when the scope of an association it goes
     through joins the table of its source, and has a condition on that table.
 

@@ -375,6 +375,33 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_equal [5, nil], [{ dollars: 5 }].pick(:dollars, :cents)
   end
 
+  def test_pick_consumes_only_first_element_from_streaming_enumerable
+    stream = Class.new do
+      include Enumerable
+
+      def initialize(items)
+        @items = items.dup
+      end
+
+      def each
+        while (item = @items.shift)
+          yield item
+        end
+      end
+    end
+
+    rows = stream.new([{ id: 1, name: "Ada" }, { id: 2, name: "Bob" }, { id: 3, name: "Eve" }])
+    assert_equal [1, "Ada"], rows.pick(:id, :name)
+    assert_equal "Bob", rows.pick(:name)
+    assert_equal [{ id: 3, name: "Eve" }], rows.to_a
+    assert_nil rows.pick(:id, :name)
+  end
+
+  def test_pick_returns_nil_when_first_element_is_nil_or_false
+    assert_nil [nil, { name: "Ada" }].pick(:name)
+    assert_nil [false, { name: "Ada" }].pick(:name)
+  end
+
   def test_compact_blank
     values = GenericEnumerable.new([1, "", nil, 2, " ", [], {}, false, true])
 

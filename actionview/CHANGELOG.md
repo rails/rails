@@ -1,3 +1,14 @@
+*   Treat `customelementregistry`, `disablepictureinpicture`,
+    `disableremoteplayback`, `switch` and `webkitdirectory` as boolean
+    attributes in the tag helpers.
+
+    `tag.input(type: "file", webkitdirectory: false)` used to render
+    `webkitdirectory="false"`, which turns the attribute on. `false` and `nil`
+    now omit these attributes, and `true` renders `webkitdirectory="webkitdirectory"`,
+    like the other boolean attributes.
+
+    *Marco Roth*
+
 *   Fix memory growing with every `render inline:`.
 
     Each inline template compiled a method with a new name, and Ruby never

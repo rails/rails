@@ -121,11 +121,33 @@ module ActiveRecord
 
       # False if in doubt, such as for a subquery or an SQL string.
       def references_only?(table)
-        predicates.all? do |node|
-          node.eql?("") || operands(node).all? do |operand|
-            operand.is_a?(Arel::Attributes::Attribute) ? operand.relation == table : plain_value?(operand)
+        predicates.all? { |node| predicate_references_only?(node, table) }
+      end
+
+      # The conditions for which `references_only?` is true, also out of an `AND`
+      # with others.
+      def only_on(table)
+        WhereClause.new(conjuncts(predicates).select { |node| predicate_references_only?(node, table) })
+      end
+
+      # A subquery is not looked into, so it counts as one that may.
+      def may_reference_tables?(names)
+        predicates.any? do |node|
+          operands(node).any? do |operand|
+            case operand
+            when Arel::Attributes::Attribute
+              names.include?(operand.relation.name)
+            when String
+              names.any? { |name| WhereClause.names_table?(operand, name) }
+            else
+              !plain_value?(operand)
+            end
           end
         end
+      end
+
+      def self.names_table?(sql, name)
+        /(?<!\w)#{Regexp.escape(name.split(".").last)}\W?\s*\./i.match?(sql)
       end
 
       # Splits into the predicates only on `table` and the others, such as the
@@ -146,6 +168,11 @@ module ActiveRecord
         WhereClause.new(replace_tables_in(predicates, tables))
       end
 
+      # The same for the nodes of another clause, such as the order.
+      def self.replace_tables(nodes, tables)
+        EMPTY.send(:replace_tables_in, nodes, tables)
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }
@@ -156,6 +183,16 @@ module ActiveRecord
         attr_reader :predicates
 
       private
+        def conjuncts(nodes)
+          nodes.flat_map { |node| node.is_a?(Arel::Nodes::And) ? conjuncts(node.children) : [node] }
+        end
+
+        def predicate_references_only?(node, table)
+          node.eql?("") || operands(node).all? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) ? operand.relation == table : plain_value?(operand)
+          end
+        end
+
         def predicate_references_other_table?(node, table, outer_tables)
           return false if node.eql?("")
           return true unless Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
@@ -265,7 +302,7 @@ module ActiveRecord
         end
 
         def equality_node?(node)
-          !node.is_a?(String) && node.equality?
+          !node.is_a?(String) && node.respond_to?(:equality?) && node.equality?
         end
 
         def invert_predicate(node)

@@ -63,7 +63,8 @@ module ActiveRecord
 
           def discard_pool(pool) # :nodoc:
             @mutex.synchronize do
-              @pools.each do |frequency, refs|
+              # A fork during @pools.each would leave the child unable to add keys to @pools.
+              @pools.dup.each do |frequency, refs|
                 refs.reject! do |ref|
                   ref.__getobj__ == pool
                 rescue WeakRef::RefError
@@ -126,7 +127,7 @@ module ActiveRecord
             def wait_for_due_pools
               loop do
                 timeout = @mutex.synchronize do
-                  @pools.each do |frequency, refs|
+                  @pools.dup.each do |frequency, refs|
                     refs.select! do |pool|
                       pool.weakref_alive? && !pool.discarded?
                     rescue WeakRef::RefError

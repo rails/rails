@@ -687,7 +687,7 @@ module ActionController # :nodoc:
         ActiveSupport::Notifications.instrument event,
           request: request,
           controller: self.class.name,
-          action: action_name,
+          action: (action_name if defined?(action_name)),
           sec_fetch_site: sec_fetch_site_value,
           message: message
       end

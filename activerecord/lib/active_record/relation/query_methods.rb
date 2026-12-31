@@ -234,6 +234,7 @@ module ActiveRecord
           if block
             scope = Relation.create(reflection.klass)
             relation = relation.merge(scope.instance_exec(&block) || scope)
+            relation.drop_global_optimizer_hints!
           end
 
           arel = relation.arel
@@ -245,6 +246,7 @@ module ActiveRecord
           subquery.join_sources.concat(join_sources)
           subquery.where(join.right.expr)
           arel.constraints.each { |constraint| subquery.where(constraint) }
+          subquery.optimizer_hints(*relation.optimizer_hints_values)
 
           subquery
         end

@@ -1327,7 +1327,6 @@ module ApplicationTests
 
       app_file "test/system/reset_session_before_rollback_test.rb", <<-RUBY
         require "application_system_test_case"
-        require "selenium/webdriver"
 
         class ResetSessionBeforeRollbackTest < ApplicationSystemTestCase
           def teardown_fixtures
@@ -1358,7 +1357,6 @@ module ApplicationTests
 
       app_file "test/system/reset_sessions_on_failed_system_test_screenshot_test.rb", <<~RUBY
         require "application_system_test_case"
-        require "selenium/webdriver"
 
         class ResetSessionsOnFailedSystemTestScreenshotTest < ApplicationSystemTestCase
           ActionDispatch::SystemTestCase.class_eval do
@@ -1386,7 +1384,6 @@ module ApplicationTests
 
       app_file "test/system/failed_system_test_screenshot_should_be_taken_before_other_teardown_test.rb", <<~RUBY
         require "application_system_test_case"
-        require "selenium/webdriver"
 
         class FailedSystemTestScreenshotShouldBeTakenBeforeOtherTeardownTest < ApplicationSystemTestCase
           ActionDispatch::SystemTestCase.class_eval do
@@ -1449,7 +1446,6 @@ module ApplicationTests
 
       app_file "test/system/dummy_test.rb", <<-RUBY
         require "application_system_test_case"
-        require "selenium/webdriver"
 
         class DummyTest < ApplicationSystemTestCase
           test "something" do
@@ -1579,7 +1575,7 @@ module ApplicationTests
           require "test_helper"
 
           class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
-            driven_by :selenium, using: :headless_chrome, screen_size: [ 1400, 1400 ]
+            driven_by :rack_test
           end
         RUBY
       end

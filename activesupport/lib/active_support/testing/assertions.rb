@@ -399,6 +399,8 @@ module ActiveSupport
         def _callable_to_source_string(callable)
           if defined?(RubyVM::InstructionSequence) && callable.is_a?(Proc)
             iseq = RubyVM::InstructionSequence.of(callable)
+            return callable unless iseq
+
             source =
               if iseq.script_lines
                 iseq.script_lines.join("\n")

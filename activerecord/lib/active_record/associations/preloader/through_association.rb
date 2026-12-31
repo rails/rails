@@ -34,8 +34,6 @@ module ActiveRecord
                 (source_records_by_owner[owner] || []).dup
               else
                 through_records = filter_by_source_type(through_records_by_owner[owner] || [])
-                through_records = through_records.uniq if through_scope_repeats_records?
-
                 through_records.flat_map { |record| source_records_by_owner[record] }
               end
 
@@ -85,6 +83,15 @@ module ActiveRecord
           def records_in_query_order
             @records_in_query_order ||= source_preloaders.flat_map do |loader|
               loader.is_a?(ThroughAssociation) ? loader.records_in_query_order : loader.preloaded_records
+            end
+          end
+
+          def picked_link_records
+            if through_reflection.through_reflection?
+              records = through_preloaders.map { |loader| loader.picked_link_records }
+              records.flatten.uniq(&:__id__) if records.all?
+            elsif limits_records_in_between?
+              middle_records
             end
           end
 
@@ -153,7 +160,7 @@ module ActiveRecord
                 if limits_by_middle_records?
                   loaders.each(&:limits_per_record!)
                 else
-                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
+                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners, picked_link_records) }
                 end
               elsif !reflection.source_limits_own_records?
                 # These keys are the records in between, not the owners here, so
@@ -219,16 +226,26 @@ module ActiveRecord
             # owners of those, which this chain cannot reach back to.
             return false if through_reflection.through_reflection?
 
-            through_reflection.limits_own_records? ||
-              (through_reflection.limits_per_record? && through_reflection.reads_one_record?)
+            return false unless through_reflection.limits_per_record?
+
+            # A scope that takes the owner is loaded for each of them.
+            through_reflection.reads_one_record? || through_reflection.scope&.arity&.nonzero? ||
+              through_reflection.limits_own_records?
           end
 
-          # With joins in the scope, the through query joins the source without eager
-          # loading it, and returns a record once for each of its source records.
-          # A nested through association can repeat a record by itself, so leave it.
-          def through_scope_repeats_records?
-            through_scope_filters_source? && !through_reflection.through_reflection? &&
-              !(reflection_scope.joins_values.empty? && reflection_scope.left_outer_joins_values.empty?)
+          # Whether the query that loads the records in between picks them: a
+          # limit does, and so does the order of a `has_one`, which a scope that
+          # takes an argument is assumed to have.
+          def picks_records_in_between?
+            return false if through_scope_filters_source? || !limits_records_in_between?
+            return true if through_reflection.limits_own_records?
+
+            link_scope = through_reflection.klass_join_scope(through_reflection.klass.arel_table)
+            if link = through_reflection.scope
+              return true unless link.arity == 0
+              link_scope = through_reflection.scope_for(link_scope)
+            end
+            !link_scope.effective_order_values.empty?
           end
 
           def through_reflection
@@ -292,7 +309,9 @@ module ActiveRecord
               scope.annotate!(*annotations)
             end
 
-            if options[:source_type]
+            # A link that picks its records picks them among all of them, and
+            # the ones of the `source_type` are kept once they are loaded.
+            if options[:source_type] && !picks_records_in_between?
               scope.where! reflection.foreign_type => options[:source_type]
             end
 
@@ -324,17 +343,47 @@ module ActiveRecord
               end
 
               if left_outer_joins = values[:left_outer_joins]
+                # Eager loading only shares the join of the source with inner joins,
+                # and a record in between without a source has none to load.
+                scope.joins!(source => {})
                 scope.left_outer_joins!(source => left_outer_joins)
               end
+
+              # A reference to a table that is joined already doesn't eager load it.
+              scope.eager_load!(source) if joins || left_outer_joins
 
               # Both are kept so that `effective_order_values` picks one as for the source.
               if scope.eager_loading?
                 scope.order_values = reflection_scope.order_values
                 scope.fallback_order_values = reflection_scope.fallback_order_values
               end
+
+              read_aliased_source(scope, source_type_reflection || source_reflection)
             end
 
             cascade_strict_loading(scope)
+          end
+
+          # The query of the records in between has the joins of their own scope
+          # too. If one of those takes the name of the source table, the source is
+          # joined under an alias, so read our conditions and order from there.
+          def read_aliased_source(scope, source)
+            through_klass = through_reflection.klass
+            through_query = through_klass.scope_for_association
+              .merge!(self.class.reflection_scope_for(through_reflection, through_klass, owners.first))
+            return unless through_query.joins_tables?
+
+            table = through_query.merge!(scope).eager_loaded_table(source.name)
+            return if table.name == klass.table_name
+
+            # The name of the source table is that of the other join, which alone
+            # doesn't make the query eager load the source.
+            scope.references!(table.name)
+
+            tables = { klass.table_name => table }
+            scope.where_clause = scope.where_clause.replace_tables(tables)
+            scope.order_values = Relation::WhereClause.replace_tables(reflection_scope.order_values, tables)
+            scope.fallback_order_values = Relation::WhereClause.replace_tables(reflection_scope.fallback_order_values, tables)
           end
       end
     end

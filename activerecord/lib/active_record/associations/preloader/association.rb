@@ -496,9 +496,10 @@ module ActiveRecord
           # between cannot be read back as the owners' own.
           attr_accessor :pairs
 
-          def initialize(reflection, owners)
+          def initialize(reflection, owners, picked_link_records = nil)
             @reflection = reflection
             @owners = owners
+            @picked_link_records = picked_link_records
             @model = owners.first.class
             @pairs = nil
           end
@@ -570,8 +571,11 @@ module ActiveRecord
               foreign_klass = chain[index + 1]&.klass || model
 
               tie = link.join_correlation(tables[index], foreign_table, foreign_klass)
-              scope = link.join_scope(tables[index], foreign_table, foreign_klass)
-              scope.where_clause -= Relation::WhereClause.new(tie)
+              scope = picked_link_scope(tables[index]) if index == chain.length - 1
+              unless scope
+                scope = link.join_scope(tables[index], foreign_table, foreign_klass)
+                scope.where_clause -= Relation::WhereClause.new(tie)
+              end
               ties << tie
               scopes << scope
             end
@@ -600,6 +604,17 @@ module ActiveRecord
           end
 
           private
+            # The records were loaded with the scope of the last link already.
+            def picked_link_scope(table)
+              link = chain.last
+              keys = link.key_columns
+              return if @picked_link_records.nil? || keys.empty?
+
+              ids = @picked_link_records.map { |record| keys.map { |key| record.read_attr(key) } }.uniq
+              keys, ids = keys.first, ids.flatten(1) if keys.one?
+              link.build_scope(table).where(keys => ids)
+            end
+
             # Joins given as SQL or Arel nodes, which keep the names written there.
             def written_joins(relation)
               relation.joins_values.filter_map do |join|
@@ -789,8 +804,8 @@ module ActiveRecord
 
         # A through association's limit picks its owners' records, not the keys
         # of this query: correlate it to those owners, through the chain's links.
-        def correlate_to_owners!(reflection, owners)
-          @owner_chain = OwnerChain.new(reflection, owners)
+        def correlate_to_owners!(reflection, owners, picked_link_records = nil)
+          @owner_chain = OwnerChain.new(reflection, owners, picked_link_records)
           @limits_per_record = true
 
           # They came back under the owners' limit, which is not what this

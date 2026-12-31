@@ -238,6 +238,10 @@ module ActiveRecord
       if distinct_on_values.any?
         distinct_on_aggregation.calculate(operation, column_name)
       elsif has_include?(column_name)
+        if operation == "count" && own = records_to_count_without_joins(column_name)
+          return own.calculate(operation, :all)
+        end
+
         relation = apply_join_dependency
 
         if operation == "count"
@@ -250,6 +254,14 @@ module ActiveRecord
             relation.order_values = []
             relation.fallback_order_values = []
           end
+
+          if relation.distinct_value
+            columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
+            relation = aggregate_without_removable_joins(relation, columns) || relation
+          end
+        elsif operation == "minimum" || operation == "maximum" || distinct_value
+          relation.order_values = relation.fallback_order_values = [] if group_values.empty?
+          relation = aggregate_without_removable_joins(relation, [column_name]) || relation
         end
 
         relation.calculate(operation, column_name)
@@ -333,6 +345,7 @@ module ActiveRecord
         # meant to pick records first.
         eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
         relation = apply_join_dependency(eager_loading: eager_loading)
+        relation = relation.distinct_without_removable_joins(column_names) || relation if distinct_value
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
@@ -389,7 +402,7 @@ module ActiveRecord
         return distinct_on_aggregation.pick(*column_names)
       end
 
-      limit(1).pluck(*column_names).then(&:first)
+      (first_row_with_includes(column_names) || limit(1)).pluck(*column_names).then(&:first)
     end
 
     # Same as #pick, but performs the query asynchronously and returns an
@@ -406,7 +419,9 @@ module ActiveRecord
     #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
-        return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
+        relation = apply_join_dependency(eager_loading: false)
+        own = relation.without_removable_joins if distinct_on_values.empty?
+        return (own || relation.group!(*primary_key)).pluck(*primary_key)
       end
 
       pluck(*primary_key)
@@ -459,6 +474,51 @@ module ActiveRecord
 
       def all_attributes?(column_names)
         (column_names.map(&:to_s) - model.attribute_names - model.attribute_aliases.keys).empty?
+      end
+
+      def records_to_count_without_joins(column_name)
+        return unless primary_key
+
+        counts_records =
+          if column_name.nil? || column_name == :all
+            distinct_value ? select_values.empty? : !distinct_select?(select_for_count(references: false))
+          else
+            column_name.to_s == primary_key
+          end
+
+        if counts_records
+          # An order on a joined table doesn't change how many records there are.
+          relation = apply_join_dependency(eager_loading: false).without_removable_joins(:own)
+          relation.select_values = [] if relation
+          relation
+        end
+      end
+
+      # The first joined row belongs to the first record, so there is no need to
+      # look for that record before reading the row.
+      def first_row_with_includes(column_names)
+        return unless has_include?(column_names.first) && group_values.empty? && distinct_on_values.empty?
+
+        columns = arel_columns(column_names, references: false)
+        return unless columns.all?(Arel::Attributes::Attribute)
+
+        relation = apply_join_dependency(eager_loading: false).limit!(1)
+
+        if own = relation.without_removable_joins
+          # Limiting the records before joining them is faster if the joins are needed.
+          own if columns.all? { |column| column.relation == table }
+        elsif !offset_value && !distinct_value
+          relation
+        end
+      end
+
+      # The rows of a record are all in the same group if the groups are of the
+      # relation's own columns.
+      def aggregate_without_removable_joins(relation, column_names)
+        groups = relation.group_values
+        relation = relation.except(:group).distinct_without_removable_joins(column_names + groups)
+        relation.group_values = groups if relation
+        relation
       end
 
       def has_include?(column_name)

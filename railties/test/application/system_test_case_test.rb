@@ -49,11 +49,16 @@ class SystemTestCaseTest < ActiveSupport::TestCase
     RUBY
 
     app("test")
-    system_test = ActionDispatch::SystemTestCase.new("my_test")
+    rack_test_case = Class.new(ActionDispatch::SystemTestCase) do
+      driven_by :rack_test
+    end
+    system_test = rack_test_case.new("my_test")
     previous_app_host = ::Capybara.app_host
     ::Capybara.app_host = "https://my_test_example.com"
 
-    assert_equal("https://my_test_example.com/foo", system_test.test_foo_url)
+    ::Capybara.current_session.stub(:server_url, "http://127.0.0.1:3000") do
+      assert_equal("https://my_test_example.com/foo", system_test.test_foo_url)
+    end
   ensure
     ::Capybara.app_host = previous_app_host
   end

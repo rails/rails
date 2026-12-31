@@ -740,10 +740,15 @@ module ActiveRecord
       # See https://dev.mysql.com/doc/refman/en/group-by-handling.html
       def columns_for_distinct(columns, orders) # :nodoc:
         order_columns = orders.compact_blank.map { |s|
-          # Convert Arel node to string
-          s = visitor.compile(s) unless s.is_a?(String)
-          # Remove any ASC/DESC modifiers
-          s.gsub(/\s+(?:ASC|DESC)\b/i, "")
+          case s
+          when Arel::Nodes::Ascending, Arel::Nodes::Descending
+            visitor.compile(s.expr)
+          else
+            # Convert Arel node to string
+            s = visitor.compile(s) unless s.is_a?(String)
+            # Remove any ASC/DESC modifiers, but not in a string literal
+            s.gsub(/('(?:[^'\\]|\\.)*')|\s+(?:ASC|DESC)\b/im) { $1 }
+          end
         }.compact_blank.map.with_index { |column, i| "#{column} AS alias_#{i}" }
 
         (order_columns << super).join(", ")
