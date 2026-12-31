@@ -57,7 +57,9 @@ class DescendantsTrackerTest < ActiveSupport::TestCase
     # collected, effectively working around the problem.
     Thread.new do
       child_klass = Class.new(Parent)
-      assert_equal_sets [Child1, Grandchild1, Grandchild2, Child2, child_klass], Parent.descendants
+      # Parent.descendants would call a method on child_klass, and YJIT keeps a
+      # class alive once it has compiled code for it.
+      assert_equal_sets [Child1, Child2, child_klass], Parent.subclasses
     end.join
 
     # Calling `GC.start` 4 times should trigger a full GC run
