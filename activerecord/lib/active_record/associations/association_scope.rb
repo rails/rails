@@ -73,24 +73,16 @@ module ActiveRecord
         def next_chain_scope(scope, reflection, next_reflection)
           table = reflection.aliased_table
           foreign_table = next_reflection.aliased_table
+          constraints = reflection.join_correlation(table, foreign_table, next_reflection.klass, scope.predicate_builder)
 
-          predicate_builder = scope.predicate_builder
-          route = reflection.association_route
-          constraints = route.each_match.map do |origin_column, destination_column|
-            destination_attribute = predicate_builder.predicate_attribute(table[destination_column])
-            origin_attribute = predicate_builder.predicate_attribute(foreign_table[origin_column])
-
-            destination_attribute.eq(origin_attribute)
-          end.inject(&:and)
-
-          route.destination_fixed_values.each do |column, value|
-            scope = apply_scope(scope, table, column, value)
+          reflection.association_route.destination_fixed_values.each do |column, value|
+            apply_scope(scope, table, column, value)
           end
 
-          scope.joins!(join(foreign_table, constraints))
+          scope.joins!(join(foreign_table, constraints.inject(&:and)))
         end
 
-        class ReflectionProxy < SimpleDelegator # :nodoc:
+        class ReflectionProxy < ActiveSupport::Delegation::DelegateClass(Reflection::MacroReflection) # :nodoc:
           attr_reader :aliased_table
 
           def initialize(reflection, aliased_table, route)
@@ -129,15 +121,15 @@ module ActiveRecord
           scope, key_clause = last_chain_scope(scope, chain.last, owner)
 
           chain.each_cons(2) do |reflection, next_reflection|
-            scope = next_chain_scope(scope, reflection, next_reflection)
+            next_chain_scope(scope, reflection, next_reflection)
           end
 
           # A link reads some of its owner's records, which the join of the
           # chain cannot say: a subquery matches the ones it reads.
-          chain.drop(1).each { |link| scope = match_one_record(scope, link, owner) }
+          chain.drop(1).each { |link| match_one_record(scope, link, owner) }
           if chain.length > 1
-            scope = match_limited_records(scope, chain.last, owner)
-            scope = match_source_records(scope, chain.first, chain[1], owner)
+            match_limited_records(scope, chain.last, owner)
+            match_source_records(scope, chain.first, chain[1], owner)
           end
 
           fixed_clause = scope.where_clause - where_clause - key_clause
@@ -235,13 +227,23 @@ module ActiveRecord
           "#{outer.name.tr(".", "_")}_#{picked}"
         end
 
+        # The aliases for a query whose joins take an alias for the tables in `names`.
+        def aliases_without(names)
+          names.each_with_object(Hash.new(0)) { |name, counts| counts[name] = 1 }
+        end
+
+        # The query for the keys of the records that a subquery picks.
+        def select_keys(inner, keys, table)
+          inner.reselect(keys.map { |key| table[key] }).drop_global_optimizer_hints!
+        end
+
         # The record the link reads, read by a query of its own: the join around
         # it stands for every record the owner has.
         def match_one_record(scope, reflection, owner)
-          return scope unless reflection.limits_per_record? && reflection.reads_one_record?
+          return unless reflection.limits_per_record? && reflection.reads_one_record?
 
           keys = reflection.key_columns
-          return scope if keys.empty?
+          return if keys.empty?
 
           # The keys the record is read by are taken off the row of the join,
           # which the owner is matched by already.
@@ -254,83 +256,64 @@ module ActiveRecord
             inner.where!(table[destination_column].eq(outer[destination_column]))
           end
           route.destination_fixed_values.each do |column, value|
-            inner = apply_scope(inner, table, column, value, create_default: false)
+            apply_scope(inner, table, column, value, create_default: false)
           end
 
           inner = apply_link_scope(inner, reflection, table, owner)
 
           # An order picks the record; without one the link reads whichever
           # record the join reaches, which the join says already.
-          return scope if inner.effective_order_values.empty?
+          return if inner.effective_order_values.empty?
 
           # MySQL takes no `LIMIT` in an `IN` subquery, where one row is read:
           # the key is matched to it as the one value it is.
-          inner = inner.reselect(keys.map { |key| table[key] }).limit(1)
-          inner.drop_global_optimizer_hints!
+          inner = select_keys(inner, keys, table).limit(1)
           # Keep the scope's joins from hiding the outer table.
-          aliases = Hash.new(0).merge!(outer.name => 1)
-          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(inner.arel(aliases).ast)))
+          arel = inner.arel(aliases_without([outer.name]))
+          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(arel.ast)))
         end
 
         # The records the chain's last link reads for the owner, read by a
         # query of its own: the join around it stands for every record it has.
         def match_limited_records(scope, reflection, owner)
-          return scope unless reflection.limits_own_records?(owner: owner)
+          return unless reflection.limits_own_records?(owner: owner)
 
           keys = reflection.key_columns
-          return scope if keys.empty?
+          return if keys.empty?
 
           # The owner is one record here, so the keys it is read by are values
           # the query takes rather than a row it is correlated to. Nothing
           # outside is read in it, so it reads its table unaliased, the way
           # SQL of the scope's own names it.
-          outer = reflection.aliased_table
           table = reflection.klass.arel_table
           link = ReflectionProxy.new(reflection, table, reflection.association_route)
           inner, _ = last_chain_scope(reflection.klass_join_scope(table), link, owner)
-
           inner = apply_link_scope(inner, reflection, table, owner)
 
-          inner = inner.reselect(keys.map { |key| table[key] })
-          inner.drop_global_optimizer_hints!
-          scope.where!(reflection.key_value(outer).in(inner.arel))
+          inner = select_keys(inner, keys, table)
+          scope.where!(reflection.key_value(reflection.aliased_table).in(inner.arel))
         end
 
         # The records the source association reads for each record in between,
         # read by a query of its own: the join around it reads every one of them.
         def match_source_records(scope, reflection, next_reflection, owner)
-          return scope unless reflection.source_limits_own_records?
+          return unless reflection.source_limits_own_records?
 
-          klass = reflection.klass
-          columns = reflection.key_columns
-          return scope if columns.empty?
+          keys = reflection.key_columns
+          return if keys.empty?
 
           # The query is correlated to the record in between, which the join
           # reads outside it. Its own `FROM` hides the table of the association
           # there, so it reads it unaliased, the way its own SQL names it.
-          outer = reflection.aliased_table
+          klass = reflection.klass
           table = klass.arel_table
           predicate_builder = klass.predicate_builder.with(TableMetadata.new(klass, table))
-          inner = reflection.klass_join_scope(table, predicate_builder)
-
-          route = reflection.association_route
-          where_clause = inner.where_clause
-          route.destination_fixed_values.each { |column, value| inner.where!(column => value) }
-
-          # The scope of the source association and then the one of its own, as
-          # the chain merges them, and the type condition after both, as in
-          # `join_scope`, which is how the join reads them too.
-          scopes = reflection.join_scopes(table, predicate_builder, klass, owner)
-          unless scopes.empty?
-            fixed_clause = inner.where_clause - where_clause
-            scopes.inject(inner, &:merge!)
-            reflection.keep_owner_conditions(inner, Relation::WhereClause.empty, fixed_clause)
-          end
+          inner = reflection.merged_join_scope(table, next_reflection.klass, predicate_builder, owner)
           reflection.add_sti_type_condition(inner, klass, table)
 
           # Without an order, a `has_one` source reads whichever record the join reaches.
           if reflection.source_reflection.reads_one_record?
-            return scope unless inner.has_limit_or_offset? || !inner.effective_order_values.empty?
+            return unless inner.has_limit_or_offset? || !inner.effective_order_values.empty?
 
             inner.limit!(1)
           end
@@ -345,38 +328,30 @@ module ActiveRecord
               :row_number
             end
           end
-          return scope unless picks
+          return unless picks
 
-          # The tie comes after the scopes, so that an `unscope` of their own
-          # does not take it away, as it does not in `join_scope`.
+          outer = reflection.aliased_table
           foreign_table = next_reflection.aliased_table
-          partitions = []
-          route.each_match do |origin_column, destination_column|
-            if picks == :lateral
-              destination = predicate_builder.predicate_attribute(table[destination_column])
-              origin = predicate_builder.predicate_attribute(foreign_table[origin_column])
-              inner.where!(destination.eq(origin))
-            else
-              partitions << table[destination_column]
-            end
-          end
-
-          inner = inner.reselect(columns.map { |column| table[column] })
-          inner.drop_global_optimizer_hints!
+          inner = select_keys(inner, keys, table)
 
           if picks == :lateral
+            # The tie comes after the scopes, so that an `unscope` of their own
+            # does not take it away, as it does not in `join_scope`.
+            reflection.join_correlation(table, foreign_table, next_reflection.klass, predicate_builder).each do |predicate|
+              inner.where!(predicate)
+            end
             # Keep the scope's joins from hiding the outer table.
-            aliases = Hash.new(0).merge!(foreign_table.name => 1)
-            keys = inner.arel(aliases)
+            query = inner.arel(aliases_without([foreign_table.name]))
           else
             # The numbers stand in for the `LIMIT`, which the rows of every
             # record in between are read under rather than the one row's.
+            partitions = reflection.association_route.each_match.map { |_origin_column, destination_column| table[destination_column] }
             numbered = number_rows(inner, partitions, "__row_number")
             picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), subquery_name(outer, "picked"))
-            keys = Arel::SelectManager.new(picked).project(*columns.map { |column| picked[column] })
-            keys = keys.where(Arel::Nodes::And.new(number_range(picked["__row_number"], inner)))
+            query = Arel::SelectManager.new(picked).project(*keys.map { |key| picked[key] })
+            query = query.where(Arel::Nodes::And.new(number_range(picked["__row_number"], inner)))
           end
-          scope.where!(reflection.key_value(outer).in(keys))
+          scope.where!(reflection.key_value(outer).in(query))
         end
 
         # The scope of the link's own, and the type condition after it, as in
@@ -490,9 +465,8 @@ module ActiveRecord
           item = item.spawn
           associations = item.references_values.empty? ? [] : item.eager_load_values | item.includes_values
           item.joins!(item.construct_join_dependency(associations, Arel::Nodes::OuterJoin)) unless associations.empty?
-          aliases = names.each_with_object(Hash.new(0)) { |name, counts| counts[name] = 1 }
           tables = {}
-          [item.arel(aliases, tables).join_sources, tables]
+          [item.arel(aliases_without(names), tables).join_sources, tables]
         end
 
         def joins_source?(item, link)
