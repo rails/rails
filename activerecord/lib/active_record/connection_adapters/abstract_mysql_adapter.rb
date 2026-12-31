@@ -746,8 +746,8 @@ module ActiveRecord
           else
             # Convert Arel node to string
             s = visitor.compile(s) unless s.is_a?(String)
-            # Remove any ASC/DESC modifiers, but not in a string literal
-            s.gsub(/('(?:[^'\\]|\\.)*')|\s+(?:ASC|DESC)\b/im) { $1 }
+            # Remove any ASC/DESC modifiers, but not in a string literal or a quoted name
+            s.gsub(/('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`)|\s+(?:ASC|DESC)\b/im) { $1 }
           end
         }.compact_blank.map.with_index { |column, i| "#{column} AS alias_#{i}" }
 
