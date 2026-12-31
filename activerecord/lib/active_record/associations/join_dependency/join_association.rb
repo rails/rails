@@ -333,7 +333,6 @@ module ActiveRecord
 
             # A table the chain already had to alias is not the scope's to claim.
             return unless Arel::Table === next_table
-            return unless next_reflection.respond_to?(:source_reflection)
 
             # `AssociationReflection#source_reflection` returns itself, so a next
             # link that isn't a through association is covered here too.
