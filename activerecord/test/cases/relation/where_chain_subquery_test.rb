@@ -186,6 +186,70 @@ module ActiveRecord
       assert_match(/#{Regexp.escape(quoted(Comment, :post_id))} = #{Regexp.escape(quoted(Post, :id))}/, sql)
     end
 
+    def test_associated_with_a_block_on_a_self_referential_association
+      relation = Comment.where.associated(:children) { where(body: "Thank you again for the welcome") }
+
+      assert_equal [comments(:greetings)], relation.to_a
+      assert_empty Comment.where.associated(:children) { where(body: "Thank you for the welcome") }
+    end
+
+    def test_block_on_a_self_referential_association_with_conditions_on_its_name
+      relation = Comment.where.associated(:children) { where(children: { body: "Thank you again for the welcome" }) }
+
+      assert_equal [comments(:greetings)], relation.to_a
+    end
+
+    def test_block_with_conditions_on_the_name_of_an_association_with_a_class_name
+      relation = Post.where.associated(:special_comments) { where(special_comments: { body: "Don't think too hard" }) }
+
+      assert_equal [posts(:thinking)], relation.to_a
+    end
+
+    def test_block_with_a_string_join_of_a_table_the_association_goes_through
+      relation = Author.where.associated(:comments) do
+        joins("INNER JOIN posts ON posts.id = comments.post_id").where(posts: { title: "Welcome to the weblog" })
+      end
+
+      assert_equal [authors(:david)], relation.to_a
+    end
+
+    def test_missing_with_a_block_on_a_self_referential_association
+      relation = Comment.where.missing(:children) { where(body: "Thank you again for the welcome") }
+
+      assert_equal (Comment.ids - [comments(:greetings).id]).sort, relation.ids.sort
+    end
+
+    def test_block_on_a_self_referential_association_joins_from_the_association
+      welcome, thinking = posts(:welcome, :thinking)
+      comments(:more_greetings).update_columns(post_id: thinking.id)
+
+      relation = Comment.where.associated(:children) { joins(:post).where(posts: { title: thinking.title }) }
+      assert_equal [comments(:greetings)], relation.to_a
+
+      relation = Comment.where.associated(:children) { joins(:post).where(posts: { title: welcome.title }) }
+      assert_empty relation
+    end
+
+    def test_block_on_a_self_referential_association_left_joins_from_the_association
+      comments(:more_greetings).update_columns(post_id: 0)
+
+      relation = Comment.where.associated(:children) { left_joins(:post).where(posts: { id: nil }) }
+
+      assert_equal [comments(:greetings)], relation.to_a
+    end
+
+    def test_block_on_a_self_referential_association_nests_the_subqueries
+      grandchild = Comment.create!(post: posts(:welcome), body: "grandchild", parent: comments(:more_greetings))
+
+      relation = Comment.where.associated(:children) do
+        where.associated(:children) { where(body: "grandchild") }
+      end
+      assert_equal [comments(:greetings)], relation.to_a
+
+      relation = with_subquery { Comment.where.associated(:children) { where.missing(:children) } }
+      assert_equal [grandchild.parent], relation.to_a
+    end
+
     def test_block_matches_with_the_subquery_without_the_config
       assert_not ActiveRecord.where_association_uses_subquery
 
