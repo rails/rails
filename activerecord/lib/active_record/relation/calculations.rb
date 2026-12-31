@@ -439,7 +439,7 @@ module ActiveRecord
 
       if !loaded? && has_include?(primary_key)
         # The order of a GROUP BY can't use the columns of a joined table or a subquery.
-        if group_values.empty? && distinct_on_values.empty? &&
+        if group_values.empty? && distinct_on_values.empty? && !aggregates_joined_rows? &&
             (![:own, :function].include?(order_columns_source) || !from_clause.empty?)
           return except(:distinct).pluck(*column_names).then(&:uniq)
         end
@@ -533,6 +533,14 @@ module ActiveRecord
           AGGREGATE_FUNCTION.match?(column_name)
         else
           false
+        end
+      end
+
+      # HAVING and an aggregate function in the order need the GROUP BY.
+      def aggregates_joined_rows?
+        having_clause.any? || effective_order_values.any? do |order|
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          aggregate_function?(order)
         end
       end
 

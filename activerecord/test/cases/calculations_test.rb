@@ -1455,6 +1455,36 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_ids_with_eager_load_and_an_aggregate_in_the_order
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+    max_ids = Comment.group(:post_id).maximum(:id)
+    counts = Comment.group(:post_id).count
+    by_max_id = max_ids.keys.sort_by { |id| -max_ids[id] }
+
+    [
+      posts.order(Arel.sql("MAX(comments.id) DESC")),
+      posts.order(Comment.arel_table[:id].maximum.desc),
+      posts.order(Arel.sql("COALESCE(MAX(comments.id), 0) DESC")),
+      posts.from(Post.all, :posts).order(Arel.sql("MAX(comments.id) DESC")),
+    ].each do |relation|
+      assert_equal by_max_id, relation.ids
+    end
+
+    assert_equal by_max_id.first(2), posts.order(Arel.sql("MAX(comments.id) DESC")).limit(2).ids
+    assert_equal counts.keys.sort_by { |id| [-counts[id], id] }, posts.order(Arel.sql("COUNT(comments.id) DESC"), :id).ids
+  end
+
+  def test_ids_with_eager_load_and_having
+    posts = Post.eager_load(:comments).having("COUNT(comments.id) > 1")
+    max_ids = Comment.group(:post_id).having("COUNT(*) > 1").maximum(:id)
+
+    assert_equal max_ids.keys.sort_by { |id| -max_ids[id] }, posts.order(Arel.sql("MAX(comments.id) DESC")).ids
+
+    if current_adapter?(:SQLite3Adapter)
+      assert_equal max_ids.keys.sort, posts.order("comments.id DESC").ids.sort
+    end
+  end
+
   def test_count_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments)
 
