@@ -1,3 +1,21 @@
+*   Fix a `has_many :through` returning the same record several times if the
+    scope of the association it goes through joins its source.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :pricey_orders, -> { joins(:items).where("items.price": 100..) }, class_name: "Order"
+      has_many :pricey_items, through: :pricey_orders, source: :items
+    end
+
+    user.pricey_items
+    ```
+
+    A pricey item was returned once for each item of its order, and `find` with
+    several ids raised `ActiveRecord::RecordNotFound`. Each is now returned
+    once, as `User.joins(:pricey_items)` joins it.
+
+    *Rafael Mendonça França*
+
 *   Don't increment the counter cache in memory when `create` on a `has_many`
     without a detected inverse fails to save the record.
 

@@ -323,6 +323,9 @@ class EagerAssociationTest < ActiveRecord::TestCase
       has_many :left_joined_authored_posts, -> {
         left_joins(:authored_categorizations).where(authored_categorizations: { category_id: [nil, 1] })
       }
+      has_many :sql_joined_posts, -> { joins(:categorizations).where("categorizations.category_id = 1") }
+      has_many :nested_joined_posts, -> { joins(categorizations: :category).where("categories.name": "General") }
+      has_many :joined_named_posts, -> { joins(:categorizations, :categories).where("categorizations.category_id": 1) }
       has_many :general_posts_of_owner, ->(author) { joins(:categories).where("categorizations.category_id": 1, author_id: author.id) }
       has_many :named_posts, -> { joins(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
       has_many :included_named_posts, -> { includes(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
@@ -361,6 +364,9 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :joined_post_categorizations, through: :joined_posts, source: :categorizations
     has_many :included_post_categorizations, through: :included_posts, source: :categorizations
     has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
+    has_many :sql_joined_post_categorizations, through: :sql_joined_posts, source: :categorizations
+    has_many :nested_joined_post_categorizations, through: :nested_joined_posts, source: :categorizations
+    has_many :joined_named_post_categorizations, through: :joined_named_posts, source: :categorizations
 
     has_many :left_joined_authored_categorizations, through: :left_joined_authored_posts, source: :authored_categorizations
     with_options source: :categorizations do
@@ -498,6 +504,51 @@ class EagerAssociationTest < ActiveRecord::TestCase
       assert_equal owners, ScopeJoinsAuthor.joins(association).distinct.ids.sort, association
       assert_equal expected.flatten, ScopeJoinsAuthor.joins(association).distinct.pluck("categorizations.id").sort, association
     end
+  end
+
+  def test_reading_through_a_scope_that_joins_the_source_returns_each_record_once
+    author = ScopeJoinsAuthor.find(authors(:david).id)
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+    expected = Categorization.where(post_id: ScopeJoinsPost.where(author_id: author.id), category_id: 1).order(:id).to_a
+    assert_equal 2, expected.size
+
+    %i[joined_post_categorizations left_joined_post_categorizations sql_joined_post_categorizations].each do |association|
+      reader = author.public_send(association)
+      assert_equal expected, reader.sort_by(&:id), association
+      assert_equal 2, reader.count, association
+      assert_equal expected, reader.find(expected.map(&:id)), association
+      assert_equal expected.map(&:id), ScopeJoinsAuthor.where(id: author.id).joins(association).pluck("categorizations.id").sort, association
+    end
+  end
+
+  def test_reading_through_a_scope_with_a_join_nested_under_the_source_reads_every_record
+    author = ScopeJoinsAuthor.find(authors(:david).id)
+    technology = Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+
+    assert_includes author.nested_joined_post_categorizations, technology
+  end
+
+  def test_reading_through_a_scope_that_joins_a_singular_source_twice_applies_its_conditions_to_the_source
+    author = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :general_named_categorizations, -> {
+        joins(:category, :named_category).where("categories.name": "General")
+      }, class_name: "Categorization", foreign_key: :author_id
+      has_many :general_categories, through: :general_named_categorizations, source: :category
+    end.find(authors(:david).id)
+    categorizations(:david_welcome_general).update!(named_category_name: "Technology")
+
+    assert_equal [categories(:general)], author.general_categories
+  end
+
+  def test_reading_through_a_scope_that_joins_the_source_twice_applies_its_conditions_to_the_source
+    author = ScopeJoinsAuthor.find(authors(:david).id)
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+    expected = Categorization.where(post_id: ScopeJoinsPost.where(author_id: author.id), category_id: 1).ids.sort
+
+    assert_equal expected, author.joined_named_post_categorizations.distinct.ids.sort
+    assert_equal expected, ScopeJoinsAuthor.where(id: author.id).joins(:joined_named_post_categorizations).distinct.pluck("categorizations.id").sort
   end
 
   def test_eager_loading_with_scope_including_joins_keeps_owners_without_records
