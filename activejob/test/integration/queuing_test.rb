@@ -104,7 +104,6 @@ class QueuingTest < ActiveSupport::TestCase
 
   unless adapter_is?(:inline)
     test "current locale is kept while running perform_later" do
-      I18n.available_locales = [:en, :de]
       I18n.locale = :de
 
       TestJob.perform_later @id
@@ -112,7 +111,6 @@ class QueuingTest < ActiveSupport::TestCase
       assert_job_executed
       assert_equal "de", job_executed_in_locale
     ensure
-      I18n.available_locales = [:en]
       I18n.locale = :en
     end
 
