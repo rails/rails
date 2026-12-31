@@ -387,6 +387,20 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal Post.where(author_id: author_ids).ids.sort, relation.ids.sort
   end
 
+  def test_subquery_with_limited_eager_loading_of_singular_associations_limits_distinct_values
+    author_ids = Post.distinct.order(:author_id).pluck(:author_id)
+    subquery = Post.eager_load(:author).select(:author_id).distinct.order(:author_id)
+
+    {
+      subquery.limit(3) => author_ids.first(3),
+      subquery.offset(2).limit(1) => [author_ids.third],
+    }.each do |limited, expected|
+      assert_queries_count(1) do
+        assert_equal expected, Post.where(author_id: limited).map(&:author_id).uniq.sort
+      end
+    end
+  end
+
   def test_subquery_with_limited_eager_loading_reads_the_ids_first_when_it_needs_the_joins
     posts = Post.eager_load(:comments).order(:id).limit(2)
 

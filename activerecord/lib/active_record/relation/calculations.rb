@@ -498,6 +498,7 @@ module ActiveRecord
       # look for that record before reading the row.
       def first_row_with_includes(column_names)
         return unless has_include?(column_names.first) && group_values.empty? && distinct_on_values.empty?
+        return if offset_value && limits_distinct_values?
 
         columns = arel_columns(column_names, references: false)
         return unless columns.all?(Arel::Attributes::Attribute)
