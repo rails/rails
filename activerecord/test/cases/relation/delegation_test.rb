@@ -57,7 +57,7 @@ module ActiveRecord
   class QueryingMethodsDelegationTest < ActiveRecord::TestCase
     QUERYING_METHODS =
       ActiveRecord::Batches.public_instance_methods(false) +
-      ActiveRecord::Calculations.public_instance_methods(false) +
+      ActiveRecord::Calculations.public_instance_methods(false) - [:execute_simple_calculation] +
       ActiveRecord::FinderMethods.public_instance_methods(false) - [:include?, :member?, :raise_record_not_found_exception!] +
       ActiveRecord::SpawnMethods.public_instance_methods(false) - [:spawn, :merge!] +
       ActiveRecord::QueryMethods.public_instance_methods(false).reject { |method|

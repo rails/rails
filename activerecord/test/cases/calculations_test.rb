@@ -2,6 +2,7 @@
 
 require "cases/helper"
 require "models/book"
+require "models/categorization"
 require "models/club"
 require "models/company"
 require "models/contract"
@@ -1771,6 +1772,31 @@ class CalculationsTest < ActiveRecord::TestCase
 
     assert_equal Comment.where(post_id: post_ids).maximum(:id),
       Post.includes(:comments).order(:id).limit(2).maximum("comments.id")
+  end
+
+  def test_count_of_a_column_with_eager_load_and_limit_counts_values_of_the_ordered_records
+    posts = Post.eager_load(:author)
+
+    [
+      posts.order(id: :desc).limit(3),
+      posts.order(:id).limit(2),
+      posts.order(:id).offset(2).limit(3),
+      posts.order(:id).offset(5),
+      posts.order(:id).reverse_order.limit(3),
+      posts.order("posts.id DESC").limit(3),
+      posts.order(Arel.sql("ABS(posts.id - 100)")).limit(3),
+      posts.order("authors.name", :id).limit(3),
+      posts.joins(:author).order(id: :desc).limit(3),
+      Post.includes(:author).references(:author).order(id: :desc).limit(3),
+      Post.includes(:author).order(id: :desc).limit(3),
+    ].each do |relation|
+      expected = relation.to_a.map(&:author_id).uniq.size
+
+      assert_queries_count(1) do
+        assert_equal expected, relation.count(:author_id), relation.to_sql
+      end
+      assert_equal relation.to_a.filter_map { |post| post.author&.name }.uniq.size, relation.count("authors.name"), relation.to_sql
+    end
   end
 
   def test_group_by_with_order_by_virtual_count_attribute
