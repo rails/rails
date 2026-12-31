@@ -1074,6 +1074,94 @@ class TransactionTest < ActiveRecord::TestCase
     assert Topic.exists?(topic.id)
   end
 
+  def test_failed_save_clears_saved_changes
+    topic = topics(:fifth)
+    topic.update!(title: "saved")
+    assert_predicate topic, :saved_change_to_title?
+
+    topic.singleton_class.before_save { throw :abort }
+
+    assert_not topic.update(title: "failed")
+    assert_empty topic.saved_changes
+  end
+
+  def test_savepoint_rollback_restores_record_saved_in_outer_transaction
+    topic = topics(:fifth)
+    original_title = topic.title
+
+    Topic.transaction do
+      topic.update!(title: "outer")
+
+      2.times do
+        Topic.transaction(requires_new: true) do
+          topic.update!(title: "attempt")
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal ["outer", "attempt"], topic.title_change_to_be_saved
+        assert_equal [original_title, "outer"], topic.saved_change_to_title
+      end
+
+      topic.save!
+    end
+
+    assert_equal "attempt", topic.reload.title
+  end
+
+  def test_savepoint_rollback_restores_record_saved_in_released_savepoint
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      topic.update!(title: "outer")
+
+      Topic.transaction(requires_new: true) do
+        2.times do |i|
+          Topic.transaction(requires_new: true) { topic.update!(title: "attempt #{i}") }
+        end
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal ["outer", "attempt 1"], topic.title_change_to_be_saved
+      topic.save!
+    end
+
+    assert_equal "attempt 1", topic.reload.title
+  end
+
+  def test_record_states_do_not_pile_up_when_savepoints_are_released_in_a_loop
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      5.times do |i|
+        Topic.transaction(requires_new: true) { topic.update!(title: "title #{i}") }
+      end
+
+      assert_operator topic.instance_variable_get(:@_write_log).instance_variable_get(:@writes).size, :<=, 2
+    end
+  end
+
+  def test_savepoint_rollback_keeps_record_created_in_outer_transaction
+    topic = Topic.new(title: "outer")
+
+    Topic.transaction do
+      topic.save!
+      id = topic.id
+
+      Topic.transaction(requires_new: true) do
+        topic.update!(id: id + 1000, title: "attempt")
+        raise ActiveRecord::Rollback
+      end
+
+      assert_predicate topic, :persisted?
+      assert_predicate topic, :previously_new_record?
+      assert_equal id, topic.id
+      raise ActiveRecord::Rollback
+    end
+
+    assert_predicate topic, :new_record?
+    assert_nil topic.id
+  end
+
   def test_touch_later_rolled_back_to_a_savepoint_keeps_record_created_in_outer_transaction
     topic = Topic.new(title: "A new topic")
 
@@ -1518,6 +1606,116 @@ class TransactionTest < ActiveRecord::TestCase
     end
   ensure
     Cpk::Book.delete_all
+  end
+
+  def test_restore_record_after_update_columns_with_unknown_attribute
+    topic = topics(:fifth)
+    title = topic.title
+    Topic.transaction do
+      topic.update!(title: "changed")
+      assert_raises(ActiveModel::MissingAttributeError) { topic.update_columns(unknown: 1) }
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal [title, "changed"], topic.title_change_to_be_saved
+  end
+
+  def test_restore_record_frozen_after_save
+    topic = Topic.new(title: "new")
+    Topic.transaction do
+      topic.save!
+      topic.freeze
+      raise ActiveRecord::Rollback
+    end
+
+    assert_predicate topic, :new_record?
+    assert_nil topic.id
+    assert_not_predicate topic, :frozen?
+
+    topic = topics(:fifth)
+    title = topic.title
+    Topic.transaction do
+      topic.update!(title: "changed")
+      topic.freeze
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal [title, "changed"], topic.title_change_to_be_saved
+    assert_not_predicate topic, :frozen?
+  end
+
+  def test_reloaded_change_of_another_instance_is_unsaved_after_rollback
+    topic = Topic.create!(title: "original")
+    id = topic.id
+
+    Topic.transaction do
+      topic.update!(author_name: "attempt")
+      Topic.find(id).update!(title: "other")
+      topic.reload
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal ["original", "other"], topic.title_change_to_be_saved
+    topic.save!
+    assert_equal "other", topic.reload.title
+  end
+
+  def test_reloaded_change_of_another_instance_is_unsaved_after_rollback_of_the_outer_transaction
+    topic = Topic.create!(title: "original")
+    id = topic.id
+
+    Topic.transaction do
+      topic.update!(author_name: "outer")
+      Topic.transaction(requires_new: true) do
+        topic.update!(author_name: "attempt")
+        raise ActiveRecord::Rollback
+      end
+      Topic.find(id).update!(title: "other")
+      topic.reload
+      assert_not_predicate topic, :changed?
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal ["original", "other"], topic.title_change_to_be_saved
+    assert_equal [nil, "outer"], topic.author_name_change_to_be_saved
+  end
+
+  def test_reload_in_transaction_does_not_read_the_attributes
+    raw = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = nil
+    end
+    klass = Class.new(raw) { serialize :content, type: Hash, coder: YAML }
+
+    # Is dumped as "---\na: 1\n", and isn't a hash.
+    ["{a: 1}", "--- [1]"].each do |content|
+      topic = klass.find(raw.create!(content: content).id)
+
+      klass.transaction do
+        topic.update!(title: "saved")
+        topic.reload
+      end
+
+      assert_not_predicate topic, :changed?
+      assert_not_includes topic.accessed_fields, "content"
+    end
+  end
+
+  def test_restore_clone_of_record_created_in_transaction
+    topic = Topic.new(title: "new")
+    clone = nil
+    Topic.transaction do
+      topic.save!
+      clone = topic.clone
+      clone.update!(title: "clone")
+      raise ActiveRecord::Rollback
+    end
+
+    [topic, clone].each do |record|
+      assert_predicate record, :new_record?
+      assert_nil record.id
+    end
+    assert_equal "clone", clone.title
   end
 
   def test_restore_id_after_rollback
