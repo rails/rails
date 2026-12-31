@@ -1485,6 +1485,18 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_distinct_pluck_with_eager_load_and_group_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).distinct.group(:author_id).order(:author_id)
+
+    queries = capture_sql do
+      assert_equal Post.distinct.order(:author_id).pluck(:author_id), posts.pluck(:author_id)
+    end
+    assert_no_match(/JOIN/, queries.last)
+
+    assert_equal Post.joins(:comments).distinct.pluck("comments.id").sort,
+      Post.eager_load(:comments).distinct.group("comments.id").pluck("comments.id").compact.sort
+  end
+
   def test_count_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments)
 
