@@ -2887,7 +2887,7 @@ module ActiveRecord
               table, column = attr.split(".", 2)
               predicate_builder.resolve_arel_attribute(table, column)
             else
-              attr
+              model.attribute_aliases[attr] || attr
             end
           end
         end

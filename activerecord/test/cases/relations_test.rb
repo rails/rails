@@ -2853,6 +2853,13 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal posts(:eager_other, :misc_by_mary, :other_by_mary), posts
   end
 
+  def test_unscope_with_unqualified_aliased_column
+    relation = Post.where(author: authors(:mary), text: "hullo").order(:id)
+    expected = posts(:eager_other, :misc_by_mary, :other_by_mary)
+
+    assert_equal expected, relation.unscope(where: :text)
+  end
+
   def test_unscope_with_table_name_qualified_column
     comments = Comment.joins(:post).where("posts.id": posts(:thinking))
     assert_equal [comments(:does_it_hurt)], comments

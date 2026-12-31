@@ -1,3 +1,17 @@
+*   Fix `unscope(where:)` to remove conditions on aliased attributes.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      alias_attribute :text, :body
+    end
+
+    Post.where(text: "hello").unscope(where: :text)
+    # Before: SELECT "posts".* FROM "posts" WHERE "posts"."body" = 'hello'
+    # After:  SELECT "posts".* FROM "posts"
+    ```
+
+    *Joel CJ*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was
