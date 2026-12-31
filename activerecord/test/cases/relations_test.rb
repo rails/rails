@@ -395,9 +395,25 @@ class RelationTest < ActiveRecord::TestCase
       subquery.limit(3) => author_ids.first(3),
       subquery.offset(2).limit(1) => [author_ids.third],
     }.each do |limited, expected|
-      assert_queries_count(1) do
+      queries = capture_sql do
         assert_equal expected, Post.where(author_id: limited).map(&:author_id).uniq.sort
       end
+
+      assert_equal 1, queries.size
+      assert_match(/SELECT DISTINCT/, queries.first)
+      assert_no_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_limited_eager_loading_of_singular_associations_leaves_out_distinct_for_the_primary_key
+    posts = Post.eager_load(:author).distinct.order(:author_id, :id).limit(3)
+    ids = Post.order(:author_id, :id).limit(3).ids
+
+    [:id, "id", Post.arel_table[:id]].each do |column|
+      queries = capture_sql { assert_equal ids.sort, Post.where(id: posts.select(column)).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/DISTINCT|JOIN/, queries.first)
     end
   end
 
