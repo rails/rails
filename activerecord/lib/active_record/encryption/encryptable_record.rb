@@ -150,10 +150,10 @@ module ActiveRecord
 
             # Encryption stays the outermost decoration, so that an enum, serializer or normalizer declared after
             # +encrypts+ still transforms the value before it's encrypted. An attribute encrypted again keeps
-            # encrypting with each scheme in order.
+            # encrypting with each scheme in order, unless its type was declared again in between.
             scheme_options = { key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data,
               downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties }
-            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: true)
+            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: :encryption)
 
             preserve_original_encrypted(name) if ignore_case
             ActiveRecord::Encryption.encrypted_attribute_was_declared(self, name)
