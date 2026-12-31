@@ -39,6 +39,8 @@ module ActiveRecord
       #
       # When the message holds a reference to its encryption key, it will return an array
       # with that key. If not, it will return the list of keys.
+      #
+      #: (ActiveRecord::Encryption::Message) -> Array[ActiveRecord::Encryption::Key]?
       def decryption_keys(encrypted_message)
         if encrypted_message.headers.encrypted_data_key_id
           keys_grouped_by_id[encrypted_message.headers.encrypted_data_key_id]

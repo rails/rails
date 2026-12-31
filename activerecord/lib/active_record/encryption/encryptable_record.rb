@@ -100,6 +100,8 @@ module ActiveRecord
         end
 
         # Given an attribute name, it returns the name of the source attribute when it's a preserved one.
+        #
+        #: (String | Symbol) -> String?
         def source_attribute_from_preserved_attribute(attribute_name)
           attribute_name.to_s.sub(ORIGINAL_ATTRIBUTE_PREFIX, "") if attribute_name.start_with?(ORIGINAL_ATTRIBUTE_PREFIX)
         end
@@ -221,6 +223,8 @@ module ActiveRecord
       end
 
       # Returns the ciphertext for `attribute_name`.
+      #
+      #: (String | Symbol) -> String?
       def ciphertext_for(attribute_name)
         if encrypted_attribute?(attribute_name)
           read_attribute_before_type_cast(attribute_name)

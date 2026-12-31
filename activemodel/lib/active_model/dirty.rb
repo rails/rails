@@ -340,6 +340,8 @@ module ActiveModel
     end
 
     # Dispatch target for {*_was}[rdoc-ref:#*_was] attribute methods.
+    #
+    #: (String | Symbol) -> top
     def attribute_was(attr_name)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
       mutations_from_database.original_value(attr_name.to_s)
@@ -354,6 +356,8 @@ module ActiveModel
     end
 
     # Dispatch target for {*_previously_was}[rdoc-ref:#*_previously_was] attribute methods.
+    #
+    #: (String | Symbol) -> top
     def attribute_previously_was(attr_name)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
       mutations_before_last_save.original_value(attr_name.to_s)

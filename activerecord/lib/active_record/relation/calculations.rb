@@ -120,12 +120,16 @@ module ActiveRecord
     # no row. See #calculate for examples with options.
     #
     #   Person.average(:age) # => 35.8
+    #
+    #: (String | Symbol) -> top
     def average(column_name)
       calculate(:average, column_name)
     end
 
     # Same as #average, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: (String | Symbol) -> ActiveRecord::Promise
     def async_average(column_name)
       async.average(column_name)
     end
@@ -135,12 +139,16 @@ module ActiveRecord
     # #calculate for examples with options.
     #
     #   Person.minimum(:age) # => 7
+    #
+    #: (String | Symbol) -> top
     def minimum(column_name)
       calculate(:minimum, column_name)
     end
 
     # Same as #minimum, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: (String | Symbol) -> ActiveRecord::Promise
     def async_minimum(column_name)
       async.minimum(column_name)
     end
@@ -150,12 +158,16 @@ module ActiveRecord
     # #calculate for examples with options.
     #
     #   Person.maximum(:age) # => 93
+    #
+    #: (String | Symbol) -> top
     def maximum(column_name)
       calculate(:maximum, column_name)
     end
 
     # Same as #maximum, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: (String | Symbol) -> ActiveRecord::Promise
     def async_maximum(column_name)
       async.maximum(column_name)
     end

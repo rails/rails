@@ -362,6 +362,8 @@ module ActiveRecord
     end
 
     # Serializes the relation objects Array.
+    #
+    #: (Psych::Coder) -> void
     def encode_with(coder)
       coder.represent_seq(nil, records)
     end
@@ -620,6 +622,8 @@ module ActiveRecord
     #
     #   # Update all books with 'Rails' in their title
     #   Book.where('title LIKE ?', '%Rails%').update_all(title: Arel.sql("title + ' - volume 1'"))
+    #
+    #: (String | Array[top] | Hash[String | Symbol, top]) -> Integer
     def update_all(updates)
       raise ArgumentError, "Empty list of attributes to change" if updates.blank?
 
@@ -1005,6 +1009,8 @@ module ActiveRecord
     #
     #   # For Posts by a given author increment the comment_count by 1.
     #   Post.where(author_id: author.id).update_counters(comment_count: 1)
+    #
+    #: (Hash[String | Symbol, top]) -> Integer
     def update_counters(counters)
       touch = counters.delete(:touch)
 
@@ -1128,6 +1134,8 @@ module ActiveRecord
     #
     #   # Delete multiple rows
     #   Todo.delete([2,3,4])
+    #
+    #: (top) -> Integer
     def delete(id_or_array)
       return 0 if id_or_array.nil? || (id_or_array.is_a?(Array) && id_or_array.empty?)
 
@@ -1158,6 +1166,8 @@ module ActiveRecord
     #   # Destroy multiple objects
     #   todos = [1,2,3]
     #   Todo.destroy(todos)
+    #
+    #: (top) -> (ActiveRecord::Base | Array[ActiveRecord::Base] | bool)?
     def destroy(id)
       if model.primary_key_definition.expects_multiple_ids?(id)
         find(id).each(&:destroy)
@@ -1345,6 +1355,8 @@ module ActiveRecord
     deprecate :joined_includes_values, deprecator: ActiveRecord.deprecator
 
     # Compares two relations for equality.
+    #
+    #: (top) -> bool
     def ==(other)
       case other
       when Associations::CollectionProxy, AssociationRelation
@@ -1353,6 +1365,8 @@ module ActiveRecord
         other.to_sql == to_sql
       when Array
         records == other
+      else
+        false
       end
     end
 

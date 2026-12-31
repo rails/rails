@@ -86,6 +86,7 @@ module ActiveRecord
       #
       #   Account.reflect_on_aggregation(:balance) # => the balance AggregateReflection
       #
+      #: (String | Symbol) -> ActiveRecord::Reflection::AggregateReflection?
       def reflect_on_aggregation(aggregation)
         aggregate_reflections[aggregation.to_sym]
       end
@@ -139,6 +140,7 @@ module ActiveRecord
       #   Account.reflect_on_association(:owner)             # returns the owner AssociationReflection
       #   Invoice.reflect_on_association(:line_items).macro  # returns :has_many
       #
+      #: (String | Symbol) -> (ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection)?
       def reflect_on_association(association)
         normalized_reflections[association.to_sym]
       end
@@ -667,6 +669,8 @@ module ActiveRecord
 
       # Returns +true+ if +self+ and +other_aggregation+ have the same +name+ attribute, +active_record+ attribute,
       # and +other_aggregation+ has an options hash assigned to it.
+      #
+      #: (top) -> bool
       def ==(other_aggregation)
         super ||
           other_aggregation.kind_of?(self.class) &&

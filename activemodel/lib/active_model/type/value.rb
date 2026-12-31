@@ -45,6 +45,8 @@ module ActiveModel
       # implementation just calls Value#cast.
       #
       # `value` The raw input, as provided from the database.
+      #
+      #: (top) -> top
       def deserialize(value)
         cast(value)
       end
@@ -59,6 +61,8 @@ module ActiveModel
       # Value#cast_value.
       #
       # `value` The raw input, as provided to the attribute setter.
+      #
+      #: (top) -> top
       def cast(value)
         cast_value(value) unless value.nil?
       end
@@ -67,6 +71,8 @@ module ActiveModel
       # to understand. The returned value from this method should be a
       # `String`, `Numeric`, `Date`, `Time`, `Symbol`, `true`, `false`, or
       # `nil`.
+      #
+      #: (top) -> top
       def serialize(value)
         value
       end

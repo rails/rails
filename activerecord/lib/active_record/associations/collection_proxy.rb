@@ -419,6 +419,8 @@ module ActiveRecord
       # person.pets.replace(["doo", "ggie", "gaga"])
       # # => ActiveRecord::AssociationTypeMismatch: Pet expected, got String
       # ```
+      #
+      #: (Array[ActiveRecord::Base]) -> void
       def replace(other_array)
         @association.replace(other_array)
       end
@@ -1067,6 +1069,8 @@ module ActiveRecord
       # person.pets == other
       # # => true
       # ```
+      #
+      #: (top) -> bool
       def ==(other)
         load_target == other
       end

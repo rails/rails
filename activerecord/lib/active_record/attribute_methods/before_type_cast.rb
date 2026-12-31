@@ -69,6 +69,8 @@ module ActiveRecord
       # task.read_attribute_before_type_cast('completed_on') # => "2012-10-21"
       # task.read_attribute_before_type_cast(:completed_on)  # => "2012-10-21"
       # ```
+      #
+      #: (String | Symbol) -> top
       def read_attribute_before_type_cast(attr_name)
         name = resolve_alias(attr_name.to_s)
 
@@ -87,6 +89,8 @@ module ActiveRecord
       # book.read_attribute(:status)              # => "published"
       # book.read_attribute_for_database(:status) # => 2
       # ```
+      #
+      #: (String | Symbol) -> top
       def read_attribute_for_database(attr_name)
         name = resolve_alias(attr_name.to_s)
 

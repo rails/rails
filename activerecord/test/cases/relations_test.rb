@@ -2474,6 +2474,28 @@ class RelationTest < ActiveRecord::TestCase
     assert sql_log.all? { |sql| !/order by/i.match?(sql) }, "ORDER BY was used in the query: #{sql_log}"
   end
 
+  def test_equality
+    author = authors(:david)
+    posts = Post.where(author_id: author.id).order(:id)
+
+    assert_true posts == Post.where(author_id: author.id).order(:id)
+    assert_true posts == posts.to_a
+    assert_true posts == author.posts.order(:id)
+
+    assert_false posts == Post.order(:id)
+    assert_false posts == []
+  end
+
+  def test_equality_with_unrelated_objects
+    posts = Post.all
+
+    assert_no_queries do
+      assert_false posts == nil
+      assert_false posts == Post
+      assert_false posts == "posts"
+    end
+  end
+
   def test_presence
     topics = Topic.all
 

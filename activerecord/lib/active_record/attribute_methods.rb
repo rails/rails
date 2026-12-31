@@ -751,6 +751,8 @@ module ActiveRecord
     # person.attribute_for_inspect(:tag_ids)
     # # => "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"
     # ```
+    #
+    #: (String | Symbol) -> String
     def attribute_for_inspect(attr_name)
       attr_name = attr_name.to_s
       attr_name = self.class.attribute_aliases[attr_name] || attr_name
@@ -807,6 +809,8 @@ module ActiveRecord
     # person[:organization_id] # => ActiveModel::MissingAttributeError: missing attribute 'organization_id' for Person
     # person[:id]              # => nil
     # ```
+    #
+    #: (String | Symbol) -> top
     def [](attr_name)
       read_attribute(attr_name) { |n| missing_attribute(n, caller) }
     end
