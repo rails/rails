@@ -1,3 +1,15 @@
+*   Use `image_processing` 2 in the `Gemfile` of new applications.
+
+    `image_processing` 1.x has two critical security advisories without a fixed
+    1.x release, so a new application failed its own `bin/bundler-audit`.
+
+    `image_processing` 2 no longer depends on `ruby-vips` or `mini_magick`. New
+    applications list `ruby-vips`; add `gem "mini_magick", "~> 5.1"` to use the
+    `:mini_magick` variant processor. The same applies to existing applications
+    that upgrade to `image_processing` 2.
+
+    *Viktor Schmidt*
+
 *   Put the `kamal` gem in the `development` group of the `Gemfile` of new applications.
 
     Kamal is deploy tooling, so it doesn't need to be in the production bundle. Since

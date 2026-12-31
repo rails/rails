@@ -37,20 +37,43 @@ module ApplicationTests
     def test_default_transformer_missing_gem_warning
       output = run_command("puts ActiveStorage.variant_transformer")
 
-      assert_includes(output, 'Generating image variants require the image_processing gem. Please add `gem "image_processing", "~> 1.2"` to your Gemfile')
+      assert_includes(output, 'Generating image variants require the image_processing gem. Please add `gem "image_processing", "~> 2.0"` to your Gemfile')
     end
 
     def test_default_transformer_with_gem_no_warning
       File.open("#{app_path}/Gemfile", "a") do |f|
         f.puts <<~GEMFILE
-          gem "image_processing", "~> 1.2"
+          gem "image_processing", "~> 2.0"
+          gem "ruby-vips", "~> 2.3"
         GEMFILE
       end
 
       output = run_command("puts ActiveStorage.variant_transformer")
 
-      assert_not_includes(output, 'Generating image variants require the image_processing gem. Please add `gem "image_processing", "~> 1.2"` to your Gemfile')
+      assert_not_includes(output, 'Generating image variants require the image_processing gem. Please add `gem "image_processing", "~> 2.0"` to your Gemfile')
       assert_includes(output, "ActiveStorage::Transformers::Vips")
+    end
+
+    def test_default_transformer_with_ruby_vips_missing_libvips_warning
+      File.open("#{app_path}/Gemfile", "a") { |f| f.puts 'gem "image_processing", "~> 2.0"' }
+      add_gem_stub "ruby-vips", "2.3.0", 'require "vips"'
+      File.write app_path("ruby-vips", "lib", "vips.rb"), <<~RUBY
+        raise LoadError, "Could not open library 'vips.so.42': libvips.so.42: cannot open shared object file"
+      RUBY
+
+      output = run_command("puts :booted")
+
+      assert_includes(output, "Using vips to process variants requires the libvips library")
+      assert_includes(output, "booted")
+    end
+
+    def test_default_transformer_missing_ruby_vips_warning
+      File.open("#{app_path}/Gemfile", "a") { |f| f.puts 'gem "image_processing", "~> 2.0"' }
+
+      output = run_command("puts :booted")
+
+      assert_includes(output, 'Please add `gem "ruby-vips", "~> 2.3"` to your Gemfile')
+      assert_includes(output, "booted")
     end
 
     def test_disabled_transformer_missing_gem_no_warning
@@ -58,7 +81,7 @@ module ApplicationTests
 
       output = run_command("puts ActiveStorage.variant_transformer")
 
-      assert_not_includes(output, 'Generating image variants require the image_processing gem. Please add `gem "image_processing", "~> 1.2"` to your Gemfile')
+      assert_not_includes(output, 'Generating image variants require the image_processing gem. Please add `gem "image_processing", "~> 2.0"` to your Gemfile')
       assert_includes(output, "ActiveStorage::Transformers::NullTransformer")
     end
 
