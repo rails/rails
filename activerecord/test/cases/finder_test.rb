@@ -401,6 +401,25 @@ class FinderTest < ActiveRecord::TestCase
     end
   end
 
+  def test_exists_with_offset_and_eager_load_of_a_has_one_skips_joined_rows
+    2.times { |i| VerySpecialComment.create!(post: posts(:welcome), body: "Comment #{i}") }
+    rows = Post.left_joins(:very_special_comment).pluck(:id).size
+    assert_operator rows, :>, Post.count
+
+    [Post.eager_load(:very_special_comment), Post.eager_load(:author).left_joins(:very_special_comment)].each do |posts|
+      assert_predicate posts.offset(rows - 1), :exists?
+      assert_not posts.offset(rows).exists?
+    end
+  end
+
+  def test_exists_with_offset_and_eager_load_and_distinct_select_skips_distinct_values
+    author_ids = Post.eager_load(:author).select(:author_id).distinct
+    count = Post.distinct.pluck(:author_id).size
+
+    assert_predicate author_ids.offset(count - 1), :exists?
+    assert_not author_ids.offset(count).exists?
+  end
+
   def test_exists_with_eager_load_keeps_joins_that_conditions_refer_to
     posts = Post.eager_load(:comments)
     count = Comment.distinct.count(:post_id)

@@ -1450,6 +1450,13 @@ module ActiveRecord
       end
     end
 
+    def without_eager_load # :nodoc:
+      # For a statement that loads nothing from the eager loaded tables: one row per
+      # record, for a limit to count, or nil if it needs the joined rows. The joins
+      # are built to decide, as the scope of an association can add an inner join.
+      apply_join_dependency(eager_loading: false).without_removable_joins
+    end
+
     # Returns nil if the relation needs its joins. Without them, there is one row
     # per record already.
     def without_removable_joins(order_source = order_columns_source) # :nodoc:
@@ -1463,8 +1470,7 @@ module ActiveRecord
     def distinct_without_removable_joins(column_names) # :nodoc:
       columns = arel_columns(column_names, references: false)
 
-      if distinct_on_values.empty? &&
-          columns.all? { |column| column.is_a?(Arel::Attributes::Attribute) && column.relation == table }
+      if columns.all? { |column| column.is_a?(Arel::Attributes::Attribute) && column.relation == table }
         without_removable_joins&.distinct!
       end
     end
@@ -1553,14 +1559,12 @@ module ActiveRecord
       def arel_for_update_or_delete_all(updates = {})
         return arel unless eager_loading?
 
-        relation = apply_join_dependency
-
         # SQL in the updates can refer to the joined tables.
         if updates.is_a?(Hash) && updates.each_value.none? { |value| Arel.arel_node?(value) }
-          relation = relation.without_removable_joins || relation
+          relation = without_eager_load
         end
 
-        relation.arel
+        (relation || apply_join_dependency).arel
       end
 
       # Each row is distinct already if it is a whole record of the table.
@@ -1763,7 +1767,7 @@ module ActiveRecord
         where_clause.references_only?(table) &&
           # A FROM clause can repeat the records by itself.
           from_clause.empty? &&
-          group_values.empty? && having_clause.empty? &&
+          group_values.empty? && having_clause.empty? && distinct_on_values.empty? &&
           # These are on the tables the query was written with.
           !lock_value && optimizer_hints_values.empty? &&
           build_joins([]).all?(Arel::Nodes::OuterJoin)

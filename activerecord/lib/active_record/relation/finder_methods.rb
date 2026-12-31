@@ -456,12 +456,17 @@ module ActiveRecord
         return distinct_on_subquery.exists?(conditions)
       end
 
-      relation =
-        if eager_loading?
-          construct_eager_loading_relation_for_exists(conditions)
-        else
-          construct_relation_for_exists(self, conditions)
-        end
+      if eager_loading?
+        # The joins can return several rows for a record, but the offset skips records.
+        records = spawn.reselect!(*primary_key).distinct! if offset_value && group_values.empty? && limits_records?
+        relation = construct_relation_for_exists(records || self, conditions)
+
+        # Otherwise the offset skips joined rows, as a has_one can match several too.
+        own = relation.without_eager_load if records || !offset_value
+        relation = own || relation.apply_join_dependency(eager_loading: false)
+      else
+        relation = construct_relation_for_exists(self, conditions)
+      end
       return false if relation.where_clause.contradiction?
 
       skip_query_cache_if_necessary do
@@ -564,50 +569,7 @@ module ActiveRecord
         end
       end
 
-    private
-      def construct_eager_loading_relation_for_exists(conditions)
-        apply_join_dependency(eager_loading: false) do |relation, join_dependency|
-          offset_skips_records = offset_value && group_values.empty? && limit_needs_distinct_records?(join_dependency)
-
-          if offset_skips_records
-            # The joins can return several rows for a record, but the offset skips records.
-            relation.select_values = Array(primary_key)
-            relation.distinct!
-          end
-
-          # The conditions can refer to the joined tables, so add them before
-          # looking at whether the joins are needed.
-          relation = construct_relation_for_exists(relation, conditions)
-
-          if offset_skips_records || !offset_value
-            # The order does not matter here, and has been removed already.
-            relation.without_removable_joins(:own) || relation
-          else
-            relation
-          end
-        end
-      end
-
-      def construct_relation_for_exists(relation, conditions)
-        conditions = sanitize_forbidden_attributes(conditions)
-
-        if relation.distinct_value && relation.offset_value
-          relation = relation.except(:order, :fallback_order).limit!(1)
-        else
-          relation = relation.except(:select, :distinct, :order, :fallback_order)._select!(ONE_AS_ONE_LITERAL).limit!(1)
-        end
-
-        case conditions
-        when Array, Hash
-          relation._where!(conditions) unless conditions.empty?
-        else
-          relation._where!(primary_key => conditions) unless conditions == :none
-        end
-
-        relation
-      end
-
-      def apply_join_dependency(eager_loading: group_values.empty?)
+      def apply_join_dependency(eager_loading: group_values.empty?) # :nodoc:
         join_dependency = construct_join_dependency(
           eager_load_values | includes_values, Arel::Nodes::OuterJoin
         )
@@ -626,6 +588,26 @@ module ActiveRecord
         else
           relation
         end
+      end
+
+    private
+      def construct_relation_for_exists(relation, conditions)
+        conditions = sanitize_forbidden_attributes(conditions)
+
+        if relation.distinct_value && relation.offset_value
+          relation = relation.except(:order, :fallback_order).limit!(1)
+        else
+          relation = relation.except(:select, :distinct, :order, :fallback_order)._select!(ONE_AS_ONE_LITERAL).limit!(1)
+        end
+
+        case conditions
+        when Array, Hash
+          relation._where!(conditions) unless conditions.empty?
+        else
+          relation._where!(primary_key => conditions) unless conditions == :none
+        end
+
+        relation
       end
 
       # The order is in the SELECT too, where PostgreSQL has to find the same
@@ -722,8 +704,11 @@ module ActiveRecord
       # With DISTINCT, a limit or an offset counts distinct values, unless it has
       # to count the records of a joined collection.
       def limits_distinct_values?
-        distinct_value && has_limit_or_offset? &&
-          apply_join_dependency(eager_loading: false) { |_, join_dependency| !limit_needs_distinct_records?(join_dependency) }
+        distinct_value && has_limit_or_offset? && !limits_records?
+      end
+
+      def limits_records?
+        apply_join_dependency(eager_loading: false) { |_, join_dependency| limit_needs_distinct_records?(join_dependency) }
       end
 
       def using_limitable_reflections?(reflections)
