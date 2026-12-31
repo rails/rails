@@ -29,8 +29,11 @@ module ActiveRecord
           predicate_builder: relation.predicate_builder
         )
         hash.each do |k, v|
-          k = :_select if k == :select
-          if Array === v
+          if k == :select
+            # In `merge`, `{ authors: :name }` is a table and its column, while
+            # `select` reads it as a column and its alias.
+            other.select_values = Array === v ? v : [v]
+          elsif Array === v
             other.public_send("#{k}!", *v)
           else
             other.public_send("#{k}!", v)
