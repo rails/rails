@@ -9,14 +9,12 @@ module ActiveJob
         @job = job
       end
 
+      # The job is left out: an app's `serialize` and `deserialize` can depend on
+      # the current tenant or on a record another process doesn't have.
       def marshal_dump
-        @job.serialize
-      rescue SerializationError
-        nil
       end
 
-      def marshal_load(data)
-        @job = ActiveJob::Base.deserialize(data) if data
+      def marshal_load(_)
       end
     end
 
