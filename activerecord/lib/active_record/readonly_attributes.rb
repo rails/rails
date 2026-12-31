@@ -40,6 +40,9 @@ module ActiveRecord
           # generated their own writers.
           undefine_attribute_methods
           descendants.each(&:undefine_attribute_methods)
+          # Records of this class reach the writers of its ancestors when an
+          # override in an ancestor calls super.
+          concrete_ancestors.each(&:expire_attribute_methods)
           include(HasReadonlyAttributes)
         end
       end
@@ -57,14 +60,14 @@ module ActiveRecord
 
       private
         def define_method_attribute=(canonical_name, owner:, as: canonical_name)
-          if ActiveRecord._raise_on_assign_to_attr_readonly && readonly_attribute?(canonical_name)
+          if ActiveRecord._raise_on_assign_to_attr_readonly && readonly_attribute_writer?(canonical_name)
             ActiveModel::AttributeMethods::AttrNames.define_attribute_accessor_method(
               canonical_name, writer: true,
             ) do |temp_method_name, attr_name_expr|
               owner.define_cached_method(temp_method_name, as: "#{as}=", namespace: :active_record_readonly) do |batch|
                 batch <<
                   "def #{temp_method_name}(value)" <<
-                  "  unless new_record?" <<
+                  "  if !new_record? && self.class.readonly_attribute?(#{attr_name_expr})" <<
                   "    raise ActiveRecord::ReadonlyAttributeError.new(#{attr_name_expr})" <<
                   "  end" <<
                   "  @attributes.write_from_user(#{attr_name_expr}, value)" <<
@@ -74,6 +77,13 @@ module ActiveRecord
           else
             super
           end
+        end
+
+        # The attribute can be readonly in a subclass only, and the models that
+        # inherit from an abstract class aren't known yet.
+        #: (String) -> bool
+        def readonly_attribute_writer?(name)
+          readonly_attribute?(name) || abstract_class? || descendants.any? { |model| model.readonly_attribute?(name) }
         end
 
         def same_attribute_methods_as?(parent, name)
