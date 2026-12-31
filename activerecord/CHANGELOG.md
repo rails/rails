@@ -1,3 +1,25 @@
+*   Fix the counter cache of the source association when deleting several records
+    from a `has_many :through`, or a record that is in it more than once.
+
+    ```ruby
+    class Categorization < ActiveRecord::Base
+      belongs_to :author
+      belongs_to :category, counter_cache: true
+    end
+
+    author.categories << general << general
+    author.categories.delete(general)
+
+    general.reload.categorizations_count
+    # Before: 1
+    # After:  0
+    ```
+
+    The counter of a record that isn't in the association was also decremented, if
+    another record was deleted in the same call.
+
+    *Naman Singh*
+
 *   Fix the counter cache not being decremented when a `has_one` record with
     `dependent: :delete` is replaced or removed.
 

@@ -267,6 +267,10 @@ module ActiveRecord
           scope = scope.where(through_scope_attributes)
           scope.where_clause += through_scope_conditions(scope)
 
+          if method != :destroy && source_reflection.options[:counter_cache]
+            source_counts = through_record_counts(scope, records)
+          end
+
           case method
           when :destroy
             if scope.model.primary_key
@@ -283,9 +287,11 @@ module ActiveRecord
 
           delete_through_records(records)
 
-          if count > 0 && source_reflection.options[:counter_cache] && method != :destroy
+          if count > 0 && source_counts
             counter = source_reflection.counter_cache_column
-            klass.decrement_counter counter, records.map(&:id)
+            source_counts.group_by { |_, record_count| record_count || count }.each do |difference, group|
+              klass.decrement_counter(counter, group.map { |record, _| record.id }, by: difference)
+            end
           end
 
           if through_reflection.collection? && update_through_counter?(method)
@@ -295,6 +301,26 @@ module ActiveRecord
           end
 
           count
+        end
+
+        # A record can have several through records in the scope, or none. Returns nil
+        # for a single record, whose count is the number of deleted rows.
+        def through_record_counts(scope, records)
+          records = records.uniq
+          return { records.first => nil } if records.one?
+
+          route = reflection.source_association_route
+          types = route.origin_key.map { |column| scope.model.type_for_attribute(column) }
+          primary_key = Array(scope.model.primary_key)
+          rows = scope.pluck(*primary_key, *route.origin_key).map { |row| Array(row) }
+          # A join in the scope can repeat a through record.
+          rows.uniq! if primary_key.any?
+          counts = rows.map { |row| row.drop(primary_key.size) }.tally
+
+          records.index_with do |record|
+            key = route.destination_key.map.with_index { |column, index| types[index].cast(record.read_attr(column)) }
+            counts[key]
+          end.compact
         end
 
         def difference(a, b)
