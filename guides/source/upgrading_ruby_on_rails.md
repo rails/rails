@@ -282,6 +282,19 @@ end
 
 `Rails.application.routes.default_url_options` is not affected.
 
+### Inflection rules are frozen after boot
+
+Adding or clearing inflection rules once the application has booted now raises a `FrozenError`. Look for calls to
+`ActiveSupport::Inflector.inflections` in code that first runs or runs again after boot, such as a model autoloaded in
+development or a `to_prepare` block on a reload, and move the rules to an initializer:
+
+```ruby
+# config/initializers/inflections.rb
+ActiveSupport::Inflector.inflections(:en) do |inflect|
+  inflect.irregular "cactus", "cacti"
+end
+```
+
 ### The old Active Record 6.1 marshalling format was removed.
 
 If your application still sets `active_record.marshalling_format_version = 6.1`, which may
