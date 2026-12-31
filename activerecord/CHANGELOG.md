@@ -1,3 +1,24 @@
+*   Fix `count` with `group` and `having` on relations with `eager_load` or
+    `includes` on PostgreSQL and MySQL.
+
+    The primary key was selected next to the count, which raised an error unless
+    the query was grouped by it:
+
+    ```ruby
+    Post.eager_load(:author).group(:title).having("MAX(posts.tags_count) > 10").count
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(DISTINCT posts.id), posts.id, posts.title FROM posts ...
+    GROUP BY posts.title HAVING (MAX(posts.tags_count) > 10)
+    -- After
+    SELECT COUNT(DISTINCT posts.id), posts.title FROM posts ...
+    GROUP BY posts.title HAVING (MAX(posts.tags_count) > 10)
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix a `has_many :through` returning the same record several times if the
     scope of the association it goes through joins its source.
 
