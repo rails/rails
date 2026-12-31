@@ -268,6 +268,41 @@ module ActiveRecord
       assert_equal (Post.ids - Post.joins(:special_comments).ids).sort, relation.ids.sort
     end
 
+    def test_block_nests_missing_as_a_subquery_without_the_config
+      assert_not ActiveRecord.where_association_uses_subquery
+
+      # An author with comments also has a post without any, which a join would
+      # match as missing them.
+      relation = Post.where.associated(:author) { where.missing(:comments) }
+
+      assert_equal Post.where(author: Author.where.not(id: Author.joins(:comments))).ids.sort, relation.ids.sort
+    end
+
+    def test_block_nests_missing_on_a_self_referential_association_without_the_config
+      assert_not ActiveRecord.where_association_uses_subquery
+
+      relation = Comment.where.associated(:children) { where.missing(:children) }
+
+      assert_equal [comments(:greetings)], relation.to_a
+    end
+
+    def test_block_nests_associated_as_a_subquery_without_the_config
+      assert_not ActiveRecord.where_association_uses_subquery
+
+      nested = Post.where.associated(:author) { where(name: "David").where.associated(:comments) }
+
+      assert_equal with_subquery { Post.where.associated(:author) { where(name: "David").where.associated(:comments) }.to_sql }, nested.to_sql
+      assert_no_match(/JOIN/, Post.where.associated(:author) { where.associated(:posts) }.to_sql)
+    end
+
+    def test_block_leaves_relations_outside_of_it_to_the_config
+      assert_not ActiveRecord.where_association_uses_subquery
+
+      relation = Post.where.associated(:comments) { where(type: "SpecialComment") }
+
+      assert_match(/JOIN/, relation.where.associated(:author).to_sql)
+    end
+
     def test_block_requires_a_single_association
       error = assert_raises(ArgumentError) do
         with_subquery { Post.where.associated(:comments, :author) { where(id: 1) } }
