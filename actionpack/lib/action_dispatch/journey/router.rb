@@ -2,6 +2,7 @@
 
 require "cgi/escape"
 require "cgi/util" if RUBY_VERSION < "3.5"
+require "rack/body_proxy"
 require "action_dispatch/journey/router/utils"
 require "action_dispatch/journey/routes"
 require "action_dispatch/journey/formatter"
@@ -26,38 +27,26 @@ module ActionDispatch
         nil
       end
 
+      # Closing the body of a passed response can release what a later route still
+      # uses, such as uploaded files or the executor's state. So these bodies are
+      # closed along with the body of the returned response.
       def serve(req)
-        # A static path is certain to match its precomputed route first:
-        # dispatch to it without running the full matcher. If its app responds
-        # with X-Cascade "pass", fall through to the regular scan, skipping
-        # the route that already declined.
-        if (route = routes.static_exact_map[req.request_method]&.[](req.path_info))
-          req_params = req.path_parameters
-          req.path_parameters = req_params.empty? ? route.defaults.dup : req_params.merge(route.defaults)
-          req.route = route
+        passed_body = nil
 
-          _, headers, body = response = route.app.serve(req)
-
-          return response unless headers[Constants::X_CASCADE] == "pass"
-
-          body.close if body.respond_to?(:close)
-          req.path_parameters = req_params
+        status, headers, body = response = dispatch(req) do |discarded_body|
+          if discarded_body.respond_to?(:close)
+            previous_body = passed_body
+            passed_body = ::Rack::BodyProxy.new(discarded_body) { previous_body&.close }
+          end
         end
 
-        recognize(req) do |matched_route, parameters|
-          next if matched_route.equal?(route)
+        # A hijacked connection may never close its body.
+        return response if passed_body.nil? || hijacked?(req, status, headers)
 
-          req.path_parameters = parameters
-          req.route = matched_route
-
-          _, headers, body = response = matched_route.app.serve(req)
-
-          return response unless headers[Constants::X_CASCADE] == "pass"
-
-          body.close if body.respond_to?(:close)
-        end
-
-        [404, { Constants::X_CASCADE => "pass" }, ["Not Found"]]
+        deferred_body, passed_body = passed_body, nil
+        [status, headers, ::Rack::BodyProxy.new(body) { deferred_body.close }]
+      ensure
+        passed_body&.close
       end
 
       def recognize(req, &block)
@@ -120,6 +109,44 @@ module ActionDispatch
       end
 
       private
+        def dispatch(req)
+          # A static path is certain to match its precomputed route first:
+          # dispatch to it without running the full matcher. If its app responds
+          # with X-Cascade "pass", fall through to the regular scan, skipping
+          # the route that already declined.
+          if (route = routes.static_exact_map[req.request_method]&.[](req.path_info))
+            req_params = req.path_parameters
+            req.path_parameters = req_params.empty? ? route.defaults.dup : req_params.merge(route.defaults)
+            req.route = route
+
+            _, headers, body = response = route.app.serve(req)
+
+            return response unless headers[Constants::X_CASCADE] == "pass"
+
+            yield body
+            req.path_parameters = req_params
+          end
+
+          recognize(req) do |matched_route, parameters|
+            next if matched_route.equal?(route)
+
+            req.path_parameters = parameters
+            req.route = matched_route
+
+            _, headers, body = response = matched_route.app.serve(req)
+
+            return response unless headers[Constants::X_CASCADE] == "pass"
+
+            yield body
+          end
+
+          [404, { Constants::X_CASCADE => "pass" }, ["Not Found"]]
+        end
+
+        def hijacked?(req, status, headers)
+          req.env["rack.hijack_io"] || status == 101 || headers.key?("rack.hijack")
+        end
+
         def simulator
           routes.simulator
         end
