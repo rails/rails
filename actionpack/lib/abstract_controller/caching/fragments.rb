@@ -65,6 +65,8 @@ module AbstractController
       # with `:views`, followed by `ENV["RAILS_CACHE_ID"]` or
       # `ENV["RAILS_APP_VERSION"]` if set, followed by any controller-wide key prefix
       # values, ending with the specified `key` value.
+      #
+      #: (top) -> Array[top]
       def combined_fragment_cache_key(key)
         head = self.class.fragment_cache_keys.map { |k| instance_exec(&k) }
         tail = key.is_a?(Hash) ? url_for(key).split("://").last : key

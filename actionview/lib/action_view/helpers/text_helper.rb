@@ -67,6 +67,7 @@ module ActionView
       # <% end %>
       # ```
       #
+      #: (_ToS) -> void
       def concat(string)
         output_buffer << string
       end

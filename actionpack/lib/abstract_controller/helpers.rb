@@ -63,6 +63,8 @@ module AbstractController
       # When a class is inherited, wrap its helper module in a new module. This
       # ensures that the parent class's module can be changed independently of the
       # child class's.
+      #
+      #: (Class) -> void
       def inherited(klass)
         # Inherited from parent by default
         klass._helpers = nil

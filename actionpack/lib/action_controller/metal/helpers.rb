@@ -108,6 +108,7 @@ module ActionController
       # #### Returns
       # *   `array` - A normalized list of modules for the list of helpers provided.
       #
+      #: (Array[String | Symbol | Module]) -> Array[Module]
       def modules_for_helpers(args)
         args += all_application_helpers if args.delete(:all)
         super(args)

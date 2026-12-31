@@ -534,6 +534,8 @@ module ActionMailer
       # Register an Observer which will be notified when mail is delivered.
       # Either a class, string, or symbol can be passed in as the Observer.
       # If a string or symbol is passed in it will be camelized and constantized.
+      #
+      #: (String | Symbol | Class) -> void
       def register_observer(observer)
         Mail.register_observer(observer_class_for(observer))
       end
@@ -541,6 +543,8 @@ module ActionMailer
       # Unregister a previously registered Observer.
       # Either a class, string, or symbol can be passed in as the Observer.
       # If a string or symbol is passed in it will be camelized and constantized.
+      #
+      #: (String | Symbol | Class) -> void
       def unregister_observer(observer)
         Mail.unregister_observer(observer_class_for(observer))
       end
@@ -548,6 +552,8 @@ module ActionMailer
       # Register an Interceptor which will be called before mail is sent.
       # Either a class, string, or symbol can be passed in as the Interceptor.
       # If a string or symbol is passed in it will be camelized and constantized.
+      #
+      #: (String | Symbol | Class) -> void
       def register_interceptor(interceptor)
         Mail.register_interceptor(observer_class_for(interceptor))
       end
@@ -555,6 +561,8 @@ module ActionMailer
       # Unregister a previously registered Interceptor.
       # Either a class, string, or symbol can be passed in as the Interceptor.
       # If a string or symbol is passed in it will be camelized and constantized.
+      #
+      #: (String | Symbol | Class) -> void
       def unregister_interceptor(interceptor)
         Mail.unregister_interceptor(observer_class_for(interceptor))
       end

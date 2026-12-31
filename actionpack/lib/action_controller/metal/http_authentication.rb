@@ -536,6 +536,7 @@ module ActionController
       #
       # *   `request` - ActionDispatch::Request instance with the current headers.
       #
+      #: (ActionDispatch::Request) -> [ String?, ActiveSupport::HashWithIndifferentAccess ]?
       def token_and_options(request)
         authorization_request = request.authorization.to_s
         if normalize_schemes(SCHEMES).include?(normalize_scheme(authorization_request[AUTH_SCHEME_REGEX, 1]))
@@ -555,6 +556,8 @@ module ActionController
       end
 
       # This removes the `"` characters wrapping the value.
+      #
+      #: (Array[Array[String]]) -> Array[Array[String]]
       def rewrite_param_values(array_params)
         array_params.each { |param| (param[1] || +"").gsub! %r/^"|"$/, "" }
       end

@@ -78,6 +78,29 @@ class ViewLoadPathsTest < ActionController::TestCase
     assert_paths FIXTURE_LOAD_PATH, "foo", "bar", "baz", FIXTURE_LOAD_PATH
   end
 
+  def test_view_paths_can_be_pathnames_resolvers_and_path_sets
+    resolver = ActionView::FileSystemResolver.new(File.expand_path("foo"))
+
+    [Pathname.new("foo"), resolver, ActionView::PathSet.new([resolver]), [Pathname.new("foo")], [resolver]].each do |path|
+      TestController.view_paths = path
+      assert_paths TestController, "foo"
+
+      TestController.view_paths = "bar"
+      TestController.append_view_path(path)
+      assert_paths TestController, "bar", "foo"
+
+      TestController.view_paths = "bar"
+      TestController.prepend_view_path(path)
+      assert_paths TestController, "foo", "bar"
+
+      TestController.view_paths = "bar"
+      controller = TestController.new
+      controller.append_view_path(path)
+      controller.prepend_view_path(path)
+      assert_equal expand(["foo", "bar", "foo"]), controller.view_paths.map(&:to_s)
+    end
+  end
+
   def test_template_appends_view_path_correctly
     @controller.instance_variable_set :@template, ActionView::Base.with_view_paths(TestController.view_paths, {}, @controller)
     class_view_paths = TestController.view_paths

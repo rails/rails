@@ -336,6 +336,10 @@ module SanitizeHelperVendorTests
     assert_includes(result, "height")
   end
 
+  def test_strip_links_returns_nil_for_nil
+    assert_nil(@subject.strip_links(nil))
+  end
+
   def test_strip_tags_returns_nil_for_nil
     assert_nil(@subject.strip_tags(nil))
   end
