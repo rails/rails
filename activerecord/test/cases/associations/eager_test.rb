@@ -325,6 +325,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
       }
       has_many :sql_joined_posts, -> { joins(:categorizations).where("categorizations.category_id = 1") }
       has_many :nested_joined_posts, -> { joins(categorizations: :category).where("categories.name": "General") }
+      has_many :string_nested_joined_posts, -> { joins(categorizations: "category").where("categories.name": "General") }
       has_many :joined_named_posts, -> { joins(:categorizations, :categories).where("categorizations.category_id": 1) }
       has_many :general_posts_of_owner, ->(author) { joins(:categories).where("categorizations.category_id": 1, author_id: author.id) }
       has_many :named_posts, -> { joins(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
@@ -366,6 +367,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
     has_many :sql_joined_post_categorizations, through: :sql_joined_posts, source: :categorizations
     has_many :nested_joined_post_categorizations, through: :nested_joined_posts, source: :categorizations
+    has_many :string_nested_joined_post_categorizations, through: :string_nested_joined_posts, source: :categorizations
     has_many :joined_named_post_categorizations, through: :joined_named_posts, source: :categorizations
 
     has_many :left_joined_authored_categorizations, through: :left_joined_authored_posts, source: :authored_categorizations
@@ -526,6 +528,20 @@ class EagerAssociationTest < ActiveRecord::TestCase
     technology = Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
 
     assert_includes author.nested_joined_post_categorizations, technology
+    assert_includes author.string_nested_joined_post_categorizations, technology
+  end
+
+  def test_reading_through_a_scope_with_a_left_join_nested_under_the_source
+    author = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :general_nested_categorizations, -> {
+        left_joins(category: "categorizations").where("categories.name": "General")
+      }, class_name: "Categorization", foreign_key: :author_id
+      has_many :general_categories, through: :general_nested_categorizations, source: :category
+    end.find(authors(:david).id)
+
+    assert_equal [categories(:general)], author.general_categories.distinct
   end
 
   def test_reading_through_a_scope_that_joins_a_singular_source_twice_applies_its_conditions_to_the_source

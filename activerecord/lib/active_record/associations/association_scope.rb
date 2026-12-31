@@ -94,8 +94,6 @@ module ActiveRecord
           def association_route(**)
             @route
           end
-
-          def all_includes(&); nil; end
         end
 
         def get_chain(reflection, association, scope, routes)
@@ -134,75 +132,7 @@ module ActiveRecord
 
           fixed_clause = scope.where_clause - where_clause - key_clause
 
-          chain_head = chain.first
-          items = chain.map do |reflection|
-            reflection.constraints.map { |item| [item, eval_scope(reflection, item, owner)] }
-          end
-          taken_names = nil
-
-          chain.zip(items).reverse_each do |reflection, scope_items|
-            scope_items.each do |scope_chain_item, item|
-              if scope_chain_item == chain_head.scope
-                scope.merge! item.except(:where, :includes, :unscope, :order)
-              elsif item.distinct_on_values.any?
-                # The scope of a middle association is joined in, where
-                # DISTINCT ON would pick from the joined rows.
-                raise ArgumentError, "Cannot load the association '#{chain_head.name}' through '#{reflection.name}', its scope uses distinct_on. Use preload instead."
-              elsif !item.references_values.empty? || references_other_tables?(item, chain)
-                unless reflection.equal?(chain_head)
-                  taken_names ||= chain.map { |link| link.aliased_table.name } +
-                    items.first.flat_map { |_, head_item| joined_names(scope_joins(head_item).first) }
-
-                  read_link = chain[chain.index { |link| link.equal?(reflection) } - 1]
-                  joins_source = joins_source?(item, read_link)
-                end
-
-                rerooted = []
-                item.joins_values = item.joins_values.filter_map do |join|
-                  without_redundant_joins(reflection, item, chain, join, rerooted)
-                end
-                scope.joins!(*rerooted) unless rerooted.empty?
-                item.left_outer_joins_values = item.left_outer_joins_values.reject do |join|
-                  redundant_join?(reflection, item, chain, join)
-                end
-
-                aliased_clause = nil
-                unless reflection.equal?(chain_head)
-                  joins, tables = scope_joins(item, taken_names)
-                  taken_names |= joined_names(joins)
-                  tables.delete(item.model.table_name)
-                  # If the scope joins the source itself, its conditions are on the source.
-                  tables.delete(read_link.klass.table_name) if joins_source
-                  aliased_clause = item.where_clause.replace_tables(tables)
-                end
-
-                if aliased_clause && aliased_clause != item.where_clause
-                  # Join the tables now, to keep the aliases that the conditions read.
-                  item.where_clause = aliased_clause
-                  scope.joins!(*joins)
-                else
-                  scope.merge! item.only(:joins, :left_outer_joins)
-                  # The joins go by the names of the associations that the conditions use.
-                  scope.references_values |= item.references_values - [item.model.table_name]
-
-                  associations = item.eager_load_values | item.includes_values
-
-                  unless associations.empty?
-                    scope.joins! item.construct_join_dependency(associations, Arel::Nodes::OuterJoin)
-                  end
-                end
-              end
-
-              reflection.all_includes do
-                scope.includes_values |= item.includes_values
-              end
-
-              scope.unscope!(*item.table_name_qualified_unscope_values)
-              scope.where_clause += item.where_clause
-              scope.order_values = item.order_values | scope.order_values
-              scope.fallback_order_values = item.fallback_order_values | scope.fallback_order_values
-            end
-          end
+          merge_scopes(scope, owner, chain)
 
           chain.first.keep_owner_conditions(scope, key_clause, fixed_clause)
 
@@ -219,6 +149,84 @@ module ActiveRecord
           end
 
           scope
+        end
+
+        # Merges the scopes of the links, from the one next to the owner to the
+        # association's own.
+        def merge_scopes(scope, owner, chain)
+          items = chain.map do |reflection|
+            reflection.constraints.map { |item| [item, eval_scope(reflection, item, owner)] }
+          end
+          taken_names = nil
+
+          (chain.length - 1).downto(0) do |index|
+            items[index].each do |scope_chain_item, item|
+              if scope_chain_item == chain.first.scope
+                scope.merge! item.except(:where, :includes, :unscope, :order)
+              elsif item.distinct_on_values.any?
+                # The scope of a middle association is joined in, where
+                # DISTINCT ON would pick from the joined rows.
+                raise ArgumentError, "Cannot load the association '#{chain.first.name}' through '#{chain[index].name}', its scope uses distinct_on. Use preload instead."
+              elsif reads_joins?(item, chain)
+                # Decided first, as the join of the source is one that is left out.
+                own_tables = tables_on_chain(item, chain, index)
+                drop_redundant_joins(scope, item, chain, index)
+
+                unless index.zero?
+                  taken_names ||= chain.map { |link| link.aliased_table.name } +
+                    items.first.flat_map { |_, head_item| joined_names(scope_joins(head_item).first) }
+                  aliased_joins = alias_joins(item, own_tables, taken_names)
+                end
+
+                aliased_joins ? scope.joins!(*aliased_joins) : merge_joins(scope, item)
+              end
+
+              scope.includes_values |= item.includes_values if index.zero?
+              scope.unscope!(*item.table_name_qualified_unscope_values)
+              scope.where_clause += item.where_clause
+              scope.order_values = item.order_values | scope.order_values
+              scope.fallback_order_values = item.fallback_order_values | scope.fallback_order_values
+            end
+          end
+        end
+
+        # Whether the chain needs the joins of a scope: if it references tables, or
+        # if its conditions read others without `references`, e.g. by `merge`.
+        def reads_joins?(item, chain)
+          return true unless item.references_values.empty?
+          return false if item.joins_values.empty? && item.left_outer_joins_values.empty?
+
+          item.where_clause.references_other_tables?(item.table, chain.map(&:aliased_table))
+        end
+
+        # Joins by the names of the associations, which the conditions use too.
+        def merge_joins(scope, item)
+          scope.merge! item.only(:joins, :left_outer_joins)
+          scope.references_values |= item.references_values - [item.model.table_name]
+
+          associations = item.eager_load_values | item.includes_values
+          scope.joins!(item.construct_join_dependency(associations, Arel::Nodes::OuterJoin)) unless associations.empty?
+        end
+
+        # The names under which the conditions of a link's scope read the tables of
+        # the chain: its own and, if the scope joins the source itself, that one's.
+        def tables_on_chain(item, chain, index)
+          names = [item.model.table_name]
+          names << chain[index - 1].klass.table_name if index > 0 && joins_source?(item, chain[index - 1])
+          names
+        end
+
+        # Returns the joins of a link's scope if they take aliases that its
+        # conditions have to read, and makes the conditions read them.
+        def alias_joins(item, own_tables, taken_names)
+          joins, tables = scope_joins(item, taken_names)
+          taken_names.concat(joined_names(joins))
+
+          aliased_clause = item.where_clause.replace_tables(tables.except(*own_tables))
+          return if aliased_clause == item.where_clause
+
+          item.where_clause = aliased_clause
+          joins
         end
 
         # The name a subquery of this one's goes by. An alias carries no schema
@@ -387,37 +395,30 @@ module ActiveRecord
           Arel::Nodes::Grouping.new(predicate)
         end
 
-        # Its joins are needed if the where refers to other tables without
-        # `references`, e.g. by `merge`.
-        def references_other_tables?(item, chain)
-          return false if item.joins_values.empty? && item.left_outer_joins_values.empty?
-
-          item.where_clause.references_other_tables?(item.table, chain.map(&:aliased_table))
-        end
-
-        # The `joins` value without the joins the chain already makes, or `nil`
-        # when it names none but those. `joins` flattens arrays, so a name is
-        # given on its own or as a `Hash` key; the names nested under a key are
-        # on another class.
-        def without_redundant_joins(scope_reflection, item, chain, join, rerooted)
-          case join
-          when Symbol
-            join unless redundant_join?(scope_reflection, item, chain, join)
-          when Hash
-            kept = join.reject do |name, nested|
-              drop_join?(scope_reflection, item, chain, name, nested, rerooted)
+        # Leaves the joins the chain already makes out of the scope of a link.
+        # `joins` flattens arrays, so a name is given on its own or as a `Hash`
+        # key; the names nested under a key are on another class.
+        def drop_redundant_joins(scope, item, chain, index)
+          item.joins_values = item.joins_values.filter_map do |join|
+            case join
+            when Symbol
+              join unless redundant_join?(item, chain, index, join)
+            when Hash
+              join.reject { |name, nested| drop_join?(scope, item, chain, index, name, nested) }.presence
+            else
+              join
             end
-            kept unless kept.empty?
-          else
-            join
+          end
+          item.left_outer_joins_values = item.left_outer_joins_values.reject do |join|
+            redundant_join?(item, chain, index, join)
           end
         end
 
         # Whether a `Hash` entry of a `joins` value goes away with the join its
         # name makes. The joins nested under the name read the class the name
         # joins, so they only stay when there is a table left to hang them on.
-        def drop_join?(scope_reflection, item, chain, name, nested, rerooted)
-          return false unless redundant_join?(scope_reflection, item, chain, name)
+        def drop_join?(scope, item, chain, index, name, nested)
+          return false unless redundant_join?(item, chain, index, name)
           return true if nested.nil? || (nested.respond_to?(:empty?) && nested.empty?)
 
           # The chain reads that very class as the `FROM` table when the name is
@@ -433,28 +434,31 @@ module ActiveRecord
           # so the chain has to read that class there, or one of its subclasses.
           return false if source_reflection.polymorphic? || !(chain.first.klass <= source_reflection.klass)
 
-          rerooted.concat(Array.wrap(nested))
+          scope.joins!(*Array.wrap(nested))
           true
         end
 
-        def redundant_join?(scope_reflection, item, chain, join)
-          return false unless join.is_a?(Symbol)
-
-          reflection = item.model._reflect_on_association(join)
-
+        def redundant_join?(item, chain, index, name)
+          reflection = item.model._reflect_on_association(name) if name.is_a?(Symbol)
           return false unless reflection && !reflection.through_reflection?
 
           # The conditions read the join by the name of the association.
-          return false if join.name != reflection.table_name && item.references_values.include?(join.name)
+          return false if name.name != reflection.table_name && item.references_values.include?(name.name)
 
           # The chain reads the source reflection's table as the `FROM` table, and
           # the scope's conditions are qualified with the table name, so they are
           # applied to it. Joining a collection again repeats its records. It leaves
           # some out only if the association's scope removes a condition of the source.
-          return true if scope_reflection.equal?(chain[1]) && chain.first.source_reflection == reflection
+          return true if index == 1 && chain.first.source_reflection == reflection
 
           # The scope's join of another collection can read other rows than the chain.
           !reflection.collection? && chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
+        end
+
+        def joins_source?(item, link)
+          values = item.joins_values + item.left_outer_joins_values + item.eager_load_values + item.includes_values
+          names = values.flat_map { |value| value.is_a?(Hash) ? value.keys : [value] }
+          names.any? { |name| name.is_a?(Symbol) && item.model._reflect_on_association(name) == link.source_reflection }
         end
 
         # Returns the joins of a scope, which take an alias for the tables in `names`,
@@ -467,14 +471,6 @@ module ActiveRecord
           item.joins!(item.construct_join_dependency(associations, Arel::Nodes::OuterJoin)) unless associations.empty?
           tables = {}
           [item.arel(aliases_without(names), tables).join_sources, tables]
-        end
-
-        def joins_source?(item, link)
-          values = item.joins_values + item.left_outer_joins_values + item.eager_load_values + item.includes_values
-          values.any? do |value|
-            names = value.is_a?(Hash) ? value.keys : [value]
-            names.any? { |name| name.is_a?(Symbol) && item.model._reflect_on_association(name) == link.source_reflection }
-          end
         end
 
         def joined_names(joins)

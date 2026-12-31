@@ -1826,8 +1826,6 @@ module ActiveRecord
       def association_route(**)
         @route
       end
-
-      def all_includes; yield; end
     end
   end
 end
