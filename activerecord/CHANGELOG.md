@@ -1,3 +1,30 @@
+*   Fix `size` of a `has_many` with a counter cache and no detected inverse after
+    its records are saved or destroyed.
+
+    These changes don't always reach the counter in the owner's memory. Once a
+    record was saved or removed through the collection, count in the database.
+
+    ```ruby
+    class Topic < ActiveRecord::Base
+      has_many :replies, foreign_key: :parent_id
+    end
+
+    class Reply < ActiveRecord::Base
+      belongs_to :topic, foreign_key: :parent_id, counter_cache: true
+    end
+
+    topic.replies.size # => 2
+    topic.replies.build.save!
+
+    # Before
+    topic.replies.size # => 2
+
+    # After
+    topic.replies.size # => 3
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `size` of a `has_many` whose model has a `default_scope` with `group`.
 
     It returned a hash with the size of each group, or raised an error if the

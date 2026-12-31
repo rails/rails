@@ -51,6 +51,11 @@ module ActiveRecord
         super
       end
 
+      def reset
+        super
+        @records_removed = false
+      end
+
       private
         def each_destroy_async_batch(relation, primary_key, &block)
           batch_size = owner.class.destroy_association_async_batch_size
@@ -68,7 +73,8 @@ module ActiveRecord
 
         # Returns the number of records in this collection.
         #
-        # If the association has a counter cache it gets that value. Otherwise
+        # If the association has a counter cache it gets that value, unless
+        # changes to the collection may have left it outdated. Otherwise
         # it will attempt to do a count via SQL, bounded to `:limit` if
         # there's one. Some configuration options like :group make it impossible
         # to do an SQL count, in those cases the array count will be used.
@@ -80,7 +86,7 @@ module ActiveRecord
         # If the collection is empty the target is set to an empty array and
         # the loaded flag is set to true as well.
         def count_records
-          count = if reflection.has_active_cached_counter?
+          count = if reflection.has_active_cached_counter? && !cached_counter_outdated?
             owner.read_attr(reflection.counter_cache_column).to_i
           else
             scope.count(:all)
@@ -99,6 +105,18 @@ module ActiveRecord
           end
 
           [association_scope.limit_value, count].compact.min
+        end
+
+        # Without a detected inverse, saving or removing a record may change the
+        # counter in the database and not the one in memory.
+        def cached_counter_outdated?
+          !reflection.inverse_updates_counter_in_memory? &&
+            (@records_removed || !target.all?(&:new_record?))
+        end
+
+        def remove_records(...)
+          @records_removed = true
+          super
         end
 
         def update_counter(difference, reflection = reflection())

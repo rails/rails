@@ -1653,6 +1653,43 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal topics(:first).replies.to_a, topic.replies.to_a
   end
 
+  def test_size_after_saving_a_built_record_with_cached_counter_and_no_inverse
+    topic = Topic.create!(title: "A topic")
+    replies = topic.approved_replies
+    assert_no_queries { assert_equal 0, replies.size }
+
+    replies.build(title: "A reply").save!
+    assert_equal 1, replies.size
+
+    replies.build(title: "Another reply")
+    topic.save!
+    assert_equal 2, replies.size
+  end
+
+  def test_size_after_destroying_a_record_with_cached_counter_and_no_inverse
+    replies = Topic.create!(title: "A topic").approved_replies
+    first, second, third = replies.create!([{ title: "1" }, { title: "2" }, { title: "3" }])
+
+    replies.destroy(first)
+    assert_equal 2, replies.size
+
+    second.destroy
+    assert_equal 1, replies.size
+
+    replies.destroy(third)
+    assert_equal 0, replies.size
+    assert_empty replies
+  end
+
+  def test_size_keeps_pending_changes_of_records_outside_of_the_scope
+    replies = Topic.create!(title: "A topic").approved_replies
+    reply = replies.create!(title: "A reply", approved: false)
+    reply.approved = true
+
+    assert_equal 0, replies.size
+    assert_includes replies.target, reply
+  end
+
   def test_has_many_without_counter_cache_option
     # Ship has a conventionally named `treasures_count` column, but the counter_cache
     # option is not given on the association.
