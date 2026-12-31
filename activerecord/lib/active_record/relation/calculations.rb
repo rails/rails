@@ -670,7 +670,9 @@ module ActiveRecord
           select_value = select_value.as(model.adapter_class.quote_column_name(column_alias))
 
           select_values = [select_value]
-          select_values += self.select_values unless having_clause.empty?
+          # HAVING can use an alias from the select, but doesn't need the primary key that
+          # #calculate selects to count records, and GROUP BY may not allow it.
+          select_values += self.select_values - Array(primary_key) unless having_clause.empty?
 
           select_values.concat group_columns.map { |aliaz, field|
             aliaz = model.adapter_class.quote_column_name(aliaz)
