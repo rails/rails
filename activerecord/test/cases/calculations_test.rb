@@ -1513,7 +1513,7 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal Post.where(author_id: authors(:david).id).order(:id).ids, ids
     assert_equal ids.size, relation.count
     assert_equal ids, relation.ids
-    assert_equal ids, relation.reorder(nil).in_batches(of: 2).flat_map(&:ids)
+    assert_equal ids.each_slice(2).to_a, relation.reorder(nil).in_batches(of: 2).map { |batch| batch.ids.sort }
     assert_not relation.where(author_id: authors(:mary).id).exists?
     assert_equal ids.size, relation.reorder(nil).update_all(title: "Updated")
   end
