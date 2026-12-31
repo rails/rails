@@ -1487,6 +1487,37 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_eager_load_with_joins_of_a_has_one_that_matches_several_rows_uses_each_record_once
+    2.times { |i| VerySpecialComment.create!(post: posts(:welcome), body: "Comment #{i}") }
+    relation = Post.eager_load(:author).joins(:very_special_comment).order(:id)
+    ids = relation.map(&:id)
+
+    assert_equal ids.uniq, ids
+    assert_equal ids.size, relation.count
+    assert_equal ids, relation.ids
+    assert_equal ids, relation.reorder(nil).in_batches(of: 1).flat_map(&:ids)
+  end
+
+  def test_eager_load_with_a_scope_that_joins_on_the_owners_table_keeps_the_joins
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name; "Post"; end
+      # The join can't be nested in the one of the comments, so it leaves posts out.
+      has_many :comments_of_david, -> { joins("INNER JOIN authors ON authors.id = posts.author_id").where("authors.name = 'David'") },
+        class_name: "Comment", foreign_key: :post_id
+    end
+    relation = post_class.eager_load(:comments_of_david).order(:id)
+    ids = relation.map(&:id)
+
+    assert_equal Post.where(author_id: authors(:david).id).order(:id).ids, ids
+    assert_equal ids.size, relation.count
+    assert_equal ids, relation.ids
+    assert_equal ids, relation.reorder(nil).in_batches(of: 2).flat_map(&:ids)
+    assert_not relation.where(author_id: authors(:mary).id).exists?
+    assert_equal ids.size, relation.reorder(nil).update_all(title: "Updated")
+  end
+
   def test_many_with_eager_load_counts_records_in_one_query
     posts = Post.eager_load(:comments)
 

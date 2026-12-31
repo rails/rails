@@ -47,7 +47,9 @@ class UpdateAllTest < ActiveRecord::TestCase
   def test_update_all_with_eager_load_and_limit
     ids = Post.order(:id).limit(3).ids
 
-    assert_equal 3, Post.eager_load(:comments).order(:id).limit(3).update_all(title: "Updated")
+    assert_queries_count(1) do
+      assert_equal 3, Post.eager_load(:comments).order(:id).limit(3).update_all(title: "Updated")
+    end
     assert_equal ids, Post.where(title: "Updated").order(:id).ids
   end
 

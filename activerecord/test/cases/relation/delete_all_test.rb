@@ -26,7 +26,9 @@ class DeleteAllTest < ActiveRecord::TestCase
   def test_delete_all_with_eager_load_and_limit
     ids = Post.order(:id).ids
 
-    assert_equal 3, Post.eager_load(:comments).order(:id).limit(3).delete_all
+    assert_queries_count(1) do
+      assert_equal 3, Post.eager_load(:comments).order(:id).limit(3).delete_all
+    end
     assert_equal ids.drop(3), Post.order(:id).ids
   end
 

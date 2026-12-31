@@ -238,8 +238,10 @@ module ActiveRecord
       if distinct_on_values.any?
         distinct_on_aggregation.calculate(operation, column_name)
       elsif has_include?(column_name)
-        if operation == "count" && own = records_to_count_without_joins(column_name)
-          return own.calculate(operation, :all)
+        if operation == "count" && counts_records?(column_name)
+          # The order doesn't change how many records there are.
+          records = except(:select, :order, :fallback_order).without_eager_load
+          return records.calculate(operation, :all) if records
         end
 
         relation = apply_join_dependency
@@ -419,17 +421,14 @@ module ActiveRecord
     #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
-        order_source = order_columns_source
-
         # The order of a GROUP BY can't use the columns of a joined table or a subquery.
         if group_values.empty? && distinct_on_values.empty? &&
-            (![:own, :function].include?(order_source) || !from_clause.empty?)
+            (![:own, :function].include?(order_columns_source) || !from_clause.empty?)
           return except(:distinct).pluck(*primary_key).then(&:uniq)
         end
 
-        relation = apply_join_dependency(eager_loading: false)
-        own = relation.without_removable_joins(order_source) if distinct_on_values.empty?
-        return (own || relation.group!(*primary_key)).pluck(*primary_key)
+        relation = without_eager_load || apply_join_dependency(eager_loading: false).group!(*primary_key)
+        return relation.pluck(*primary_key)
       end
 
       pluck(*primary_key)
@@ -484,21 +483,13 @@ module ActiveRecord
         (column_names.map(&:to_s) - model.attribute_names - model.attribute_aliases.keys).empty?
       end
 
-      def records_to_count_without_joins(column_name)
-        return unless primary_key
+      def counts_records?(column_name)
+        return false unless primary_key
 
-        counts_records =
-          if column_name.nil? || column_name == :all
-            distinct_value ? select_values.empty? : !distinct_select?(select_for_count(references: false))
-          else
-            column_name.to_s == primary_key
-          end
-
-        if counts_records
-          # An order on a joined table doesn't change how many records there are.
-          relation = apply_join_dependency(eager_loading: false).without_removable_joins(:own)
-          relation.select_values = [] if relation
-          relation
+        if column_name.nil? || column_name == :all
+          distinct_value ? select_values.empty? : !distinct_select?(select_for_count(references: false))
+        else
+          column_name.to_s == primary_key
         end
       end
 
