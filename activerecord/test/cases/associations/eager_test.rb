@@ -2513,6 +2513,36 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_no_queries { assert_equal 5, author.posts.size, "should not cache a subset of the association" }
   end
 
+  test "preloading a scoped through association does not cache the filtered subset on the inverse of its records" do
+    post = posts(:welcome)
+    post.comments.create!(body: "Not matching")
+
+    author = Author.preload(:comments_with_order_and_conditions).find(authors(:david).id)
+    comment = author.comments_with_order_and_conditions.find { |c| c.post_id == post.id }
+
+    assert_equal post.comments.ids.sort, comment.post.comments.map(&:id).sort
+
+    author = Author.preload(comments_with_order_and_conditions: { post: :comments }).find(authors(:david).id)
+    comment = author.comments_with_order_and_conditions.find { |c| c.post_id == post.id }
+
+    assert_equal post.comments.ids.sort, comment.post.comments.map(&:id).sort
+  end
+
+  test "preloading a nested scoped through association keeps the source records preloaded on the records in between" do
+    author = Author.preload(:good_welcome_post_ratings, welcome_post_comments: :ratings).find(authors(:david).id)
+
+    assert_not_empty author.welcome_post_comments
+    assert(author.welcome_post_comments.all? { |comment| comment.association(:ratings).loaded? })
+  end
+
+  test "preloading a loaded scoped through association again runs no query" do
+    author = Author.preload(:comments_with_order_and_conditions).find(authors(:david).id)
+
+    assert_no_queries do
+      ActiveRecord::Associations::Preloader.new(records: [author], associations: :comments_with_order_and_conditions).call
+    end
+  end
+
   test "preloading a through association twice does not reset it" do
     members = Member.includes(current_membership: :club).includes(:club).to_a
     assert_no_queries {

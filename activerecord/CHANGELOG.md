@@ -1,3 +1,21 @@
+*   Fix preloading a `has_many :through` association whose scope has conditions
+    leaving only the matching records in the source association of the records
+    in between.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts
+      has_many :good_comments, -> { where(score: 5) }, through: :posts, source: :comments
+    end
+
+    author = Author.preload(:good_comments).first
+    author.good_comments.first.post.comments
+    # Before: only the comments of the post with a score of 5
+    # After:  all comments of the post
+    ```
+
+    *Naman Singh*
+
 *   Fix `unscope(where:)` to remove conditions on aliased attributes.
 
     ```ruby

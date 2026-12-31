@@ -52,6 +52,14 @@ module ActiveRecord
           end
         end
 
+        def run
+          return self if run?
+
+          super
+          reset_filtered_sources
+          self
+        end
+
         def runnable_loaders
           if data_available?
             [self]
@@ -187,6 +195,22 @@ module ActiveRecord
             return false if reflection.options[:disable_joins] || through_scope_filters_source?
 
             reflection.limits_own_records?(klass)
+          end
+
+          # The query of the records in between eager loaded only the source
+          # records that meet our conditions, which is not what the source
+          # association means on them. The source records can reach them by
+          # their inverse, so leave none to reuse. A `belongs_to` source is the
+          # record its key names, whatever the conditions are.
+          def reset_filtered_sources
+            return if source_reflection.belongs_to?
+            return if !through_scope_filters_source? || through_scope_skipped?
+            # The owners had the association loaded already.
+            return unless through_preloaders.all?(&:run?)
+
+            through_preloaders.flat_map(&:preloaded_records).each do |record|
+              record.association(source_reflection.name).reset
+            end
           end
 
           def middle_records
