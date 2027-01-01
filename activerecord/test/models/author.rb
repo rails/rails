@@ -88,6 +88,17 @@ class Author < ActiveRecord::Base
     source: :comments,
     disable_joins: true
 
+  has_many :limited_comments_of_posts_ordered_by_default,
+    -> { offset(1).limit(2) },
+    through: :posts_ordered_by_default,
+    source: :comments
+
+  has_many :no_joins_limited_comments_of_posts_ordered_by_default,
+    -> { offset(1).limit(2) },
+    through: :posts_ordered_by_default,
+    source: :comments,
+    disable_joins: true
+
   has_many :no_joins_comments_of_posts_ordered_by_default_with_unscoped_key,
     -> { unscope(where: :post_id) },
     through: :posts_ordered_by_default,

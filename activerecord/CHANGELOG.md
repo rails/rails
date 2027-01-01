@@ -1,3 +1,19 @@
+*   Apply the `limit` and `offset` of a `disable_joins` association's scope when
+    it goes through an ordered association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :latest_comments, -> { limit(2) }, through: :posts, source: :comments, disable_joins: true
+    end
+
+    author.latest_comments.to_a
+    # Before: all the comments of the author's posts
+    # After:  the first two, in the order of the posts
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `collection_ids` of a new record staying empty after it is saved.
 
     An empty list read before the save was remembered, so records inserted

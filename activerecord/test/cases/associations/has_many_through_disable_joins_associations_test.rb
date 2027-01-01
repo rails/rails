@@ -243,6 +243,32 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert comments.all? { |comment| comment.association(:ratings).loaded? }
   end
 
+  def test_to_a_on_disable_joins_through_a_fallback_ordered_association_applies_the_limit_of_the_scope
+    author = authors(:bob)
+    comments = 4.times.map { |i| author.posts.create!(title: "title", body: "body").comments.create!(body: "#{i}") }
+    expected = [comments[2], comments[1]]
+
+    assert_equal expected, author.limited_comments_of_posts_ordered_by_default.to_a
+    assert_equal expected, author.no_joins_limited_comments_of_posts_ordered_by_default.to_a
+
+    author.reload
+    assert_equal 2, author.no_joins_limited_comments_of_posts_ordered_by_default.size
+    assert_equal comments[2], author.no_joins_limited_comments_of_posts_ordered_by_default.first
+    assert_equal comments[1], author.no_joins_limited_comments_of_posts_ordered_by_default.last
+    assert_equal [comments[2]], author.no_joins_limited_comments_of_posts_ordered_by_default.limit(1).to_a
+    assert_equal expected.map(&:id), author.no_joins_limited_comments_of_posts_ordered_by_default.pluck(:id)
+  end
+
+  def test_other_queries_on_disable_joins_through_a_fallback_ordered_association_apply_the_limit_of_the_scope
+    author = authors(:bob)
+    comments = 4.times.map { |i| author.posts.create!(title: "title", body: "body").comments.create!(body: "#{i}") }
+    limited = author.no_joins_limited_comments_of_posts_ordered_by_default
+
+    assert_equal [comments[1], comments[2]], Comment.where(id: limited.select(:id)).order(:id).to_a
+    assert_equal 2, limited.update_all(body: "updated")
+    assert_equal ["0", "updated", "updated", "3"], comments.map { |comment| comment.reload.body }
+  end
+
   def test_preloading_has_many_through_disable_joins
     assert_queries_count(3) { Author.all.preload(:good_ratings).map(&:good_ratings) }
     assert_queries_count(4) { Author.all.preload(:no_joins_good_ratings).map(&:good_ratings) }

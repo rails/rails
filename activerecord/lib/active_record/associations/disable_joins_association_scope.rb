@@ -25,7 +25,10 @@ module ActiveRecord
           )
         end
 
-        add_constraints(reverse_chain.last, lookup, owner, head: true)
+        scope = add_constraints(reverse_chain.last, lookup, owner, head: true)
+        # As in AssociationScope, a singular association reads one record.
+        scope.limit!(1) if scope.limit_value && !source_reflection.collection?
+        scope
       end
 
       private
@@ -69,7 +72,7 @@ module ActiveRecord
             split_scope.where_clause += scope.where_clause
             # Reordering by the key in Ruby needs the key and all the records loaded,
             # and `unscope` is already applied to the where clause.
-            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :limit, :offset, :select))
+            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :select))
             split_scope
           else
             scope
