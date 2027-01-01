@@ -18,6 +18,39 @@ module ActiveModel
         assert_same s, type.deserialize(s)
       end
 
+      test "casting does not freeze the given string" do
+        type = Type::ImmutableString.new
+
+        s = +"foo"
+        cast = type.cast(s)
+
+        assert_equal "foo", cast
+        assert_predicate cast, :frozen?
+        assert_not_predicate s, :frozen?
+
+        s << "bar"
+        assert_equal "foo", cast
+      end
+
+      test "casting does not freeze a string returned from to_s" do
+        name = +"foo"
+        object = Object.new
+        object.define_singleton_method(:to_s) { name }
+
+        cast = Type::ImmutableString.new.cast(object)
+
+        assert_equal "foo", cast
+        assert_predicate cast, :frozen?
+        assert_not_predicate name, :frozen?
+      end
+
+      test "deserializing freezes the given string without copying it" do
+        s = +"foo"
+
+        assert_same s, Type::ImmutableString.new.deserialize(s)
+        assert_predicate s, :frozen?
+      end
+
       test "custom true and false strings" do
         type = Type::ImmutableString.new(true: "aye", false: "nay")
         assert_equal "aye", type.cast(true)
