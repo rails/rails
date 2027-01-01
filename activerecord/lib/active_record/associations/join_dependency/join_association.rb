@@ -203,7 +203,7 @@ module ActiveRecord
             else
               # Only the predicates in `others` carry the scope's joins along, so a
               # scope that contributes none joins nothing twice to begin with.
-              reusable = reusable_table(scope, klass, chain[index - 1]) if index > 0 && !others.empty?
+              reusable = reusable_table(scope, others, klass, chain[index - 1]) if index > 0 && !others.empty?
               aliases[reusable.name] = 0 if reusable
 
               tables = {}
@@ -324,7 +324,7 @@ module ActiveRecord
           # The table allocated for the link the chain is about to join next, when
           # the scope joins the very association that link joins. Claiming it joins
           # the table once, under its own name, instead of twice under an alias.
-          def reusable_table(scope, klass, next_link)
+          def reusable_table(scope, where_clause, klass, next_link)
             # A `LATERAL` subquery takes the scope whole, joins and all, so a chain
             # that may build one has no join of a scope's to reuse out here.
             return if reflection.limits_per_record?
@@ -344,7 +344,20 @@ module ActiveRecord
             values += scope.eager_load_values | scope.includes_values unless scope.references_values.empty?
             reused = values.any? { |value| joins_association?(value, klass, source_reflection) }
 
-            next_table if reused
+            next_table if reused && !read_by_alias?(scope, where_clause, source_reflection)
+          end
+
+          # Whether the conditions read the join by the alias that it takes if its
+          # table is joined already, or is the one of the scope.
+          def read_by_alias?(scope, where_clause, reflection)
+            table_name = scope.model.table_name
+            name = reflection.alias_candidate(table_name)
+            return false unless where_clause.may_reference_tables?([name])
+
+            aliases = Hash.new(0).merge!(table_name => 1)
+            AliasTracker.unnest_joins(scope.spawn.arel(aliases).join_sources).any? do |join|
+              join.left.name == name if join.left.respond_to?(:name)
+            end
           end
 
           # Whether a `joins` value names this association. `joins` flattens arrays

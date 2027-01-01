@@ -634,6 +634,30 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_joining_through_a_scope_that_reads_its_join_of_the_source_by_an_alias
+    post_class = Class.new(ScopeJoinsPost) do
+      def self.name = "Post"
+
+      with_options class_name: "EagerAssociationTest::ScopeJoinsComment", foreign_key: :post_id do
+        has_many :sql_comments, -> { joins(:children).where("children_comments.label = 1") }
+        has_many :hash_comments, -> { joins(:children).where("children_comments.label": 1) }
+      end
+      has_many :sql_children, through: :sql_comments, source: :children
+      has_many :hash_children, through: :hash_comments, source: :children
+    end
+    post = post_class.create!(title: "Post", body: "Body")
+    parent, other_parent = Array.new(2) { ScopeJoinsComment.create!(post_id: post.id, body: "parent") }
+    children = [1, 0].map { |label| ScopeJoinsComment.create!(post_id: 0, body: "child", label: label, parent: parent) }
+    ScopeJoinsComment.create!(post_id: 0, body: "child", label: 0, parent: other_parent)
+
+    %i[sql_children hash_children].each do |association|
+      assert_equal children, post.public_send(association).sort_by(&:id), association
+      assert_equal children, post_class.preload(association).find(post.id).public_send(association).sort_by(&:id), association
+      assert_equal children, post_class.eager_load(association).find(post.id).public_send(association).sort_by(&:id), association
+      assert_equal [post.id] * 2, post_class.joins(association).ids, association
+    end
+  end
+
   def test_eager_loading_with_scope_including_joins_keeps_owners_without_records
     author = Author.create!(name: "Without categorizations")
 
