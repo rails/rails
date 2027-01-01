@@ -1,3 +1,26 @@
+*   Support ordering `distinct` values by a column that is not selected.
+
+    PostgreSQL and MySQL rejected the query, and SQLite sorted each value by
+    any of the rows that have it. Each value is now sorted by the first of its
+    rows:
+
+    ```ruby
+    # title | position
+    # a     | 5
+    # c     | 3
+    # b     | 1
+    # a     | 2
+
+    Post.distinct.order(:position).pluck(:title)
+    # Before: raises on PostgreSQL and MySQL, ["b", "c", "a"] on SQLite
+    # After:  ["b", "a", "c"]
+    ```
+
+    This also works with `select`, `limit`, and `offset`, and in a subquery. An
+    order by an expression, such as a string or `in_order_of`, is left as it is.
+
+    *Ryuta Kamizono*
+
 *   Fix merging a `disable_joins` association with an `offset` into another
     relation.
 

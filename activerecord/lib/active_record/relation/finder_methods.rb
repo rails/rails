@@ -641,10 +641,42 @@ module ActiveRecord
       # Number the joined rows in the order of the relation and put each record
       # at the position of its first row, so that the limit counts records.
       def distinct_by_row_number
+        group_by_row_number(except(:distinct).reselect!(*primary_key), Array(primary_key))
+      end
+
+      # `DISTINCT` can't be ordered by a column it doesn't select: PostgreSQL and
+      # MySQL reject it, and SQLite takes the value of any of the merged rows.
+      def distinct_values_by_row_number
+        return if group_values.any? || lock_value || select_values.empty? || select_values.any?(Proc)
+
+        selected = arel_columns(select_values, references: false)
+        columns = selected.map { |column| column.is_a?(Arel::Nodes::As) ? column.left : column }
+        return unless columns.all?(Arel::Attributes::Attribute)
+
+        orders = effective_order_values.map do |order|
+          order = order.expr while order.is_a?(Arel::Nodes::Ordering)
+          order
+        end
+        return if orders.none? { |order| order.is_a?(Arel::Attributes::Attribute) && !columns.include?(order) }
+        return unless model.with_connection(&:supports_window_functions?)
+
+        joined_rows = Arel::Table.new(name: "joined_rows")
+        names = columns.each_index.map { |i| joined_rows["__column_#{i}"] }
+        rows = except(:distinct).reselect!(*columns.zip(names).map { |column, name| column.as(name.name) })
+
+        relation = group_by_row_number(rows, names)
+        relation.select_values = names.zip(selected).map do |name, column|
+          name.as(column.is_a?(Arel::Nodes::As) ? column.right : model.adapter_class.quote_column_name(column.name))
+        end
+        relation
+      end
+
+      # Puts the rows with the same values at the position of the first of them.
+      def group_by_row_number(relation, names)
         global_hints, local_hints = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
 
-        ast = except(:distinct, :limit, :offset, :optimizer_hints)
-          .reselect!(*primary_key).optimizer_hints!(*local_hints).arel.ast
+        relation = relation.except(:limit, :offset, :optimizer_hints).optimizer_hints!(*local_hints)
+        ast = relation.arel.ast
 
         window = Arel::Nodes::Window.new
         window.orders = ast.orders
@@ -654,7 +686,7 @@ module ActiveRecord
         # Not named after the table, as an alias can't be qualified with a schema.
         joined_rows = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), "joined_rows")
 
-        Relation.create(model, table: joined_rows)._select!(*primary_key).group!(*primary_key)
+        Relation.create(model, table: joined_rows)._select!(*names).group!(*names)
           .order!(joined_rows["__row_number"].minimum).limit!(limit_value).offset!(offset_value)
           .optimizer_hints!(*global_hints)
       end

@@ -813,7 +813,9 @@ module ActiveRecord
           relation.select_values = [ FinderMethods::ONE_AS_ONE_LITERAL ] unless distinct
         else
           column_alias = COUNT_COLUMN_ALIAS
-          relation.select_values = [ relation.aggregate_column(column_name).as(column_alias) ]
+          # The name of a selected column is compiled, which the order can't be compared with.
+          column = relation.selected_columns.first if relation.distinct_value && column_name == select_for_count(references: false) && relation.selected_columns&.one?
+          relation.select_values = [ (column || relation.aggregate_column(column_name)).as(column_alias) ]
         end
 
         subquery_alias = SUBQUERY_FOR_COUNT_ALIAS
