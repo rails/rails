@@ -522,10 +522,9 @@ module ActiveRecord
         options[:strict_loading]
       end
 
-      # Whether the scope's `limit` picks each owner's own records. The option
-      # says so for one association, the model's default for the ones it declares.
+      # Whether the scope's `limit` picks each owner's own records.
       def limits_per_record?
-        !!options.fetch(:limits_per_record) { active_record.limits_per_record_by_default }
+        !!options[:limits_per_record]
       end
 
       # Whether the scope picks the records this reads for each owner of its

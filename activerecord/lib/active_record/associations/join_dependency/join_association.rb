@@ -559,7 +559,7 @@ module ActiveRecord
             scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel(aliases).ast)))
           end
 
-          # A `belongs_to` matches a key, so an order picks nothing there.
+          # A `has_many` reads every record it orders.
           def picks_one_record?(reflection, scope)
             reflection.limits_per_record? && reflection.has_one? &&
               !scope.effective_order_values.empty?

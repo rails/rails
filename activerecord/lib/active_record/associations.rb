@@ -1430,10 +1430,7 @@ module ActiveRecord
         #   A <tt>has_many :through</tt> association takes the option too, where the <tt>limit</tt> picks each
         #   record's own associated records from across the whole chain, and so does a link of that chain,
         #   which picks the records in between and lets the chain reach no further than them, and its source
-        #   association, which picks the records it reads for each record in between. Setting
-        #   <tt>limits_per_record_by_default</tt> on a model applies it to every association it declares
-        #   whose scope has a <tt>limit</tt> or an <tt>offset</tt>, which one leaves itself out of with
-        #   <tt>limits_per_record: false</tt>.
+        #   association, which picks the records it reads for each record in between.
         #
         #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
         #   subquery on PostgreSQL and MySQL 8.0.14+, and by numbering each record's own associated records
