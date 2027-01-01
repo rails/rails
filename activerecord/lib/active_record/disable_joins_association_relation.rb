@@ -55,9 +55,9 @@ module ActiveRecord
       counts_rows = operation == "count" && group_values.empty?
       multiplies = repeats_records? && %w[sum average].include?(operation)
 
-      # An aggregate folds the rows, so the limit is not meant to pick records first,
-      # and counting with eager loaded tables counts each record once. The limit of
-      # distinct rows counts those, whichever they are.
+      # An aggregate folds the rows before the limit applies, and counting with eager
+      # loaded tables counts each record once. The limit of distinct rows counts
+      # those, whichever they are.
       if counts_rows ? (distinct_value && column_name == :all) || has_include?(column_name) : !multiplies
         return clone.without_lookup!.calculate(operation, column_name)
       end
@@ -87,20 +87,39 @@ module ActiveRecord
       limits_in_memory? || extracts_keys? || loads_once? ? load : super
     end
 
-    # A query of its own, such as `update_all` or a subquery, can't pick the records
-    # in the order of the ids, so it is given the ones that are picked here.
+    # A query of its own, such as `update_all` or a subquery, can't apply the limit
+    # in the order of the ids, so it is given the limited ids.
     def arel(aliases = nil, tables = nil) # :nodoc:
       return super if !limits_in_memory? || !primary_key
-      # Counting rows or looking for one doesn't depend on which are picked.
+      # Counting rows or looking for one doesn't depend on which ones the limit keeps.
       return super if select_values == [FinderMethods::ONE_AS_ONE_LITERAL] && !(offset_value && repeats_records?)
 
-      @arel ||= begin
-        picked = except(:select, :includes, :preload).pluck(*primary_key)
-        except(:limit, :offset).where!(primary_key => picked).arel(aliases, tables)
+      @arel ||= except(:limit, :offset).where!(primary_key => limited_ids).arel(aliases, tables)
+    end
+
+    # The other relation doesn't know the order of the ids either.
+    def merge_into(relation) # :nodoc:
+      return super if !limits_in_memory? || !primary_key
+
+      if model.base_class == relation.model.base_class
+        # Its conditions apply before the limit, as they would in a single query.
+        ids = super(relation_with(relation.values)).limited_ids
+        super
+        relation.limit_value = relation.offset_value = nil
+      else
+        ids = limited_ids
+        except(:limit, :offset).merge_into(relation)
       end
+
+      relation.where_clause += except(:where).where!(primary_key => ids).where_clause
+      relation
     end
 
     protected
+      def limited_ids
+        except(:select, :includes, :preload).pluck(*primary_key)
+      end
+
       # The rows as the database returns them, one for each record.
       def without_lookup!
         @repeated = @ordered = false
@@ -135,7 +154,7 @@ module ActiveRecord
         arranges_rows? && !select_values.empty? && !eager_loading?
       end
 
-      # The limit picks from the arranged records. There are no fewer of them than
+      # The limit applies to the arranged records. There are no fewer of them than
       # rows, so in the order of the query that many rows are enough.
       def rows_relation
         relation = clone.without_lookup!

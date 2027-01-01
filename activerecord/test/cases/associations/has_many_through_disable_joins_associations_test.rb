@@ -276,6 +276,10 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     limited = author.no_joins_limited_comments_of_posts_ordered_by_default
 
     assert_equal [comments[1], comments[2]], Comment.where(id: limited.select(:id)).order(:id).to_a
+    assert_equal [comments[1], comments[2]], Comment.merge(limited).sort_by(&:id)
+    [author.limited_comments_of_posts_ordered_by_default, limited].each do |merged|
+      assert_equal [comments[0]], Comment.where(id: comments.first(2)).merge(merged).to_a
+    end
     assert_equal 2, limited.update_all(body: "updated")
     assert_equal ["0", "updated", "updated", "3"], comments.map { |comment| comment.reload.body }
   end
@@ -462,6 +466,37 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [@member], members.limit(1).where(name: "first").to_a
     assert_equal [@member2.id], members.limit(1).ids
     assert_equal @member2.id, members.limit(1).pick(:id)
+  end
+
+  def test_merging_a_limit_or_an_offset_in_double_join
+    members = @author.no_joins_members
+
+    assert_equal [@member2], Member.merge(members.limit(1)).to_a
+    assert_equal [@member], Member.merge(members.offset(1)).to_a
+    assert_equal [@member], Member.limit(1).merge(members.offset(1)).to_a
+    assert_equal [@member], members.offset(1).merge(members.offset(1)).to_a
+    assert_equal [@comment], Comment.where(origin_type: "Member").joins("INNER JOIN members ON members.id = origin_id").merge(members.offset(1)).to_a
+  end
+
+  def test_merging_a_limit_in_double_join_applies_the_conditions_first
+    @member.update!(name: "first")
+    members = @author.no_joins_members
+
+    assert_equal [@member], Member.where(name: "first").merge(members.limit(1)).to_a
+  end
+
+  def test_merging_an_offset_in_double_join_ignores_the_current_scope
+    merged = @author.no_joins_members.offset(1)._exec_scope do
+      members = self
+      Member.where(name: nil).scoping { Member.unscoped.merge(members).to_a }
+    end
+
+    assert_equal [@member], merged
+  end
+
+  def test_delete_all_on_a_merged_limit_in_double_join
+    assert_equal 1, Member.merge(@author.no_joins_members.limit(1)).delete_all
+    assert_equal [@member], Member.where(id: [@member, @member2]).to_a
   end
 
   def test_finders_in_double_join

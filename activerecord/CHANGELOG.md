@@ -1,3 +1,22 @@
+*   Fix merging a `disable_joins` association with an `offset` into another
+    relation.
+
+    The records are sorted in Ruby if the association goes through an ordered
+    one, but the merged query applied the `offset` without that order:
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    Comment.merge(author.comments.offset(1))
+    # Before: skips whichever comment the database returns first
+    # After:  skips the comment of the first post
+    ```
+
+    *Ryuta Kamizono*
+
 *   Return a relation from `limit` on a `disable_joins` association that goes
     through an ordered one.
 
