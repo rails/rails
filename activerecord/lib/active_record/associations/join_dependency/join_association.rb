@@ -342,9 +342,16 @@ module ActiveRecord
 
             values = scope.joins_values + scope.left_outer_joins_values
             values += scope.eager_load_values | scope.includes_values unless scope.references_values.empty?
-            reused = values.any? { |value| joins_association?(value, klass, source_reflection) }
+            values = values.select { |value| joins_association?(value, klass, source_reflection) }
+            return if values.empty? || read_by_alias?(scope, where_clause, source_reflection)
 
-            next_table if reused && !read_by_alias?(scope, where_clause, source_reflection)
+            # A join nested under a collection can be of another record in it, so its
+            # conditions are not the ones of the records that the next link joins.
+            if source_reflection.collection? && values.any? { |value| nests_joins?(value, klass, source_reflection) }
+              return unless where_clause.may_reference_tables?([source_reflection.table_name, source_reflection.name.to_s])
+            end
+
+            next_table
           end
 
           # Whether the conditions read the join by the alias that it takes if its
@@ -371,6 +378,12 @@ module ActiveRecord
               value.any? { |name, _nested| Symbol === name && klass._reflect_on_association(name) == reflection }
             else
               false
+            end
+          end
+
+          def nests_joins?(value, klass, reflection)
+            value.is_a?(Hash) && value.any? do |name, nested|
+              nested.present? && joins_association?(name, klass, reflection)
             end
           end
 

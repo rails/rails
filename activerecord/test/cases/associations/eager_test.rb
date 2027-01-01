@@ -658,6 +658,40 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_joining_through_a_scope_with_conditions_on_a_join_nested_under_a_collection
+    author = ScopeJoinsAuthor.create!(name: "Author")
+    post = ScopeJoinsPost.create!(title: "Post", body: "Body", author_id: author.id)
+    general, technology = %i[general technology].map { |name| Categorization.create!(post_id: post.id, category: categories(name)) }
+    other_post = ScopeJoinsPost.create!(title: "Post", body: "Body", author_id: author.id)
+    Categorization.create!(post_id: other_post.id, category: categories(:technology))
+
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      with_options class_name: "EagerAssociationTest::ScopeJoinsPost", foreign_key: :author_id do
+        has_many :sql_posts, -> { joins(categorizations: :category).where("categories.name = 'General'") }
+        has_many :left_joined_nested_posts, -> { left_joins(categorizations: :category).where("categories.name": "General") }
+        has_many :source_filtered_posts, -> { joins(categorizations: :category).where("categorizations.category_id": 1) }
+      end
+      has_many :sql_post_categorizations, through: :sql_posts, source: :categorizations
+      has_many :left_joined_nested_post_categorizations, through: :left_joined_nested_posts, source: :categorizations
+      has_many :source_filtered_post_categorizations, through: :source_filtered_posts, source: :categorizations
+    end
+
+    {
+      nested_joined_post_categorizations: [general, technology],
+      string_nested_joined_post_categorizations: [general, technology],
+      sql_post_categorizations: [general, technology],
+      left_joined_nested_post_categorizations: [general, technology],
+      source_filtered_post_categorizations: [general],
+    }.each do |association, expected|
+      loaded = author_class.eager_load(association).find(author.id)
+      assert_equal expected, loaded.public_send(association).sort_by(&:id), association
+      assert_equal expected.map(&:id), author_class.where(id: author.id).joins(association).pluck("categorizations.id").sort, association
+      assert_equal expected, author_class.find(author.id).public_send(association).uniq.sort_by(&:id), association
+    end
+  end
+
   def test_eager_loading_with_scope_including_joins_keeps_owners_without_records
     author = Author.create!(name: "Without categorizations")
 
