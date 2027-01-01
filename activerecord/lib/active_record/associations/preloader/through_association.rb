@@ -45,7 +45,7 @@ module ActiveRecord
             # The through scope eager loads the source records with the scope of
             # the source association, which lacks our `readonly`.
             records.each(&:readonly!) if scope.readonly_value && through_scope_filters_source?
-            if source_order_applies?
+            if source_order_applies? && !source_names_owners?
               # A reused loaded target can hold records missing from the index,
               # such as new ones: keep them last, in their loaded order.
               unranked = records_in_query_order.size
@@ -120,12 +120,51 @@ module ActiveRecord
 
             @source_query_filters =
               if reflection.limits_own_records?(klass)
-                source_query_limits_owners? &&
-                  (limits_by_middle_records? ? own_scope_reads_only_source? : source_query_joins_chain?)
+                source_query_limits_owners? && (limits_by_middle_records? || source_query_joins_chain?)
+              elsif filters_picked_records?
+                true
               else
                 own_scope_reads_only_source? &&
                   (reflection.source_limits_own_records? || !reflection_scope.has_limit_or_offset? && source_aliased?)
               end
+          end
+
+          # Whether our conditions or order read the chain where a limit picks
+          # records of it. The query that loads the records in between can't apply
+          # them, as the limit picks first: only the query that loads the source,
+          # joined out to the owners, has all of the tables.
+          def filters_picked_records?
+            return @filters_picked_records if defined?(@filters_picked_records)
+
+            @filters_picked_records = !owners.empty? && !@owner_chain &&
+              !reflection.options[:disable_joins] && !reflection.limits_own_records?(klass) &&
+              (limits_link_records? && (!own_scope_reads_only_source? || nested_source_filters?) ||
+                reflection.source_limits_own_records? && own_conditions_on_links?) &&
+              source_query_joins_chain? && source_query_reads_only_chain?
+          end
+
+          def limits_link_records?
+            reflection.chain.drop(1).any?(&:picks_records_of_next_link?)
+          end
+
+          # Not for an order alone: the limit of the source would order by it too,
+          # where not every database reads a table outside a window function.
+          def own_conditions_on_links?
+            reflection.scope && !own_scope.where_clause.references_only?(klass.arel_table)
+          end
+
+          # The loaders of a nested source pass its conditions on, which can be
+          # on the links it reads through.
+          def nested_source_filters?
+            source_reflection.through_reflection? && !reflection_scope.where_clause.empty?
+          end
+
+          # Joining what the scope eager loads would repeat the rows.
+          def source_query_reads_only_chain?
+            return false if scope.distinct_on_values.any?
+            return true if scope.eager_load_values.empty? && scope.includes_values.empty?
+
+            (scope.references_values.map(&:to_s) - reflection.chain.map { |link| link.klass.table_name }).empty?
           end
 
           # Whether the query of the records in between would join the source under
@@ -177,7 +216,7 @@ module ActiveRecord
           # applies the limit per owner as it is.
           def limits_by_middle_records?
             through_reflection.limits_per_record? && through_reflection.reads_one_record? &&
-              !source_reflection.through_reflection?
+              !source_reflection.through_reflection? && own_scope_reads_only_source?
           end
 
           def own_scope_reads_only_source?
@@ -204,15 +243,11 @@ module ActiveRecord
             @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
 
-              if @owner_chain
-                loaders.each { |loader| loader.correlate_to_owners!(@owner_chain) }
+              if @owner_chain || filters_picked_records? || limits_per_owner? && !limits_by_middle_records?
+                owner_chain = @owner_chain || OwnerChain.new(reflection, owners, picked_link_records)
+                loaders.each { |loader| loader.correlate_to_owners!(owner_chain) }
               elsif limits_per_owner?
-                if limits_by_middle_records?
-                  loaders.each(&:limits_per_record!)
-                else
-                  owner_chain = OwnerChain.new(reflection, owners, picked_link_records)
-                  loaders.each { |loader| loader.correlate_to_owners!(owner_chain) }
-                end
+                loaders.each(&:limits_per_record!)
               elsif !reflection.source_limits_own_records?
                 # These keys are the records in between, not the owners here, so
                 # a limit applied per key there is not applied per owner. One of
@@ -226,7 +261,7 @@ module ActiveRecord
           def source_names_owners?
             return @source_names_owners if defined?(@source_names_owners)
 
-            @source_names_owners = limits_per_owner? && source_preloaders.any?(&:pairs_owners?)
+            @source_names_owners = (limits_per_owner? || filters_picked_records?) && source_preloaders.any?(&:pairs_owners?)
           end
 
           # The limit picks the owners' records only where it is the
