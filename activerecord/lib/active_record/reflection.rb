@@ -1373,6 +1373,22 @@ module ActiveRecord
         end
     end
 
+    # A polymorphic +belongs_to+ fixed to the class of a +source_type+, so that it
+    # can be joined.
+    class SourceTypeReflection < BelongsToReflection # :nodoc:
+      def initialize(polymorphic_reflection, source_type)
+        options = polymorphic_reflection.options.except(:polymorphic, :foreign_type)
+        options = options.merge(class_name: source_type, foreign_key: polymorphic_reflection.foreign_key)
+        super(polymorphic_reflection.name, polymorphic_reflection.scope, options, polymorphic_reflection.active_record)
+      end
+
+      # A polymorphic association can take the key from its inverse, which one
+      # that isn't polymorphic doesn't look at, so let the original pick it.
+      def association_primary_key_definition(klass = nil)
+        active_record._reflect_on_association(name).association_primary_key_definition(klass || self.klass)
+      end
+    end
+
     class HasAndBelongsToManyReflection < AssociationReflection # :nodoc:
       def macro; :has_and_belongs_to_many; end
 
@@ -1450,12 +1466,7 @@ module ActiveRecord
       def source_type_reflection # :nodoc:
         return unless source_type = options[:source_type]
 
-        @source_type_reflection ||= begin
-          source = source_reflection
-          source_options = source.options.except(:polymorphic, :foreign_type)
-          source_options = source_options.merge(class_name: source_type.to_s, foreign_key: source.foreign_key)
-          Reflection.create(:belongs_to, source.name, source.scope, source_options, source.active_record)
-        end
+        @source_type_reflection ||= SourceTypeReflection.new(source_reflection, source_type.to_s)
       end
 
       # Returns the AssociationReflection object specified in the <tt>:through</tt> option

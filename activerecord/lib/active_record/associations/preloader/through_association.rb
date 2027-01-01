@@ -124,8 +124,13 @@ module ActiveRecord
             query = through_query
             return false unless query.joins_tables?
 
-            source = reflection.source_type_reflection || source_reflection
-            query.eager_load!(source).eager_loaded_table(source.name).name != klass.table_name
+            query.eager_load!(joinable_source).eager_loaded_table(joinable_source.name).name != klass.table_name
+          end
+
+          # A polymorphic source can't be joined, but the one that `source_type` fixes
+          # to a class can.
+          def joinable_source
+            reflection.source_type_reflection || source_reflection
           end
 
           # Whether our own conditions are on the records in between, and the source
@@ -360,8 +365,7 @@ module ActiveRecord
               scope.skip_limits_per_record!
 
               # The class fixed by `source_type` can't be preloaded, only eager loaded.
-              if source_type_reflection = reflection.source_type_reflection
-                source = source_type_reflection
+              if source = reflection.source_type_reflection
                 scope.eager_load!(includes ? { source => includes } : source)
               else
                 source = source_reflection.name
@@ -370,7 +374,7 @@ module ActiveRecord
 
               # The scope's conditions and order can be on the source table
               # without referencing it, so the source table is always joined.
-              scope.references!(*values[:references], (source_type_reflection || source_reflection).table_name)
+              scope.references!(*values[:references], joinable_source.table_name)
 
               if preload = values[:preload]
                 scope.preload!(source_reflection.name => preload)
@@ -396,7 +400,7 @@ module ActiveRecord
                 scope.fallback_order_values = reflection_scope.fallback_order_values
               end
 
-              read_aliased_source(scope, source_type_reflection || source_reflection)
+              read_aliased_source(scope)
             end
 
             cascade_strict_loading(scope)
@@ -405,11 +409,11 @@ module ActiveRecord
           # The query of the records in between has the joins of their own scope
           # too. If one of those takes the name of the source table, the source is
           # joined under an alias, so read our conditions and order from there.
-          def read_aliased_source(scope, source)
+          def read_aliased_source(scope)
             query = through_query
             return unless query.joins_tables?
 
-            table = query.merge!(scope).eager_loaded_table(source.name)
+            table = query.merge!(scope).eager_loaded_table(joinable_source.name)
             return if table.name == klass.table_name
 
             # The name of the source table is that of the other join, which alone
