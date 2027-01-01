@@ -733,6 +733,26 @@ class AssociationProxyTest < ActiveRecord::TestCase
     assert_equal 0, member.favorite_memberships.size
     assert_equal 0, member.favorite_memberships.size
   end
+
+  def test_size_keeps_unsaved_changes_of_persisted_in_memory_records_when_loaded_records_are_empty
+    member_class = Class.new(Member) do
+      def self.name; "Member"; end
+      has_many :favorite_memberships, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    member = member_class.find(members(:blarpy_winkup).id)
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+
+    # The second call must not count the record that is kept in memory.
+    assert_equal 0, member.favorite_memberships.size
+    assert_equal 0, member.favorite_memberships.size
+
+    member.save!
+
+    assert_predicate membership.reload, :favorite?
+    assert_equal 1, member.favorite_memberships.size
+  end
 end
 
 class OverridingAssociationsTest < ActiveRecord::TestCase

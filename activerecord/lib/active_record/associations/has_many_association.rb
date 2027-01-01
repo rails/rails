@@ -83,8 +83,9 @@ module ActiveRecord
         # or not. The `size` method is the one that takes the loaded flag into
         # account and delegates to `count_records` if needed.
         #
-        # If the collection is empty the target is set to an empty array and
-        # the loaded flag is set to true as well.
+        # If the collection is empty, only new records and saved ones with unsaved
+        # changes stay in the target. The loaded flag is set to true as well,
+        # unless there are such saved records.
         def count_records
           count = if reflection.has_active_cached_counter? && !cached_counter_outdated?
             owner.read_attr(reflection.counter_cache_column).to_i
@@ -96,12 +97,14 @@ module ActiveRecord
           count = count.size if count.is_a?(Hash)
 
           # If there's nothing in the database, @target should only contain new
-          # records or be an empty array. This is a documented side-effect of
-          # the method that may avoid an extra SELECT. A cached counter can be
-          # stale or not selected, so only a count from the database is used.
+          # records, and saved ones with changes that autosave may still save.
+          # Marking it as loaded is a documented side-effect of the method that
+          # may avoid an extra SELECT, but `size` would then count the saved ones
+          # too. A cached counter can be stale or not selected, so only a count
+          # from the database is used.
           if count == 0 && !reflection.has_active_cached_counter?
-            target.select!(&:new_record?)
-            loaded!
+            target.select!(&:changed_for_autosave?)
+            loaded! if target.all?(&:new_record?)
           end
 
           [association_scope.limit_value, count].compact.min
