@@ -42,13 +42,15 @@ module ActionView
     module Accessors # :nodoc:
     end
 
-    register_detail(:locale) do
-      locales = [I18n.locale]
-      locales.concat(I18n.fallbacks[I18n.locale]) if I18n.respond_to? :fallbacks
+    def self.locales_for(locale)
+      locales = [locale]
+      locales.concat(I18n.fallbacks[locale]) if I18n.respond_to? :fallbacks
       locales << I18n.default_locale
       locales.uniq!
       locales
     end
+
+    register_detail(:locale) { LookupContext.locales_for(I18n.locale) }
     register_detail(:formats) { ActionView::Base.default_formats || [:html, :text, :js, :css,  :xml, :json] }
     register_detail(:variants) { [] }
     register_detail(:handlers) { Template::Handlers.extensions }
@@ -117,7 +119,7 @@ module ActionView
       # Calculate the details key. Remove the handlers from calculation to improve performance
       # since the user cannot modify it explicitly.
       def details_key # :nodoc:
-        @details_key ||= DetailsKey.details_cache_key(@details) if @cache
+        details_key_for(details_for)
       end
 
       # Temporary skip passing the details_key forward.
@@ -135,6 +137,13 @@ module ActionView
         @details_key = nil
         @details[key] = value
       end
+
+      def details_key_for(details)
+        return unless @cache
+        return DetailsKey.details_cache_key(details) unless details.equal?(@details)
+
+        @details_key ||= DetailsKey.details_cache_key(details)
+      end
     end
 
     # Helpers related to template lookup using the lookup context information.
@@ -142,40 +151,24 @@ module ActionView
       attr_reader :view_paths, :html_fallback_for_js
 
       def find(name, prefixes = [], partial = false, keys = [], options = {})
-        if options.empty? # most common path
-          details, details_key = @details, self.details_key
-        else
-          details, details_key = detail_args_for(options)
-        end
-        @view_paths.find(name, prefixes, partial, details, details_key, keys)
+        details = details_for(options)
+        @view_paths.find(name, prefixes, partial, details, details_key_for(details), keys)
       end
 
       def find!(name, prefixes = [], partial = false, keys = [], options = {})
-        if options.empty?
-          details, details_key = @details, self.details_key
-        else
-          details, details_key = detail_args_for(options)
-        end
-        @view_paths.find!(name, prefixes, partial, details, details_key, keys)
+        details = details_for(options)
+        @view_paths.find!(name, prefixes, partial, details, details_key_for(details), keys)
       end
       alias :find_template :find!
 
       def find_all(name, prefixes = [], partial = false, keys = [], options = {})
-        if options.empty?
-          details, details_key = @details, self.details_key
-        else
-          details, details_key = detail_args_for(options)
-        end
-        @view_paths.find_all(name, prefixes, partial, details, details_key, keys)
+        details = details_for(options)
+        @view_paths.find_all(name, prefixes, partial, details, details_key_for(details), keys)
       end
 
       def exists?(name, prefixes = [], partial = false, keys = [], **options)
-        if options.empty?
-          details, details_key = @details, self.details_key
-        else
-          details, details_key = detail_args_for(options)
-        end
-        @view_paths.exists?(name, prefixes, partial, details, details_key, keys)
+        details = details_for(options)
+        @view_paths.exists?(name, prefixes, partial, details, details_key_for(details), keys)
       end
       alias :template_exists? :exists?
 
@@ -210,16 +203,16 @@ module ActionView
 
       # Compute details hash and key according to user options (e.g. passed from #render).
       def detail_args_for(options) # :doc:
-        return @details, details_key if options.empty? # most common path.
-        user_details = @details.merge(options)
+        details = details_for(options)
+        [details, details_key_for(details)]
+      end
 
-        if @cache
-          details_key = DetailsKey.details_cache_key(user_details)
-        else
-          details_key = nil
+      # A copy of the I18nProxy has its own locales, and shares the other details with the request.
+      def details_for(options = {})
+        if @shared && locales = copy_locales
+          options = { locale: locales }.merge(options)
         end
-
-        [user_details, details_key]
+        options.empty? ? @details : @details.merge(options)
       end
 
       def detail_args_for_any
@@ -251,6 +244,7 @@ module ActionView
       @details_key = nil
       @digest_cache = nil
       @cache = true
+      @shared = false
       @prefixes = prefixes
 
       @details = initialize_details({}, details)
@@ -258,14 +252,14 @@ module ActionView
     end
 
     def digest_cache
-      @digest_cache ||= DetailsKey.digest_cache(@details)
+      details = details_for
+      return DetailsKey.digest_cache(details) unless details.equal?(@details)
+
+      @digest_cache ||= DetailsKey.digest_cache(details)
     end
 
     def with_prepended_formats(formats)
-      details = @details.dup
-      details[:formats] = formats
-
-      self.class.new(@view_paths, details, @prefixes)
+      self.class.new(@view_paths, details_for(formats: formats), @prefixes)
     end
 
     def initialize_details(target, details)
@@ -299,13 +293,24 @@ module ActionView
 
     # Override locale to return a symbol instead of array.
     def locale
-      @details[:locale].first
+      details_for[:locale].first
+    end
+
+    # Gives the current locales to a copy of the I18nProxy, which keeps its own from then on.
+    def share_locales
+      @shared = true
+      @details[:locale]
     end
 
     # Overload locale= to also set the I18n.locale. If the current I18n.config object responds
     # to original_config, it means that it has a copy of the original I18n configuration and it's
     # acting as proxy, which we need to skip.
     def locale=(value)
+      if copy_locales
+        I18n.locale = value || I18n.locale
+        return
+      end
+
       if value
         config = I18n.config.respond_to?(:original_config) ? I18n.config.original_config : I18n.config
         config.locale = value
@@ -313,5 +318,11 @@ module ActionView
 
       super(default_locale)
     end
+
+    private
+      def copy_locales
+        config = I18n.config
+        config.locales if config.respond_to?(:lookup_context) && config.lookup_context.equal?(self)
+      end
   end
 end
