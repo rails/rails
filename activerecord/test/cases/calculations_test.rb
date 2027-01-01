@@ -1211,6 +1211,67 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [50, 53, 55, 60], Account.order(:credit_limit).distinct.pluck(:credit_limit)
   end
 
+  if ActiveRecord::Base.lease_connection.supports_window_functions?
+    def test_distinct_pluck_ordered_by_a_column_it_does_not_select
+      Post.delete_all
+      [["a", 5], ["c", 3], ["b", 1], ["a", 2], ["b", 7], ["c", 9]].each do |title, position|
+        Post.create!(title: title, body: "body", legacy_comments_count: position)
+      end
+      posts = Post.distinct.order(:legacy_comments_count)
+
+      assert_equal ["b", "a", "c"], posts.pluck(:title)
+      assert_equal ["b"], posts.limit(1).pluck(:title)
+      assert_equal ["a", "c"], posts.offset(1).limit(2).pluck(:title)
+      assert_equal "b", posts.pick(:title)
+      assert_equal ["c", "b", "a"], posts.reverse_order.pluck(:title)
+      assert_equal [["b", "body"], ["a", "body"]], posts.limit(2).pluck(:title, :body)
+      assert_equal ["c", "b", "a"], posts.reorder(:body, legacy_comments_count: :desc).pluck(:title)
+    end
+
+    def test_distinct_select_ordered_by_a_column_it_does_not_select
+      Post.delete_all
+      [["a", 5], ["c", 3], ["b", 1], ["a", 2], ["b", 7], ["c", 9]].each do |title, position|
+        Post.create!(title: title, body: "body", legacy_comments_count: position)
+      end
+      posts = Post.distinct.order(:legacy_comments_count).select(:title)
+
+      assert_equal ["b", "a", "c"], posts.map(&:title)
+      assert_equal ["b", "a"], posts.limit(2).map(&:title)
+      assert_equal ["a", "c"], posts.offset(1).limit(2).map(&:title)
+      assert_equal "b", posts.first.title
+      assert_equal "c", posts.last.title
+      assert_equal 2, posts.limit(2).count
+      assert_equal 2, posts.limit(2).count(:title)
+      assert_predicate posts.limit(2), :exists?
+    end
+
+    def test_subquery_of_distinct_values_ordered_by_a_column_it_does_not_select
+      Post.delete_all
+      [["a", 5], ["c", 3], ["b", 1], ["a", 2], ["b", 7], ["c", 9]].each do |title, position|
+        Post.create!(title: title, body: "body", legacy_comments_count: position)
+      end
+      posts = Post.distinct.order(:legacy_comments_count).select(:title)
+
+      assert_equal ["a", "a", "b", "b"], Post.where(title: posts.limit(2)).pluck(:title).sort
+      assert_equal ["c", "c"], Post.where.not(title: posts.limit(2)).pluck(:title)
+      assert_equal ["a", "b"], Post.from(posts.limit(2), :posts).pluck(:title).sort
+    end
+
+    def test_distinct_pluck_ordered_by_a_column_of_a_joined_table
+      posts = Post.joins(:comments).distinct.order("comments.id" => :desc)
+      expected = Post.joins(:comments).order("comments.id" => :desc).pluck(:title).uniq
+
+      assert_equal expected, posts.pluck(:title)
+      assert_equal expected.first(2), posts.limit(2).pluck(:title)
+    end
+  end
+
+  def test_distinct_pluck_ordered_by_selected_columns_does_not_number_the_rows
+    assert_queries_match(/SELECT DISTINCT/, count: 1) do
+      Post.distinct.order(:title, :id).limit(1).pluck(:id, :title)
+    end
+  end
+
   def test_pluck_in_relation
     company = Company.first
     contract = company.contracts.create!

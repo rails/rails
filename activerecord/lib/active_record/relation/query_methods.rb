@@ -2414,6 +2414,11 @@ module ActiveRecord
       end
 
       def build_arel(aliases, tables)
+        # The joins of an association read the parts of the query they are given.
+        if distinct_value && !aliases && !tables && (relation = distinct_values_by_row_number)
+          return relation.arel
+        end
+
         arel = Arel::SelectManager.new(table)
 
         join_orders = []
