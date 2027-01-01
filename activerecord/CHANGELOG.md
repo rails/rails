@@ -1,3 +1,24 @@
+*   Fix `eager_load` and `joins` of a nested `has_many :through` with a
+    `source_type:` ignoring the scope of the source association.
+
+    ```ruby
+    class Tag < ActiveRecord::Base
+      has_many :featured_taggings, -> { where(featured: true) }, class_name: "Tagging"
+    end
+
+    class Shop < ActiveRecord::Base
+      has_many :tags
+      has_many :featured_taggings, through: :tags
+      has_many :posts, through: :featured_taggings, source: :taggable, source_type: "Post"
+    end
+    ```
+
+    `Shop.eager_load(:posts)` and `Shop.joins(:posts)` also returned the posts
+    of taggings that are not featured. They now return the same posts as
+    `shop.posts` and `Shop.preload(:posts)`.
+
+    *Ryuta Kamizono*
+
 *   Keep an assigned `id` when creating a record fails.
 
     The `id` was reset with the rest of the record state, even if the record was
