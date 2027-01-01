@@ -174,14 +174,23 @@ module ActiveRecord
           # In a self-join, the conditions are on the target.
           return Relation::WhereClause.empty if through_klass.table_name == klass.table_name
 
-          # A condition applied before the through association picks its own records for
-          # each owner could make it pick a different one.
-          if through_records.has_limit_or_offset? &&
-              !through_reflection.belongs_to? && through_reflection.limits_per_record?
-            return Relation::WhereClause.empty
-          end
-
           (through_scope || scope).where_clause.only_on(through_klass.arel_table) - through_records.where_clause
+        end
+
+        # The through association picks its records before they are filtered, or
+        # the filter could make it pick others.
+        def pick_through_records(through_records)
+          return unless through_reflection.limits_per_record? && through_records.has_limit_or_offset?
+          # Without an order, a `has_one` reads whichever record the join reaches.
+          return unless through_reflection.collection? || through_records.effective_order_values.any?
+
+          keys = through_reflection.key_columns
+          return if keys.empty?
+
+          table = through_records.table
+          picked = through_records.reselect(keys.map { |key| table[key] })
+          through_records.unscope!(:limit, :offset)
+          through_records.where!(through_reflection.key_value(table).in(picked.arel))
         end
 
         def save_through_record(record)
@@ -252,6 +261,7 @@ module ActiveRecord
           if records.empty?
             scope.none!
           else
+            pick_through_records(scope)
             scope.where! construct_join_attributes(*records, query: true)
           end
           scope = scope.where(through_scope_attributes)
