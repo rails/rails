@@ -1544,6 +1544,12 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_development_group_does_not_start_with_a_blank_line_when_kamal_is_skipped
+    run_generator [destination_root, "--skip-kamal"]
+
+    assert_file "Gemfile", /^group :development do\n  # Use console on exceptions pages/
+  end
+
   def test_bootsnap
     run_generator [destination_root, "--no-skip-bootsnap"]
 
