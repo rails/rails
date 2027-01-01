@@ -1,3 +1,26 @@
+*   Fix `ActiveModel::Type::ImmutableString` freezing the string it is given.
+
+    Reading or saving an assigned attribute froze the caller's own string, so
+    mutating it afterwards raised a `FrozenError`. A copy is now frozen instead.
+
+    ```ruby
+    class Person
+      include ActiveModel::Attributes
+
+      attribute :name, :immutable_string
+    end
+
+    name = +"Alice"
+    person = Person.new
+    person.name = name
+    person.name.frozen? # => true
+    name.frozen?
+    # Before: true
+    # After:  false
+    ```
+
+    *Ryuta Kamizono*
+
 *   `ActiveModel::Type::ImmutableString` is now a subclass of
     `ActiveModel::Type::String`, rather than its superclass.
 

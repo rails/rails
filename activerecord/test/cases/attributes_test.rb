@@ -526,6 +526,22 @@ module ActiveRecord
       end
     end
 
+    test "immutable_strings_by_default does not freeze assigned strings" do
+      with_immutable_strings do
+        OverloadedType.reset_column_information
+        string = +"foo"
+        model = OverloadedType.create!(inferred_string: string)
+
+        assert_predicate model.inferred_string, :frozen?
+        assert_not_predicate string, :frozen?
+
+        string << "bar"
+        assert_equal "foo", model.inferred_string
+        assert_not_predicate model, :changed?
+        assert_equal "foo", model.reload.inferred_string
+      end
+    end
+
     test "immutable_strings_by_default retains limit information" do
       with_immutable_strings do
         OverloadedType.reset_column_information
