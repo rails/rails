@@ -13,6 +13,15 @@ module ActiveRecord
         validate :cant_modify_encrypted_attributes_when_frozen, if: -> { has_encrypted_attributes? && ActiveRecord::Encryption.context.frozen_encryption? }
       end
 
+      # The serializer or JSON type that an attribute had before +encrypts+. Hides which one it is, so that a +serialize+
+      # declared after +encrypts+ adds its coder to it, instead of replacing the serializer or rejecting the JSON type.
+      class TypeBeforeEncryption < ActiveSupport::Delegation::DelegateClass(Type::Serialized) # :nodoc:
+        # Queries ask this to find a serializer declared after +encrypts+.
+        def serialized?
+          false
+        end
+      end
+
       # Builds the type of an encrypted attribute. It's an object rather than a block, so that it can be shared between
       # Ractors. Freezing it on the main Ractor builds the scheme, because the digests that derive its keys can't be
       # used on other Ractors.
@@ -155,6 +164,7 @@ module ActiveRecord
             # encrypting with each scheme in order, unless its type was declared again in between.
             scheme_options = { key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data,
               downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties }
+            decorate_attributes([name]) { |_name, type| TypeBeforeEncryption.new(type) if type.serialized? || Type::Json === type }
             decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: :encryption)
 
             preserve_original_encrypted(name) if ignore_case

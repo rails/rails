@@ -47,7 +47,7 @@ module ActiveRecord
           value_for_database.nil?
         else
           value_before_type_cast.nil? ||
-            type.respond_to?(:subtype) && serializable? && value_for_database.nil?
+            (type.respond_to?(:subtype) || type.serialized?) && serializable? && value_for_database.nil?
         end
       end
 

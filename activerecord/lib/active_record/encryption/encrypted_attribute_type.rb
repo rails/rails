@@ -13,7 +13,7 @@ module ActiveRecord
       attr_reader :scheme, :cast_type
 
       delegate :key_provider, :downcase?, :deterministic?, :previous_schemes, :with_context, :fixed?, to: :scheme
-      delegate :accessor, :type, :freezable?, :assert_valid_value, to: :cast_type
+      delegate :accessor, :type, :freezable?, :serialized?, :assert_valid_value, to: :cast_type
 
       # #### Options
       #
@@ -40,6 +40,11 @@ module ActiveRecord
 
       def value_for_enum_predicate(attribute) # :nodoc:
         cast_type.serialize(attribute.value)
+      end
+
+      def force_equality?(value) # :nodoc:
+        # Only a serializer declared after +encrypts+ makes a query compare an array as one value.
+        serialized? && cast_type.force_equality?(value)
       end
 
       def deserialize(value)
