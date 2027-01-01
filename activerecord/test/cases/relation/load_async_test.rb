@@ -49,6 +49,21 @@ module ActiveRecord
     end
 
     unless in_memory_db?
+      def test_using_the_relation_in_another_query_does_not_cancel_its_query
+        expected_ids = Post.where(author_id: 1).order(:id).ids
+
+        # Nothing runs the query in the background, so it is pending until it is read.
+        Post.connection_pool.stub(:schedule_query, nil) do
+          deferred_posts = Post.where(author_id: 1).distinct.select(:id).order(:id).load_async
+          assert_equal expected_ids.first(1), deferred_posts.limit(1).map(&:id)
+          assert_equal expected_ids, deferred_posts.map(&:id)
+
+          deferred_posts = Post.where(author_id: 1).distinct.select(:id).order(:id).load_async
+          assert_equal expected_ids, Post.where(id: deferred_posts).order(:id).ids
+          assert_equal expected_ids, deferred_posts.map(&:id)
+        end
+      end
+
       uses_transaction :test_failed_query_raises_again
       def test_failed_query_raises_again
         deferred_posts = Post.where("no_such_column = 1").load_async
