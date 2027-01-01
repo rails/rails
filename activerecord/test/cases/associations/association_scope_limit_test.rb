@@ -1704,7 +1704,7 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 end
 
 class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
-  fixtures :authors, :posts, :tags, :taggings
+  fixtures :authors, :author_addresses, :posts, :tags, :taggings
 
   class TypedTag < ActiveRecord::Base
     self.table_name = "tags"
