@@ -12,11 +12,6 @@ module ActiveRecord
       super(klass)
     end
 
-    def limit(value)
-      return super unless ordered_by_ids?
-      has_limit_or_offset? ? super.to_a : records.take(value)
-    end
-
     def first(limit = nil)
       return super unless ordered_by_ids?
 
@@ -44,7 +39,7 @@ module ActiveRecord
       rows_relation.pluck(*@key, *column_names).then do |rows|
         keys = rows.map { |row| @key.is_a?(Array) ? row.first(size) : row.first }
         values = arrange(rows, keys).map { |row| column_names.one? ? row.last : row.drop(size) }
-        pick(distinct_value ? values.uniq : values)
+        slice_rows(distinct_value ? values.uniq : values)
       end
     end
 
@@ -61,8 +56,9 @@ module ActiveRecord
       multiplies = repeats_records? && %w[sum average].include?(operation)
 
       # An aggregate folds the rows, so the limit is not meant to pick records first,
-      # and counting with eager loaded tables counts each record once.
-      if counts_rows ? has_include?(column_name) : !multiplies
+      # and counting with eager loaded tables counts each record once. The limit of
+      # distinct rows counts those, whichever they are.
+      if counts_rows ? (distinct_value && column_name == :all) || has_include?(column_name) : !multiplies
         return clone.without_lookup!.calculate(operation, column_name)
       end
 
@@ -163,7 +159,7 @@ module ActiveRecord
           keys = records.map { |record| @key.is_a?(Array) ? @key.map { |column| record[column] } : record[@key] }
         end
 
-        pick(arrange(records, keys))
+        slice_rows(arrange(records, keys))
       end
 
       def cast_keys(rows)
@@ -185,7 +181,7 @@ module ActiveRecord
         end
       end
 
-      def pick(rows)
+      def slice_rows(rows)
         rows = rows.drop(offset_value) if offset_value
         limit_value ? rows.take(limit_value) : rows
       end
