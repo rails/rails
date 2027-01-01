@@ -426,6 +426,10 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [@member, @member2].sort_by(&:id), members.find_each.to_a
   end
 
+  def test_pick_with_a_condition_in_double_join
+    assert_equal @member2.id, @author.no_joins_members.unnamed.pick(:id)
+  end
+
   def test_first_and_scope_applied_in_double_join
     assert_equal @member2, assert_queries_count(1) { @author.members.unnamed.first }
     assert_equal @member2, assert_queries_count(3) { @author.no_joins_members.unnamed.first }

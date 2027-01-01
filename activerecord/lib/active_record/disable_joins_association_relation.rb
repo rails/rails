@@ -44,7 +44,7 @@ module ActiveRecord
       rows_relation.pluck(*@key, *column_names).then do |rows|
         keys = rows.map { |row| @key.is_a?(Array) ? row.first(size) : row.first }
         values = arrange(rows, keys).map { |row| column_names.one? ? row.last : row.drop(size) }
-        pick(distinct_value ? values.uniq : values)
+        slice_rows(distinct_value ? values.uniq : values)
       end
     end
 
@@ -163,7 +163,7 @@ module ActiveRecord
           keys = records.map { |record| @key.is_a?(Array) ? @key.map { |column| record[column] } : record[@key] }
         end
 
-        pick(arrange(records, keys))
+        slice_rows(arrange(records, keys))
       end
 
       def cast_keys(rows)
@@ -185,7 +185,7 @@ module ActiveRecord
         end
       end
 
-      def pick(rows)
+      def slice_rows(rows)
         rows = rows.drop(offset_value) if offset_value
         limit_value ? rows.take(limit_value) : rows
       end
