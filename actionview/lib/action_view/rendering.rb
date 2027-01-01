@@ -184,8 +184,8 @@ module ActionView
           if action.respond_to?(:permitted?) && action.permitted?
             options = action
           elsif action.respond_to?(:render_in)
-            options[:renderable] = action
-            options[:locals] = options
+            locals = options.fetch(:locals) { options.except(:assigns, :content_type, :formats, :handlers, :layout, :locale, :location, :status, :stream, :variant, :variants) }
+            options = options.merge(renderable: action, locals: locals)
           else
             options[:partial] = action
           end
