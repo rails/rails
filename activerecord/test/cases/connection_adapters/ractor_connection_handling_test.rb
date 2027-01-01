@@ -1413,8 +1413,11 @@ module ActiveRecord
             leased.receive
 
             waiter = Ractor.new { ActiveRecord::Base.with_connection { |conn| conn.select_value("SELECT 1") } }
-            wait_until { pool.num_waiting_in_queue == 1 }
-            holder << :release
+            begin
+              wait_until { pool.num_waiting_in_queue == 1 }
+            ensure
+              holder << :release
+            end
 
             assert_equal 1, waiter.value
           ensure
