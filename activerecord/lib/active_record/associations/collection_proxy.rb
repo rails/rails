@@ -775,7 +775,7 @@ module ActiveRecord
 
       #--
       def calculate(operation, column_name)
-        null_scope? ? scope.calculate(operation, column_name) : super
+        null_scope? || @association.disable_joins ? scope.calculate(operation, column_name) : super
       end
 
       def pluck(*column_names)

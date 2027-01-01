@@ -1,11 +1,14 @@
 # frozen_string_literal: true
 
 module ActiveRecord
+  # Returns a record once for each time its key was looked up, as joining the
+  # previous link would, and in the order of the lookup if that link is ordered.
   class DisableJoinsAssociationRelation < Relation # :nodoc:
-    def initialize(klass, key, lookup_ids)
+    def initialize(klass, key, lookup_ids, ordered:)
       @key = key
-      @lookup_ids = lookup_ids.uniq
-      @ordered = true
+      @lookup_ids = lookup_ids
+      @repeated = lookup_ids.uniq.size < lookup_ids.size
+      @ordered = ordered
       super(klass)
     end
 
@@ -30,7 +33,7 @@ module ActiveRecord
     end
 
     def pluck(*column_names)
-      return super if loaded? || @none || !ordered_by_ids?
+      return super if loaded? || !arranges_rows?
 
       if has_include?(column_names.first) || !group_values.empty? || !all_attributes?(column_names)
         load if limits_in_memory?
@@ -46,12 +49,46 @@ module ActiveRecord
     end
 
     def ids
-      return super if loaded? || !ordered_by_ids? || !has_include?(primary_key) || !group_values.empty?
+      return super if loaded? || !(@ordered || @repeated) || !has_include?(primary_key) || !group_values.empty?
       except(:distinct).pluck(*primary_key).then(&:uniq)
     end
 
+    def calculate(operation, column_name)
+      return super unless @ordered || @repeated
+
+      operation = operation.to_s.downcase
+      counts_rows = operation == "count" && group_values.empty?
+      multiplies = repeats_records? && %w[sum average].include?(operation)
+
+      # An aggregate folds the rows, so the limit is not meant to pick records first,
+      # and counting with eager loaded tables counts each record once.
+      if counts_rows ? has_include?(column_name) : !multiplies
+        return clone.without_lookup!.calculate(operation, column_name)
+      end
+
+      return super if !repeats_records? || has_include?(column_name)
+      return super if column_name && column_name != :all && !all_attributes?([column_name])
+
+      case operation
+      when "count"
+        column_name = nil if column_name == :all
+        except(:select, :includes).pluck(*(column_name || @key)).then do |values|
+          column_name ? values.compact.size : values.size
+        end
+      when "sum"
+        sums = except(:select, :order, :fallback_order, :limit, :offset).without_lookup!.group(*@key).calculate(:sum, column_name)
+        sums.then { |sums| @lookup_ids.sum { |id| sums.fetch(id, 0) } }
+      when "average"
+        except(:select, :limit, :offset).pluck(column_name).then do |values|
+          values = values.compact
+          average = values.sum / values.size.to_d unless values.empty?
+          values.first.is_a?(Float) ? average.to_f : average
+        end
+      end
+    end
+
     def load_async
-      limits_in_memory? || extracts_keys? ? load : super
+      limits_in_memory? || extracts_keys? || loads_once? ? load : super
     end
 
     # A query of its own, such as `update_all` or a subquery, can't pick the records
@@ -59,17 +96,18 @@ module ActiveRecord
     def arel(aliases = nil, tables = nil) # :nodoc:
       return super if !limits_in_memory? || !primary_key
       # Counting rows or looking for one doesn't depend on which are picked.
-      return super if select_values == [FinderMethods::ONE_AS_ONE_LITERAL]
+      return super if select_values == [FinderMethods::ONE_AS_ONE_LITERAL] && !(offset_value && repeats_records?)
 
       @arel ||= begin
         picked = except(:select, :includes, :preload).pluck(*primary_key)
-        rows_relation.where!(primary_key => picked).arel(aliases, tables)
+        except(:limit, :offset).where!(primary_key => picked).arel(aliases, tables)
       end
     end
 
     protected
-      def in_query_order!
-        @ordered = false
+      # The rows as the database returns them, one for each record.
+      def without_lookup!
+        @repeated = @ordered = false
         self
       end
 
@@ -78,25 +116,41 @@ module ActiveRecord
         @ordered && !reordering_value
       end
 
+      # Eager loading returns a record once even where a join repeats it.
+      def repeats_records?
+        @repeated && !@none && !distinct_value && distinct_on_values.empty? && group_values.empty? && !eager_loading?
+      end
+
+      # Its limit counts the records, not the rows that are looked up.
+      def loads_once?
+        @repeated && !ordered_by_ids? && eager_loading?
+      end
+
+      def arranges_rows?
+        !@none && (ordered_by_ids? || repeats_records?)
+      end
+
       def limits_in_memory?
-        ordered_by_ids? && has_limit_or_offset?
+        arranges_rows? && has_limit_or_offset?
       end
 
       # The `select` may leave the key out of the records.
       def extracts_keys?
-        ordered_by_ids? && !select_values.empty? && !eager_loading?
+        arranges_rows? && !select_values.empty? && !eager_loading?
       end
 
-      # The rows as the database returns them. The limit and offset pick from the
-      # arranged ones.
+      # The limit picks from the arranged records. There are no fewer of them than
+      # rows, so in the order of the query that many rows are enough.
       def rows_relation
-        relation = clone.in_query_order!
-        relation.limit_value = relation.offset_value = nil
+        relation = clone.without_lookup!
+        relation.limit_value = (limit_value + offset_value.to_i if limit_value && !ordered_by_ids?)
+        relation.offset_value = nil
         relation
       end
 
       def exec_queries(&block)
-        return super if @none || !ordered_by_ids?
+        return clone.without_lookup!.load(&block).records if loads_once?
+        return super unless arranges_rows?
 
         if extracts_keys?
           names = Array(@key).each_index.map { |i| "__lookup_key_#{i}" }
@@ -121,8 +175,14 @@ module ActiveRecord
       end
 
       def arrange(rows, keys)
-        rows_by_key = rows.zip(keys).group_by(&:last)
-        @lookup_ids.flat_map { |id| rows_by_key.fetch(id, []) }.map(&:first)
+        if ordered_by_ids?
+          lookup_ids = repeats_records? ? @lookup_ids : @lookup_ids.uniq
+          rows_by_key = rows.zip(keys).group_by(&:last)
+          lookup_ids.flat_map { |id| rows_by_key.fetch(id, []) }.map(&:first)
+        else
+          times = @lookup_ids.tally
+          rows.zip(keys).flat_map { |row, key| Array.new(times.fetch(key, 1), row) }
+        end
       end
 
       def pick(rows)

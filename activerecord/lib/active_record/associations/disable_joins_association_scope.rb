@@ -67,15 +67,14 @@ module ActiveRecord
           reflection.keep_owner_conditions(scope, key_clause, type_clause)
           reflection.keep_sti_type_condition(scope, scope.model, scope.table)
 
-          if order_rank(scope) < lookup.order_rank
-            split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids)
-            split_scope.where_clause += scope.where_clause
-            # `unscope` is already applied to the where clause.
-            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :reordering))
-            split_scope
-          else
-            scope
-          end
+          ordered = order_rank(scope) < lookup.order_rank
+          return scope unless ordered || lookup.ids.uniq.size < lookup.ids.size
+
+          split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids, ordered: ordered)
+          split_scope.where_clause += scope.where_clause
+          # `unscope` is already applied to the where clause.
+          split_scope.merge!(scope.except(:where, :unscope, *([:order, :fallback_order, :reordering] if ordered)))
+          split_scope
         end
 
         # How strongly a link is ordered: not at all, only by a fallback order, or by

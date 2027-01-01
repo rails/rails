@@ -280,6 +280,75 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal ["0", "updated", "updated", "3"], comments.map { |comment| comment.reload.body }
   end
 
+  def test_disable_joins_through_returns_a_record_for_each_record_in_between
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+    tags, no_joins_tags = @post.tags, @post.no_joins_tags
+    expected = [first_tag, first_tag, second_tag]
+
+    assert_equal expected, tags.order(:id).to_a
+    assert_equal expected, no_joins_tags.order(:id).to_a
+    assert_equal expected, Post.preload(:no_joins_tags).find(@post.id).no_joins_tags.sort_by(&:id)
+    assert_equal tags.order(:id).ids, no_joins_tags.order(:id).ids
+    assert_equal expected.map(&:name), no_joins_tags.except(:includes).order(:id).pluck(:name)
+    assert_equal expected.map(&:name), no_joins_tags.order(:id).select(:name).map(&:name)
+    assert_equal [first_tag, second_tag], no_joins_tags.order(:id).offset(1).limit(2).to_a
+    assert_equal [first_tag, second_tag], no_joins_tags.order(:id).distinct.to_a
+    assert_predicate no_joins_tags.where(name: "first"), :many?
+    assert_predicate no_joins_tags.offset(2), :exists?
+    assert_equal 3, no_joins_tags.size
+  end
+
+  def test_last_on_disable_joins_through_an_unordered_association_with_repeated_records
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [second_tag, first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+
+    assert_equal second_tag, @post.no_joins_tags.last
+    assert_equal [second_tag, second_tag], @post.no_joins_tags.last(2)
+  end
+
+  def test_calculations_on_disable_joins_through_use_a_record_for_each_record_in_between
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+    tags, no_joins_tags = @post.tags, @post.no_joins_tags
+
+    assert_equal 3, no_joins_tags.count
+    assert_equal 2, no_joins_tags.limit(2).count
+    assert_equal 2, no_joins_tags.distinct.count
+    assert_equal tags.sum(:id), no_joins_tags.sum(:id)
+    assert_equal tags.limit(1).sum(:id), no_joins_tags.limit(1).sum(:id)
+    assert_in_delta tags.average(:id), no_joins_tags.average(:id), 0.001
+    assert_equal second_tag.id, no_joins_tags.maximum(:id)
+  end
+
+  def test_eager_loading_on_disable_joins_through_returns_a_record_once
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+
+    [@post.tags, @post.no_joins_tags].each do |tags|
+      tags = tags.eager_load(:taggings).order(:id)
+
+      assert_equal [first_tag, second_tag], tags.to_a
+      assert_equal [first_tag, second_tag], tags.limit(2).to_a
+      assert_equal 2, tags.count
+    end
+  end
+
+  def test_disable_joins_through_an_ordered_association_returns_a_record_for_each_record_in_between
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+    expected = [first_tag, second_tag, first_tag]
+
+    assert_equal expected, @post.tags_by_tagging.to_a
+    assert_equal expected, @post.no_joins_tags_by_tagging.to_a
+
+    @post.reload
+    assert_equal 3, @post.no_joins_tags_by_tagging.size
+    assert_equal @post.tags_by_tagging.ids, @post.no_joins_tags_by_tagging.ids
+    assert_equal expected.map(&:id), @post.no_joins_tags_by_tagging.except(:includes).ids
+    assert_equal expected.first(2), @post.no_joins_tags_by_tagging.first(2)
+  end
+
   def test_preloading_has_many_through_disable_joins
     assert_queries_count(3) { Author.all.preload(:good_ratings).map(&:good_ratings) }
     assert_queries_count(4) { Author.all.preload(:no_joins_good_ratings).map(&:good_ratings) }
@@ -419,6 +488,15 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
 
     assert_equal author.orders.to_a, author.no_joins_orders.to_a
     assert_equal [order2, order1], author.no_joins_orders.to_a
+
+    Cpk::Book.create!(id: [author.id, 3], title: "third", order: order1)
+    author.reload
+
+    assert_equal [order1, order2, order1], author.orders.to_a
+    assert_equal [order1, order2, order1], author.no_joins_orders.to_a
+    assert_equal 3, author.no_joins_orders.count
+    assert_equal author.orders.pluck(:status), author.no_joins_orders.pluck(:status)
+    assert_equal author.orders.sum(:shop_id), author.no_joins_orders.sum(:shop_id)
   end
 
   def test_disable_joins_through_with_composite_owner_foreign_key

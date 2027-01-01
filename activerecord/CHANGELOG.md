@@ -1,3 +1,24 @@
+*   Return a record from a `disable_joins` association as often as a join does.
+
+    A record that more than one record in between points to was returned once,
+    while the same association with joins, or preloaded, returns it each time.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :memberships
+      has_many :clubs, through: :memberships, disable_joins: true
+    end
+
+    # The user has two memberships of club "a", and one of club "b".
+    user.clubs.count
+    # Before: 2
+    # After:  3
+    ```
+
+    Use `distinct` to return each record once.
+
+    *Ryuta Kamizono*
+
 *   Fix `offset`, `select`, `pluck`, and `ids` on a `disable_joins` association
     that goes through an ordered one.
 
