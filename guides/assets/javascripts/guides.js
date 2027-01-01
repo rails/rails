@@ -287,15 +287,31 @@
       }
     });
 
-    //
     var clipboard = new ClipboardJS(".clipboard-button");
+    var pendingCopies = new Map();
+
+    function resetCopyButton(trigger) {
+      var pending = pendingCopies.get(trigger);
+      clearTimeout(pending.timer);
+      trigger.textContent = pending.label;
+      pendingCopies.delete(trigger);
+    }
+
+    // Turbo caches a clone of the page, without the timers that restore the labels.
+    document.addEventListener("turbo:before-cache", function () {
+      pendingCopies.forEach(function (_, trigger) {
+        resetCopyButton(trigger);
+      });
+    }, { once: true });
+
     clipboard.on("success", function (e) {
       var trigger = e.trigger;
-      var triggerLabel = trigger.innerHTML;
-      trigger.innerHTML = "Copied!";
-      setTimeout(function () {
-        trigger.innerHTML = triggerLabel;
-      }, 3000);
+      if (pendingCopies.has(trigger)) resetCopyButton(trigger);
+      pendingCopies.set(trigger, {
+        label: trigger.textContent,
+        timer: setTimeout(function () { resetCopyButton(trigger); }, 3000)
+      });
+      trigger.textContent = "Copied!";
       e.clearSelection();
     });
 
