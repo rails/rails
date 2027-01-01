@@ -599,6 +599,15 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     assert_same club, member.association(:club).load_target
   end
 
+  def test_has_one_through_does_not_load_the_through_association_of_new_owner
+    member = Member.new(name: "Chris")
+    assert_nil member.club
+    member.save!
+    membership = CurrentMembership.create!(member_id: member.id, club: clubs(:boring_club))
+
+    assert_equal membership, member.current_membership
+  end
+
   def test_has_one_through_does_not_read_target_through_new_records_when_scoped
     club = Club.new(name: "LRUG")
     member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))

@@ -72,6 +72,8 @@ module ActionController
 
     # Creates a new renderer using the same controller, but with the given defaults
     # merged on top of the previous defaults.
+    #
+    #: (Hash[String | Symbol, top]) -> instance
     def with_defaults(defaults)
       self.class.new controller, @env, @defaults.merge(defaults)
     end

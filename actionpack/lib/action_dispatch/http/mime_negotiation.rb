@@ -212,6 +212,8 @@ module ActionDispatch
       end
 
       # Returns the first MIME type that matches the provided array of MIME types.
+      #
+      #: (Array[Mime::Type]) -> (Mime::Type | Mime::NullType)?
       def negotiate_mime(order)
         formats.each do |priority|
           if priority == Mime::ALL

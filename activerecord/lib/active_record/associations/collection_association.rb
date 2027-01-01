@@ -52,10 +52,8 @@ module ActiveRecord
 
       # Implements the ids reader method, e.g. foo.item_ids for Foo.has_many :items
       def ids_reader
-        if loaded?
-          target.pluck(*reflection.association_primary_key)
-        elsif !target.empty?
-          load_target.pluck(*reflection.association_primary_key)
+        if null_scope? || loaded? || !target.empty?
+          pluck_in_memory(*reflection.association_primary_key)
         else
           @association_ids ||= scope.pluck_from_records(*reflection.association_primary_key)
         end
@@ -287,6 +285,15 @@ module ActiveRecord
       # Load only if there are records that a read during the save could drop.
       def pluck_in_memory(*column_names)
         (target.empty? ? records_in_memory : records).pluck(*column_names)
+      end
+
+      # Rows inserted after a new owner is saved would be missed if an empty
+      # collection stayed loaded.
+      def keep_empty_unloaded
+        was_loaded = @loaded
+        yield
+      ensure
+        @loaded = false if !was_loaded && null_scope? && target.empty?
       end
 
       def add_to_target(record, skip_callbacks: false, replace: false, &block)

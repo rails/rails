@@ -21,6 +21,8 @@ module ActionCable
         #
         # You can pass an array of objects as a target (e.g. Active Record model), and it would
         # be serialized into a string under the hood.
+        #
+        #: (top) -> String
         def broadcasting_for(broadcastables)
           serialize_broadcasting([ channel_name ] + Array(broadcastables))
         end

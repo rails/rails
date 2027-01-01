@@ -241,19 +241,7 @@ module ActiveRecord
 
       def join_scope(table, foreign_table, foreign_klass)
         predicate_builder = klass.predicate_builder.with(TableMetadata.new(klass, table))
-        scope_chain_items = join_scopes(table, predicate_builder)
-        klass_scope       = klass_join_scope(table, predicate_builder)
-
-        route = association_route_for_join(foreign_klass)
-        where_clause = klass_scope.where_clause
-        route.destination_fixed_values.each do |column, value|
-          klass_scope._where!(column => value)
-        end
-        unless scope_chain_items.empty?
-          fixed_clause = klass_scope.where_clause - where_clause
-          scope_chain_items.inject(klass_scope, &:merge!)
-          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
-        end
+        klass_scope = merged_join_scope(table, foreign_klass, predicate_builder)
 
         # Add the STI type condition after merging the association scope, so
         # that it is not removed by a condition on the inheritance column in
@@ -264,6 +252,26 @@ module ActiveRecord
 
         join_correlation(table, foreign_table, foreign_klass, predicate_builder).each do |predicate|
           klass_scope._where!(predicate)
+        end
+
+        klass_scope
+      end
+
+      # The klass's default scopes with the scopes of the association merged over
+      # them, before the STI type condition and the predicates that tie the rows
+      # to their owner's.
+      def merged_join_scope(table, foreign_klass, predicate_builder, record = nil) # :nodoc:
+        scope_chain_items = join_scopes(table, predicate_builder, klass, record)
+        klass_scope       = klass_join_scope(table, predicate_builder)
+
+        where_clause = klass_scope.where_clause
+        association_route_for_join(foreign_klass).destination_fixed_values.each do |column, value|
+          klass_scope._where!(column => value)
+        end
+        unless scope_chain_items.empty?
+          fixed_clause = klass_scope.where_clause - where_clause
+          scope_chain_items.inject(klass_scope, &:merge!)
+          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
         end
 
         klass_scope
@@ -325,6 +333,8 @@ module ActiveRecord
       # association scope doesn't replace it, unless the association scope
       # removes it with +unscope+ (or +rewhere+).
       def add_sti_type_condition(scope, klass, table) # :nodoc:
+        return unless klass.finder_needs_type_condition?
+
         type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
         kept_clause = type_clause
         unless scope.unscope_values.empty?
@@ -1816,8 +1826,6 @@ module ActiveRecord
       def association_route(**)
         @route
       end
-
-      def all_includes; yield; end
     end
   end
 end

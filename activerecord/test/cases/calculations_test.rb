@@ -1455,6 +1455,48 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_ids_with_eager_load_and_an_aggregate_in_the_order
+    posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+    max_ids = Comment.group(:post_id).maximum(:id)
+    counts = Comment.group(:post_id).count
+    by_max_id = max_ids.keys.sort_by { |id| -max_ids[id] }
+
+    [
+      posts.order(Arel.sql("MAX(comments.id) DESC")),
+      posts.order(Comment.arel_table[:id].maximum.desc),
+      posts.order(Arel.sql("COALESCE(MAX(comments.id), 0) DESC")),
+      posts.from(Post.all, :posts).order(Arel.sql("MAX(comments.id) DESC")),
+    ].each do |relation|
+      assert_equal by_max_id, relation.ids
+    end
+
+    assert_equal by_max_id.first(2), posts.order(Arel.sql("MAX(comments.id) DESC")).limit(2).ids
+    assert_equal counts.keys.sort_by { |id| [-counts[id], id] }, posts.order(Arel.sql("COUNT(comments.id) DESC"), :id).ids
+  end
+
+  def test_ids_with_eager_load_and_having
+    posts = Post.eager_load(:comments).having("COUNT(comments.id) > 1")
+    max_ids = Comment.group(:post_id).having("COUNT(*) > 1").maximum(:id)
+
+    assert_equal max_ids.keys.sort_by { |id| -max_ids[id] }, posts.order(Arel.sql("MAX(comments.id) DESC")).ids
+
+    if current_adapter?(:SQLite3Adapter)
+      assert_equal max_ids.keys.sort, posts.order("comments.id DESC").ids.sort
+    end
+  end
+
+  def test_distinct_pluck_with_eager_load_and_group_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).distinct.group(:author_id).order(:author_id)
+
+    queries = capture_sql do
+      assert_equal Post.distinct.order(:author_id).pluck(:author_id), posts.pluck(:author_id)
+    end
+    assert_no_match(/JOIN/, queries.last)
+
+    assert_equal Post.joins(:comments).distinct.pluck("comments.id").sort,
+      Post.eager_load(:comments).distinct.group("comments.id").pluck("comments.id").compact.sort
+  end
+
   def test_count_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments)
 
@@ -1723,6 +1765,66 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal Comment.group(:type).maximum(:post_id), posts.where.not(comments: { id: nil }).group("comments.type").maximum(:id)
     assert_equal Comment.group(:post_id).having("COUNT(*) > 1").count.keys.sort,
       posts.group(:id).having("COUNT(comments.id) > 1").maximum(:id).keys.sort
+  end
+
+  def test_grouped_count_with_eager_load_and_having_counts_the_records_of_each_group
+    [
+      Post.group(:author_id).having("MAX(posts.id) > 5"),
+      Post.group(:author_id).having("posts.author_id > 0"),
+      Post.group(:author_id).having(author_id: 1),
+      Post.group(:author_id, :type).having("COUNT(DISTINCT posts.id) > 1"),
+      Post.group(:author).having("MAX(posts.id) > 5"),
+      Post.group(:author_id).having("MAX(posts.id) > 1").order(Arel.sql("MAX(posts.id) DESC")).limit(2).offset(1),
+    ].each do |posts|
+      expected = posts.count
+      assert_not_empty expected
+
+      [:author, :comments].each do |association|
+        eager_loaded = posts.eager_load(association)
+
+        assert_equal expected, eager_loaded.count
+        assert_equal expected, eager_loaded.count(:all)
+        assert_equal expected, eager_loaded.count(:id)
+        assert_equal expected, eager_loaded.distinct.count
+        assert_equal posts.distinct.count(:type), eager_loaded.count(:type)
+      end
+    end
+  end
+
+  def test_grouped_count_with_eager_load_and_having_on_a_joined_table
+    posts = Post.eager_load(:comments)
+    joined = Post.left_joins(:comments).distinct
+
+    [
+      -> relation { relation.group(:author_id).having("COUNT(comments.id) > 1") },
+      -> relation { relation.group("comments.type").having(comments: { type: "SpecialComment" }) },
+      -> relation { relation.group(:author_id).having("COUNT(comments.id) > 0").order(Arel.sql("MAX(comments.id) DESC")).limit(1) },
+    ].each do |build|
+      expected = build.call(joined).count
+      assert_not_empty expected
+
+      assert_equal expected, build.call(posts).count
+      assert_equal expected, build.call(posts).count(:all)
+    end
+  end
+
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_grouped_count_with_having_on_a_selected_primary_key
+      connection = ActiveRecord::Base.lease_connection
+      old_sql_mode = connection.select_value("SELECT @@SESSION.sql_mode")
+      # Otherwise, a column that isn't in the GROUP BY can't be selected.
+      connection.execute("SET SESSION sql_mode = #{connection.quote(old_sql_mode.sub("ONLY_FULL_GROUP_BY", ""))}")
+
+      posts = Post.where(id: 6..).group(:author_id)
+      expected = posts.count
+      assert_not_empty expected
+
+      ["id", :id, "posts.id"].each do |column|
+        assert_equal expected, posts.select(column).having("id > 5").count
+      end
+    ensure
+      connection.execute("SET SESSION sql_mode = #{connection.quote(old_sql_mode)}")
+    end
   end
 
   def test_distinct_pluck_with_eager_load_leaves_out_unreferenced_joins

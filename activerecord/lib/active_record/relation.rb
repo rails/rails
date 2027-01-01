@@ -73,7 +73,7 @@ module ActiveRecord
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value, :where_association_uses_subquery_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -1480,12 +1480,19 @@ module ActiveRecord
     end
 
     # The joins only repeat the values of the relation's own columns, and DISTINCT
-    # merges them again. Returns nil if a column can be from a joined table.
+    # merges them again, also within each group. Returns self if it needs the joins.
     def distinct_without_removable_joins(column_names) # :nodoc:
-      columns = arel_columns(column_names, references: false)
+      if own_columns?(column_names + group_values)
+        relation = except(:group).without_removable_joins&.distinct!
+        relation.group_values = group_values if relation
+      end
 
-      if columns.all? { |column| column.is_a?(Arel::Attributes::Attribute) && column.relation == table }
-        without_removable_joins&.distinct!
+      relation || self
+    end
+
+    def own_columns?(column_names) # :nodoc:
+      arel_columns(column_names, references: false).all? do |column|
+        column.is_a?(Arel::Attributes::Attribute) && column.relation == table
       end
     end
 

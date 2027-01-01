@@ -417,6 +417,34 @@ class RelationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_subquery_with_eager_loading_leaves_out_unreferenced_joins_however_the_column_is_written
+    # The first post has two comments, which would take two rows of the offset.
+    bodies = Post.order(:id).offset(2).limit(2).map(&:body)
+    expected = Post.where(body: bodies).ids.sort
+
+    [:body, "body", "posts.body", :text, "text", Post.arel_table[:body]].each do |column|
+      [:author, :last_comment, :comments].each do |association|
+        posts = Post.eager_load(association).select(column)
+        relation = assert_no_queries { Post.where(body: posts.order(:id).offset(2).limit(2)) }
+
+        queries = capture_sql { assert_equal expected, relation.map(&:id).sort, "#{association}: #{column}" }
+
+        assert_equal 1, queries.size
+        assert_no_match(/JOIN/, queries.first)
+
+        # Without a limit, the order doesn't matter, so its table doesn't have to be joined.
+        assert_equal Post.ids.sort, Post.where(body: posts.order("categories.name")).map(&:id).sort
+      end
+    end
+  end
+
+  def test_subquery_with_eager_loading_can_be_a_relation_that_was_used_already
+    posts = Post.eager_load(:comments).select("posts.id")
+    posts.arel
+
+    assert_equal Post.ids.sort, Post.where(id: posts).map(&:id).sort
+  end
+
   def test_subquery_with_limited_eager_loading_reads_the_ids_first_when_it_needs_the_joins
     posts = Post.eager_load(:comments).order(:id).limit(2)
 

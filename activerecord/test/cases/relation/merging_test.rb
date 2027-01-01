@@ -326,6 +326,16 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal posts.merge(comments).to_sql, posts.merge(comments).to_sql
   end
 
+  def test_merging_a_select_hash_reads_the_columns_of_the_named_tables
+    posts = Post.joins(:author).order(:id)
+    names = posts.map { |post| post.author.name }
+
+    assert_equal names, posts.merge(select: { authors: :name }).map(&:name)
+    assert_equal names, posts.merge(select: { authors: [:name] }).map(&:name)
+    assert_equal posts.map { |post| [post.title, post.author.name] },
+      posts.merge(select: [:title, { authors: :name }]).map { |post| [post.title, post.name] }
+  end
+
   def test_relation_merging_into_itself_keeps_values_set_after_unscope
     relation = Post.unscope(:limit).limit(1)
     relation.merge!(relation)

@@ -443,6 +443,8 @@ module ActionDispatch # :nodoc:
     end
 
     # Send the file stored at `path` as the response body.
+    #
+    #: (String) -> void
     def send_file(path)
       commit!
       @stream = FileBody.new(path)

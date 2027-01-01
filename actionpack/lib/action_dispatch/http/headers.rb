@@ -58,6 +58,8 @@ module ActionDispatch
       end
 
       # Returns the value for the given key mapped to @env.
+      #
+      #: (String | Symbol) -> top
       def [](key)
         @req.get_header env_name(key)
       end
@@ -100,6 +102,8 @@ module ActionDispatch
 
       # Returns a new Http::Headers instance containing the contents of
       # `headers_or_env` and the original instance.
+      #
+      #: (ActionDispatch::Http::Headers | Hash[String | Symbol, top]) -> ActionDispatch::Http::Headers
       def merge(headers_or_env)
         headers = Headers.new(@req.dup)
         headers.merge!(headers_or_env)
@@ -108,6 +112,8 @@ module ActionDispatch
 
       # Adds the contents of `headers_or_env` to original instance entries; duplicate
       # keys are overwritten with the values from `headers_or_env`.
+      #
+      #: (ActionDispatch::Http::Headers | Hash[String | Symbol, top]) -> void
       def merge!(headers_or_env)
         headers_or_env.each do |key, value|
           @req.set_header env_name(key), value

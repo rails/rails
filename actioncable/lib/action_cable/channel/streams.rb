@@ -151,6 +151,8 @@ module ActionCable
       end
 
       # Unsubscribes streams for the `model`.
+      #
+      #: (top) -> void
       def stop_stream_for(model)
         stop_stream_from(broadcasting_for(model))
       end
@@ -167,6 +169,8 @@ module ActionCable
 
       # Calls stream_for with the given `model` if it's present to start streaming,
       # otherwise rejects the subscription.
+      #
+      #: (top) -> void
       def stream_or_reject_for(model)
         if model
           stream_for model

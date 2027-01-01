@@ -258,26 +258,30 @@ module ActiveRecord
 
         relation = apply_join_dependency
 
-        if operation == "count"
-          unless distinct_value || distinct_select?(column_name || select_for_count(references: false))
-            if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
-              # DISTINCT in the subquery would limit values, not records, and rule out their order.
-              return relation.execute_simple_calculation(operation, column_name, true)
-            end
+        counts_keys = operation == "count" && !distinct_value && !distinct_select?(column_name || select_for_count(references: false))
 
-            relation.distinct!
-            relation.select_values = Array(model.primary_key || table[Arel.star])
+        if counts_keys
+          if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
+            # DISTINCT in the subquery would limit values, not records, and rule out their order.
+            return relation.execute_simple_calculation(operation, column_name, true)
           end
+
+          relation.distinct!
+          relation.select_values = Array(primary_key || table[Arel.star])
+        end
+
+        # Any other operation, such as a sum, takes a value for each joined row.
+        if distinct_value || %w[count minimum maximum].include?(operation)
           # PostgreSQL: ORDER BY expressions must appear in SELECT list when using DISTINCT
           relation.order_values = relation.fallback_order_values = [] if group_values.empty?
+          columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
+          relation = relation.distinct_without_removable_joins(columns)
+        end
 
-          if relation.distinct_value
-            columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
-            relation = aggregate_without_removable_joins(relation, columns) || relation
-          end
-        elsif operation == "minimum" || operation == "maximum" || distinct_value
-          relation.order_values = relation.fallback_order_values = [] if group_values.empty?
-          relation = aggregate_without_removable_joins(relation, [column_name]) || relation
+        if counts_keys && group_values.any?
+          # HAVING brings the select into the query, where GROUP BY may not allow the key.
+          column_name ||= relation.send(:select_for_count)
+          relation.select_values = []
         end
 
         relation.calculate(operation, column_name)
@@ -361,7 +365,7 @@ module ActiveRecord
         # meant to pick records first.
         eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
         relation = apply_join_dependency(eager_loading: eager_loading)
-        relation = relation.distinct_without_removable_joins(column_names) || relation if distinct_value
+        relation = relation.distinct_without_removable_joins(column_names) if distinct_value
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
@@ -439,7 +443,7 @@ module ActiveRecord
 
       if !loaded? && has_include?(primary_key)
         # The order of a GROUP BY can't use the columns of a joined table or a subquery.
-        if group_values.empty? && distinct_on_values.empty? &&
+        if group_values.empty? && distinct_on_values.empty? && !aggregates_joined_rows? &&
             (![:own, :function].include?(order_columns_source) || !from_clause.empty?)
           return except(:distinct).pluck(*column_names).then(&:uniq)
         end
@@ -536,6 +540,14 @@ module ActiveRecord
         end
       end
 
+      # HAVING and an aggregate function in the order need the GROUP BY.
+      def aggregates_joined_rows?
+        having_clause.any? || effective_order_values.any? do |order|
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          aggregate_function?(order)
+        end
+      end
+
       def distinct_on_aggregation
         # Group the rows DISTINCT ON keeps, not the rows it picks them from.
         relation = except(:group, :having).distinct_on_subquery
@@ -572,19 +584,10 @@ module ActiveRecord
 
         if own = relation.without_removable_joins
           # Limiting the records before joining them is faster if the joins are needed.
-          own if columns.all? { |column| column.relation == table }
+          own if own_columns?(columns)
         elsif !offset_value && !distinct_value
           relation
         end
-      end
-
-      # The rows of a record are all in the same group if the groups are of the
-      # relation's own columns.
-      def aggregate_without_removable_joins(relation, column_names)
-        groups = relation.group_values
-        relation = relation.except(:group).distinct_without_removable_joins(column_names + groups)
-        relation.group_values = groups if relation
-        relation
       end
 
       def has_include?(column_name)

@@ -157,6 +157,10 @@ class Post < ActiveRecord::Base
 
   has_many :no_joins_tags, through: :taggings, source: :tag, disable_joins: true
 
+  has_many :ordered_taggings, -> { order(:id) }, as: :taggable, class_name: "Tagging"
+  has_many :tags_by_tagging, through: :ordered_taggings, source: :tag
+  has_many :no_joins_tags_by_tagging, through: :ordered_taggings, source: :tag, disable_joins: true
+
   has_many :indestructible_taggings, as: :taggable, counter_cache: :indestructible_tags_count
   has_many :indestructible_tags, through: :indestructible_taggings, source: :tag
 

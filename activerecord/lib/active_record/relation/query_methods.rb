@@ -122,14 +122,15 @@ module ActiveRecord
       # ```
       #
       # The block is evaluated on a relation of the associated model, so a scope
-      # of its own can be called in it.
+      # of its own can be called in it. `associated` and `missing` match with a
+      # subquery in it too, whether the config is enabled or not.
       def associated(*associations, &block)
         check_association_block(associations, &block)
 
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if block || ActiveRecord.where_association_uses_subquery
+          if block || association_uses_subquery?
             @scope.where!(semi_join(reflection, &block))
             next
           end
@@ -198,7 +199,7 @@ module ActiveRecord
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if block || ActiveRecord.where_association_uses_subquery
+          if block || association_uses_subquery?
             @scope._where!(anti_join(reflection, &block))
             next
           end
@@ -212,6 +213,12 @@ module ActiveRecord
       end
 
       private
+        # A block is new syntax, so nothing in it relies on the join that the
+        # config keeps for existing code.
+        def association_uses_subquery?
+          ActiveRecord.where_association_uses_subquery || @scope.where_association_uses_subquery_value
+        end
+
         # Matches the association with a correlated `EXISTS` subquery:
         #
         #   EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
@@ -227,12 +234,14 @@ module ActiveRecord
         end
 
         def association_subquery(reflection, &block)
-          # Unscoped so that a default scope joining another table doesn't put
-          # its own join first.
-          relation = @scope.model.unscoped.joins(reflection.name)
+          # Without the default scope, so that one joining another table doesn't
+          # put its own join first. The table is an alias in a block on an
+          # association that is itself joined under one.
+          relation = Relation.create(@scope.model, table: @scope.table).joins(reflection.name)
 
           if block
-            scope = Relation.create(reflection.klass)
+            scope = association_block_scope(relation, reflection)
+            scope.where_association_uses_subquery_value = true
             relation = relation.merge(scope.instance_exec(&block) || scope)
             relation.drop_global_optimizer_hints!
           end
@@ -249,6 +258,20 @@ module ActiveRecord
           subquery.optimizer_hints(*relation.optimizer_hints_values)
 
           subquery
+        end
+
+        # An association to the table that the subquery is correlated to is
+        # joined under an alias, which the block has to read. Join it under the
+        # name of the association, as conditions on that name do.
+        def association_block_scope(relation, reflection)
+          table = reflection.klass.arel_table
+          return Relation.create(reflection.klass) if table.name != relation.table.name
+
+          name = reflection.name.to_s
+          name = reflection.alias_candidate(name) if name == table.name
+          relation.references!(Arel.sql(name, retryable: true))
+
+          Relation.create(reflection.klass, table: table.alias(name))
         end
 
         # The block narrows the subquery the association is matched with, so it

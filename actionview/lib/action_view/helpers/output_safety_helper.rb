@@ -18,6 +18,8 @@ module ActionView # :nodoc:
       # raw @user.name
       # # => 'Jimmy <alert>Tables</alert>'
       # ```
+      #
+      #: (_ToS) -> ActiveSupport::SafeBuffer
       def raw(stringish)
         stringish.to_s.html_safe
       end

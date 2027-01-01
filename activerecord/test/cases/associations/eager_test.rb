@@ -325,6 +325,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
       }
       has_many :sql_joined_posts, -> { joins(:categorizations).where("categorizations.category_id = 1") }
       has_many :nested_joined_posts, -> { joins(categorizations: :category).where("categories.name": "General") }
+      has_many :string_nested_joined_posts, -> { joins(categorizations: "category").where("categories.name": "General") }
       has_many :joined_named_posts, -> { joins(:categorizations, :categories).where("categorizations.category_id": 1) }
       has_many :general_posts_of_owner, ->(author) { joins(:categories).where("categorizations.category_id": 1, author_id: author.id) }
       has_many :named_posts, -> { joins(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
@@ -366,6 +367,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
     has_many :sql_joined_post_categorizations, through: :sql_joined_posts, source: :categorizations
     has_many :nested_joined_post_categorizations, through: :nested_joined_posts, source: :categorizations
+    has_many :string_nested_joined_post_categorizations, through: :string_nested_joined_posts, source: :categorizations
     has_many :joined_named_post_categorizations, through: :joined_named_posts, source: :categorizations
 
     has_many :left_joined_authored_categorizations, through: :left_joined_authored_posts, source: :authored_categorizations
@@ -526,6 +528,20 @@ class EagerAssociationTest < ActiveRecord::TestCase
     technology = Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
 
     assert_includes author.nested_joined_post_categorizations, technology
+    assert_includes author.string_nested_joined_post_categorizations, technology
+  end
+
+  def test_reading_through_a_scope_with_a_left_join_nested_under_the_source
+    author = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :general_nested_categorizations, -> {
+        left_joins(category: "categorizations").where("categories.name": "General")
+      }, class_name: "Categorization", foreign_key: :author_id
+      has_many :general_categories, through: :general_nested_categorizations, source: :category
+    end.find(authors(:david).id)
+
+    assert_equal [categories(:general)], author.general_categories.distinct
   end
 
   def test_reading_through_a_scope_that_joins_a_singular_source_twice_applies_its_conditions_to_the_source
@@ -549,6 +565,73 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
     assert_equal expected, author.joined_named_post_categorizations.distinct.ids.sort
     assert_equal expected, ScopeJoinsAuthor.where(id: author.id).joins(:joined_named_post_categorizations).distinct.pluck("categorizations.id").sort
+  end
+
+  class ScopeJoinsComment < ActiveRecord::Base
+    self.table_name = "comments"
+    self.inheritance_column = nil
+
+    belongs_to :post, class_name: "EagerAssociationTest::ScopeJoinsPost"
+
+    with_options class_name: "EagerAssociationTest::ScopeJoinsComment" do
+      belongs_to :parent
+      has_many :children, foreign_key: :parent_id
+
+      with_options foreign_key: :parent_id do
+        has_many :children_with_labeled, -> { joins(:children).where("children_comments.label = 1") }
+        has_many :children_of_labeled, -> { joins(:parent).where("parents_comments.label": 1) }
+        has_many :children_by_parent, -> { joins(:parent).order("parents_comments.id") }
+        has_many :children_of_welcome, -> { joins(:post).where("posts.title": "Welcome to the weblog") }
+      end
+    end
+
+    has_many :grandchildren_with_labeled, through: :children_with_labeled, source: :children
+    has_many :parents_of_labeled, through: :children_of_labeled, source: :parent
+    has_many :parents_by_parent, through: :children_by_parent, source: :parent
+    has_many :grandchildren_of_welcome, through: :children_of_welcome, source: :children
+  end
+
+  def test_reading_through_a_scope_that_reads_its_join_of_the_source_by_an_alias
+    post_class = Class.new(ScopeJoinsPost) do
+      def self.name = "Post"
+
+      has_many :other_categorizations, class_name: "Categorization", foreign_key: :post_id
+    end
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      with_options anonymous_class: post_class, foreign_key: :author_id do
+        has_many :sql_posts, -> { joins(:categorizations, :other_categorizations).where("other_categorizations_posts.category_id = 1") }
+        has_many :hash_posts, -> { joins(:categorizations, :other_categorizations).where("other_categorizations_posts.category_id": 1) }
+      end
+      has_many :sql_categorizations, through: :sql_posts, source: :other_categorizations
+      has_many :hash_categorizations, through: :hash_posts, source: :other_categorizations
+    end
+    author = author_class.find(authors(:david).id)
+
+    %i[sql_categorizations hash_categorizations].each do |association|
+      expected = author_class.preload(association).find(author.id).public_send(association).map(&:id).sort
+      assert_not_empty expected
+      assert_equal expected, author.public_send(association).ids.sort, association
+    end
+  end
+
+  def test_reading_through_a_scope_that_joins_its_own_table_or_another_joins_them_to_the_records_in_between
+    welcome, thinking = posts(:welcome), posts(:thinking)
+    root = ScopeJoinsComment.create!(post_id: welcome.id, body: "root", label: 1)
+    child, other_child = [welcome, thinking].map { |post| ScopeJoinsComment.create!(post_id: post.id, body: "child", parent: root) }
+    grandchild = ScopeJoinsComment.create!(post_id: thinking.id, body: "grandchild", label: 1, parent: child)
+    ScopeJoinsComment.create!(post_id: welcome.id, body: "grandchild", label: 0, parent: other_child)
+
+    {
+      grandchildren_with_labeled: [grandchild],
+      parents_of_labeled: [root, root],
+      parents_by_parent: [root, root],
+      grandchildren_of_welcome: [grandchild],
+    }.each do |association, expected|
+      assert_equal expected, root.public_send(association).to_a, association
+      assert_equal expected, ScopeJoinsComment.preload(association).find(root.id).public_send(association).to_a, association
+    end
   end
 
   def test_eager_loading_with_scope_including_joins_keeps_owners_without_records

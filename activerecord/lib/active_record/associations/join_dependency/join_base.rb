@@ -15,7 +15,7 @@ module ActiveRecord
 
         def match?(other)
           return true if self == other
-          super && base_klass == other.base_klass
+          super && base_klass == other.base_klass && table == other.table
         end
       end
     end

@@ -342,6 +342,8 @@ module ActionDispatch
       end
 
       # The header is part of the HTML page, so we don't construct it here.
+      #
+      #: (Array[Hash[Symbol, top]]) -> void
       def header(routes)
       end
 
