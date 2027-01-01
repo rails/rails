@@ -543,15 +543,25 @@ module ActiveRecord
       # Whether the source association picks the records it reads for each
       # record in between, which a chain reading through them reads them of.
       def source_limits_own_records?
-        return false unless through_reflection? && !source_reflection.through_reflection?
+        return false unless through_reflection?
         # A limit of its own picks the records of the chain for each owner, and
         # one query cannot pick for them and for the records in between as well.
         return false if limits_own_records?
+        # A source that reads through links of its own ends with the same source,
+        # and the chain goes through the same records in between.
+        return source_reflection.source_limits_own_records? if source_reflection.through_reflection?
 
         # A `has_one` reads one of them, which the order of its scope picks
         # as a `limit` of one would.
         source_reflection.limits_own_records? ||
           (source_reflection.limits_per_record? && source_reflection.reads_one_record?)
+      end
+
+      # Whether, in a chain, this picks its records for each record of the link
+      # after it: a `through` association does by the scope of its source, and
+      # any other link by its own.
+      def limits_records_of_next_link?
+        through_reflection? ? source_limits_own_records? : limits_own_records?
       end
 
       def strict_loading_violation_message(owner)
@@ -560,10 +570,9 @@ module ActiveRecord
         message << " named `:#{name}` cannot be lazily loaded."
       end
 
-      protected
-        def innermost_source_reflection
-          self
-        end
+      def innermost_source_reflection # :nodoc:
+        self
+      end
 
       private
         def primary_key(klass)
@@ -1699,10 +1708,9 @@ module ActiveRecord
         @deprecated_nested_reflections ||= collect_deprecated_nested_reflections
       end
 
-      protected
-        def innermost_source_reflection
-          source_reflection.innermost_source_reflection
-        end
+      def innermost_source_reflection # :nodoc:
+        source_reflection.innermost_source_reflection
+      end
 
       private
         attr_reader :delegate_reflection
@@ -1744,7 +1752,9 @@ module ActiveRecord
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
-               :association_route, :association_route_for_join, :has_one?, :reads_one_record?, to: :@reflection
+               :association_route, :association_route_for_join, :has_one?, :reads_one_record?,
+               :source_limits_own_records?, :limits_records_of_next_link?, :innermost_source_reflection,
+               to: :@reflection
 
       def initialize(reflection, previous_reflection, source_type: true)
         super()
@@ -1830,7 +1840,7 @@ module ActiveRecord
 
     class RuntimeReflection < AbstractReflection # :nodoc:
       delegate :scope, :type, :constraints, :name, :active_record, :source_reflection,
-        :source_limits_own_records?, :join_scopes, to: :@reflection
+        :source_limits_own_records?, :limits_records_of_next_link?, :innermost_source_reflection, :join_scopes, to: :@reflection
 
       def initialize(reflection, association, route)
         super()

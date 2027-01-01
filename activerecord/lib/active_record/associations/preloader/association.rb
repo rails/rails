@@ -490,6 +490,8 @@ module ActiveRecord
         # The keys of a through association's query are the records in between,
         # so its subquery is correlated to the owners at the end of the chain.
         class OwnerChain # :nodoc:
+          include SourceLimit
+
           attr_reader :model
 
           # The owner each row came back for, where the keys of the records in
@@ -575,6 +577,9 @@ module ActiveRecord
               unless scope
                 scope = link.join_scope(tables[index], foreign_table, foreign_klass)
                 scope.where_clause -= Relation::WhereClause.new(tie)
+                if next_link = chain[index + 1]
+                  match_source_records(scope, link, tables[index], next_link, foreign_table)
+                end
               end
               ties << tie
               scopes << scope
