@@ -21,8 +21,9 @@
 
     With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
     which still wrote locale changes into the request's I18n config and lookup context.
+    They now have a locale of their own, for translations and for finding templates.
 
-    *M Ibtehaj Nasar*
+    *M Ibtehaj Nasar*, *Rafael Mendonça França*
 
 *   Fix `collection_radio_buttons` and `collection_check_boxes` generating
     an input `id` that does not match the label `for` attribute when a
