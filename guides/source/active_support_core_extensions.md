@@ -3995,6 +3995,19 @@ methods, such as `prev_day` and `beginning_of_week`, are defined once in a
 common module
 [`DateAndTime::Calculations`](https://api.rubyonrails.org/classes/DateAndTime/Calculations.html).
 
+NOTE: The `Date`, `Time`, and `DateTime` extensions are designed to be used
+together. Some `Date` methods, such as `end_of_month` and `all_month`, rely on
+the `Time` extensions, so when using [selective
+loading](#using-core-extensions-outside-of-rails), require
+`active_support/time` to load all of them:
+
+```ruby
+require "active_support"
+require "active_support/time"
+
+Date.new(2026, 2, 15).end_of_month # => Sat, 28 Feb 2026
+```
+
 TIP: For most Rails developers, the decision of which of the three classes to
 use comes down to one practical distinction: `Time` understands time zones and
 daylight saving time, while `DateTime` does not. In most modern applications,

@@ -175,7 +175,7 @@ module ActiveRecord
                 unless index.zero?
                   taken_names ||= chain.map { |link| link.aliased_table.name } +
                     items.first.flat_map { |_, head_item| joined_names(scope_joins(head_item).first) }
-                  aliased_joins = alias_joins(item, own_tables, taken_names)
+                  aliased_joins = alias_joins(scope, item, own_tables, taken_names)
                 end
 
                 aliased_joins ? scope.joins!(*aliased_joins) : merge_joins(scope, item)
@@ -216,14 +216,15 @@ module ActiveRecord
           names
         end
 
-        # Returns the joins of a link's scope if they take aliases that its
-        # conditions have to read, and makes the conditions read them.
-        def alias_joins(item, own_tables, taken_names)
+        # Returns the joins of a link's scope if they can't be merged by name, and
+        # makes its conditions read the aliases that they take.
+        def alias_joins(scope, item, own_tables, taken_names)
           joins, tables = scope_joins(item, taken_names)
           taken_names.concat(joined_names(joins))
 
           aliased_clause = item.where_clause.replace_tables(tables.except(*own_tables))
-          return if aliased_clause == item.where_clause
+          # Merged into a scope on the same table, the joins would be on the source.
+          return if aliased_clause == item.where_clause && item.model.table_name != scope.model.table_name
 
           item.where_clause = aliased_clause
           joins
@@ -444,6 +445,7 @@ module ActiveRecord
 
           # The conditions read the join by the name of the association.
           return false if name.name != reflection.table_name && item.references_values.include?(name.name)
+          return false if read_by_alias?(item, reflection)
 
           # The chain reads the source reflection's table as the `FROM` table, and
           # the scope's conditions are qualified with the table name, so they are
@@ -453,6 +455,17 @@ module ActiveRecord
 
           # The scope's join of another collection can read other rows than the chain.
           !reflection.collection? && chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
+        end
+
+        # Whether the conditions or the order read the join by the alias that it
+        # takes if its table is joined already, or is the one of the scope.
+        def read_by_alias?(item, reflection)
+          table_name = item.model.table_name
+          names = [reflection.alias_candidate(table_name)]
+          clause = item.where_clause + Relation::WhereClause.new(item.order_values)
+
+          clause.may_reference_tables?(names) &&
+            joined_names(scope_joins(item, [table_name]).first).intersect?(names)
         end
 
         def joins_source?(item, link)

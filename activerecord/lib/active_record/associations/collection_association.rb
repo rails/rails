@@ -52,10 +52,8 @@ module ActiveRecord
 
       # Implements the ids reader method, e.g. foo.item_ids for Foo.has_many :items
       def ids_reader
-        if loaded?
-          target.pluck(*reflection.association_primary_key)
-        elsif !target.empty?
-          load_target.pluck(*reflection.association_primary_key)
+        if null_scope? || loaded? || !target.empty?
+          pluck_in_memory(*reflection.association_primary_key)
         else
           @association_ids ||= scope.pluck_from_records(*reflection.association_primary_key)
         end

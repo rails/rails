@@ -66,10 +66,6 @@ module ActiveRecord
         target_in_memory? ? records_in_memory.include?(record) : super
       end
 
-      def ids_reader
-        target_in_memory? ? pluck_in_memory(*reflection.association_primary_key) : super
-      end
-
       private
         # Scopes can't be checked in memory.
         def target_in_memory?
