@@ -821,6 +821,28 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_equal twz, twz.round
   end
 
+  def test_round_and_ceil_up_to_dst_end
+    # DST ends at 2AM EDT on October 29th 2006, when clocks go back to 1AM EST
+    twz = @time_zone.at(Time.utc(2006, 10, 29, 5, 59, 59.5r))
+    assert_equal "2006-10-29 01:59:59.500000000 EDT -04:00", twz.inspect
+    assert_equal "2006-10-29 01:00:00.000000000 EST -05:00", twz.round.inspect
+    assert_equal "2006-10-29 01:00:00.000000000 EST -05:00", twz.ceil.inspect
+    assert_equal "2006-10-29 01:59:59.000000000 EDT -04:00", twz.floor.inspect
+  end
+
+  def test_round_and_ceil_up_to_dst_start
+    # DST starts at 2AM EST on April 2nd 2006, when clocks go forward to 3AM EDT
+    twz = @time_zone.at(Time.utc(2006, 4, 2, 6, 59, 59.5r))
+    assert_equal "2006-04-02 03:00:00.000000000 EDT -04:00", twz.round.inspect
+    assert_equal "2006-04-02 03:00:00.000000000 EDT -04:00", twz.ceil.inspect
+  end
+
+  def test_round_and_ceil_with_digits
+    twz = @time_zone.at(Time.utc(2000, 1, 1, 0, 0, 1.2345r))
+    assert_equal "1999-12-31 19:00:01.230000000 EST -05:00", twz.round(2).inspect
+    assert_equal "1999-12-31 19:00:01.240000000 EST -05:00", twz.ceil(2).inspect
+  end
+
   def test_advance
     assert_equal "1999-12-31 19:00:00.000000000 EST -05:00", @twz.inspect
     assert_equal "2001-12-31 19:00:00.000000000 EST -05:00", @twz.advance(years: 2).inspect

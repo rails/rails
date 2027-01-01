@@ -440,6 +440,25 @@ module ActiveSupport
       since(-other)
     end
 
+    # Rounds the fraction of a second to `ndigits` digits and returns a new
+    # TimeWithZone object. This rounds #utc, for accuracy when the result crosses
+    # a DST boundary.
+    #
+    # ```
+    # Time.zone = 'Eastern Time (US & Canada)' # => 'Eastern Time (US & Canada)'
+    # time = Time.zone.at(Time.utc(2024, 11, 3, 5, 59, 59.5r))
+    # time       # => 2024-11-03 01:59:59.500000000 EDT -04:00
+    # time.round # => 2024-11-03 01:00:00.000000000 EST -05:00
+    # ```
+    def round(ndigits = 0)
+      utc.round(ndigits).in_time_zone(time_zone)
+    end
+
+    # Like #round, but always rounds up.
+    def ceil(ndigits = 0)
+      utc.ceil(ndigits).in_time_zone(time_zone)
+    end
+
     # Returns a new `ActiveSupport::TimeWithZone` where one or more of the elements have
     # been changed according to the `options` parameter. The time options (`:hour`,
     # `:min`, `:sec`, `:usec`, `:nsec`) reset cascadingly,
