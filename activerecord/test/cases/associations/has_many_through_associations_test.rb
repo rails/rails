@@ -81,6 +81,20 @@ class NestedJoinCategorization < ActiveRecord::Base
   has_many :author_categorizations, through: :author, source: :general_categorizations
 end
 
+class SourceTypeAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+
+  has_many :general_posts, -> { joins(:categories).where("categories.name": "General") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :general_taggings, through: :general_posts, source: :taggings
+  has_many :posts_of_general_taggings, through: :general_taggings, source: :taggable, source_type: "Post"
+
+  has_many :first_tagged_posts, -> { joins(:taggings).where("taggings.comment": "first") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :first_taggings, through: :first_tagged_posts, source: :taggings
+  has_many :posts_of_first_taggings, through: :first_taggings, source: :taggable, source_type: "Post"
+end
+
 class CategoryWithThroughCounterCache < Category
   has_many :authors, through: :categorizations, counter_cache: :categorizations_count
 end
@@ -175,6 +189,43 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))}/, sql)
 
     assert_equal [categories(:general)], authors(:david).nested_hash_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_reads_nested_strings_as_names
+    ["posts", ["posts"], [:categorizations, "posts"], [{ posts: "author" }, "categorizations"]].each do |nested|
+      author = Class.new(ActiveRecord::Base) do
+        def self.name = "Author"
+
+        has_many :welcome_categorizations, -> {
+          joins({ category: nested }, "INNER JOIN authors writers ON writers.id = categorizations.author_id")
+            .where("posts.title": "Welcome to the weblog").where("writers.name = 'David'")
+        }, class_name: "Categorization", foreign_key: :author_id
+        has_many :welcome_categories, through: :welcome_categorizations, source: :category
+      end.find(authors(:david).id)
+
+      assert_equal [categories(:general)], author.welcome_categories.uniq, nested.inspect
+    end
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_a_table
+    author = SourceTypeAuthor.find(authors(:david).id)
+    expected = [posts(:welcome), posts(:thinking)]
+
+    assert_equal expected, author.posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal [author] * 2, SourceTypeAuthor.joins(:posts_of_general_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_the_through_table
+    author = SourceTypeAuthor.find(authors(:bob).id)
+    # The scope picks the posts by one of their taggings, and all of them are read.
+    expected = [posts(:misc_by_bob)] * 3 + [posts(:other_by_bob)]
+
+    assert_equal expected, author.posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected.uniq, SourceTypeAuthor.eager_load(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal [author] * 4, SourceTypeAuthor.joins(:posts_of_first_taggings).where(id: author.id)
   end
 
   def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link

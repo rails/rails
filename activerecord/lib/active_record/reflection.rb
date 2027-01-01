@@ -1746,6 +1746,12 @@ module ActiveRecord
         @source_type = source_type
       end
 
+      # Not the source of the reflection it wraps: this one reads the records of
+      # the `source_type` alone, and a scope that joins that source may join others.
+      def source_reflection
+        self
+      end
+
       def join_scopes(table, predicate_builder = nil, klass = self.klass, record = nil) # :nodoc:
         scopes = super
         unless @previous_reflection.through_reflection?
