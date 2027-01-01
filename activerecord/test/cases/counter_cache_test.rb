@@ -6,6 +6,7 @@ require "models/bulb"
 require "models/person"
 require "models/car"
 require "models/aircraft"
+require "models/author"
 require "models/wheel"
 require "models/engine"
 require "models/tire"
@@ -40,6 +41,33 @@ class CounterCacheTest < ActiveRecord::TestCase
 
   class ::SpecialReply < ::Reply
     belongs_to :special_topic, foreign_key: "parent_id", counter_cache: "replies_count"
+  end
+
+  module Namespaced
+    class Category < ActiveRecord::Base
+      self.table_name = "categories"
+
+      has_many :categorizations
+      has_many :authors, through: :categorizations, counter_cache: :categorizations_count
+    end
+
+    class Categorization < ActiveRecord::Base
+      self.table_name = "categorizations"
+
+      belongs_to :category, counter_cache: true
+      belongs_to :author
+      belongs_to :post, counter_cache: :tags_count
+      belongs_to :top_level_category, class_name: "::Category", counter_cache: :top_level_count
+      belongs_to :category_defined_later, class_name: "CategoryDefinedLater", counter_cache: true
+    end
+
+    class Post < ActiveRecord::Base
+      self.table_name = "posts"
+    end
+  end
+
+  class ::CategoryDefinedLater < ActiveRecord::Base
+    self.table_name = "categories"
   end
 
   setup do
@@ -729,6 +757,36 @@ class CounterCacheTest < ActiveRecord::TestCase
   test "counter_cache_column?" do
     assert Person.counter_cache_column?("cars_count")
     assert_not Car.counter_cache_column?("cars_count")
+  end
+
+  test "counter_cache_column? with a namespaced association" do
+    assert Namespaced::Category.counter_cache_column?("categorizations_count")
+    assert_not Namespaced::Categorization.counter_cache_column?("categorizations_count")
+    assert ::Category.counter_cache_column?("top_level_count")
+  end
+
+  test "counter_cache_column? with a class defined after the association" do
+    assert CategoryDefinedLater.counter_cache_column?("categorizations_count")
+  end
+
+  test "counter cache does not keep an association from finding a class defined later" do
+    assert_equal Namespaced::Post, Namespaced::Categorization.reflect_on_association(:post).klass
+  end
+
+  test "namespaced counter cache is not written like other attributes" do
+    [true, false].each do |partial_inserts|
+      Namespaced::Category.with(partial_inserts: partial_inserts) do
+        category = Namespaced::Category.create!(name: "New", authors: [Author.create!(name: "David")])
+        assert_equal 1, category.reload.categorizations_count
+
+        category.update!(categorizations_count: 7)
+        assert_equal 1, category.reload.categorizations_count
+
+        copy = category.dup
+        copy.save!
+        assert_equal 0, copy.reload.categorizations_count.to_i
+      end
+    end
   end
 
   test "counter_cache_column? with a polymorphic association" do

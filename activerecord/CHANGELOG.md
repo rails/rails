@@ -1,3 +1,32 @@
+*   Fix counter caches of namespaced models, and of models defined after the
+    `belongs_to`, being written like other attributes.
+
+    ```ruby
+    module Shop
+      class Category < ActiveRecord::Base
+        has_many :links
+      end
+
+      class Link < ActiveRecord::Base
+        belongs_to :category, counter_cache: true
+      end
+    end
+
+    category.links_count # => 1
+    category.update!(links_count: 7)
+    category.reload.links_count
+    # Before: 7
+    # After:  1
+    ```
+
+    `belongs_to` looked for a top-level `Category`, and only when it was
+    defined, so `Shop::Category` didn't know that `links_count` is a counter
+    cache.
+
+    Fixes #55133.
+
+    *Rafael Mendonça França*
+
 *   Match `NULL` rows when a query value normalizes to `nil` and the attribute
     is encrypted more than once.
 
