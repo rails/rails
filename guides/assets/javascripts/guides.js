@@ -98,6 +98,24 @@
       focusElement.focus();
     };
 
+    // This link has the button role. Enter already activates links natively.
+    var spacePressed = false;
+    guidesMenuButton.addEventListener("keydown", function (e) {
+      if (e.key === " ") {
+        e.preventDefault();
+        spacePressed = true;
+      }
+    });
+    guidesMenuButton.addEventListener("blur", function () {
+      spacePressed = false;
+    });
+    guidesMenuButton.addEventListener("keyup", function (e) {
+      if (e.key === " " && spacePressed) {
+        spacePressed = false;
+        guidesMenuButton.click();
+      }
+    });
+
     guidesMenuButton.addEventListener("click", function (e) {
       e.preventDefault();
       e.stopPropagation();
