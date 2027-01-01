@@ -561,7 +561,7 @@ module ActiveRecord
       end
 
       protected
-        def actual_source_reflection # FIXME: this is a horrible name
+        def innermost_source_reflection
           self
         end
 
@@ -1436,7 +1436,7 @@ module ActiveRecord
         check_validity!
         klass
         source_reflection_name
-        association_primary_key if actual_source_reflection.options[:primary_key]
+        association_primary_key if innermost_source_reflection.options[:primary_key]
         foreign_key
         association_foreign_key
         inverse_which_updates_counter_cache
@@ -1570,9 +1570,9 @@ module ActiveRecord
       end
 
       def association_primary_key_definition(klass = nil) # :nodoc:
-        # Get the "actual" source reflection if the immediate source reflection has a
+        # Get the innermost source reflection if the immediate source reflection has a
         # source reflection itself
-        if primary_key = actual_source_reflection.options[:primary_key]
+        if primary_key = innermost_source_reflection.options[:primary_key]
           @association_primary_key_definition ||= ActiveRecord::Key.for(primary_key)
         else
           primary_key_definition(klass || self.klass)
@@ -1700,8 +1700,8 @@ module ActiveRecord
       end
 
       protected
-        def actual_source_reflection # FIXME: this is a horrible name
-          source_reflection.actual_source_reflection
+        def innermost_source_reflection
+          source_reflection.innermost_source_reflection
         end
 
       private
