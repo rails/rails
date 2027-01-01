@@ -61,6 +61,10 @@ module ActiveRecord
         # Aborts a transaction.
         def exec_rollback_db_transaction # :nodoc:
           cancel_any_running_query
+
+          # PostgreSQL may have already rolled back a failed COMMIT (e.g. a deferred constraint).
+          return if @raw_connection&.transaction_status == PG::PQTRANS_IDLE
+
           query_command("ROLLBACK", "TRANSACTION", allow_retry: false, materialize_transactions: true)
         end
 
