@@ -1744,7 +1744,7 @@ module ActiveRecord
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
-               :association_route, :association_route_for_join, :has_one?, to: :@reflection
+               :association_route, :association_route_for_join, :has_one?, :reads_one_record?, to: :@reflection
 
       def initialize(reflection, previous_reflection, source_type: true)
         super()
@@ -1760,7 +1760,7 @@ module ActiveRecord
       end
 
       def join_scopes(table, predicate_builder = nil, klass = self.klass, record = nil) # :nodoc:
-        scopes = super
+        scopes = @reflection.join_scopes(table, predicate_builder, klass, record)
         unless @previous_reflection.through_reflection?
           scopes += @previous_reflection.join_scopes(table, predicate_builder, klass, record)
         end

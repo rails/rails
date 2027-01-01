@@ -1704,7 +1704,7 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 end
 
 class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
-  fixtures :posts, :tags, :taggings
+  fixtures :authors, :posts, :tags, :taggings
 
   class TypedTag < ActiveRecord::Base
     self.table_name = "tags"
@@ -1735,6 +1735,22 @@ class AssociationScopeLimitSourceTypeTest < ActiveRecord::TestCase
       foreign_key: :tag_id, limits_per_record: true
     has_many :latest_tagging_with_owner_posts, through: :latest_tagging_with_owner,
       source: :taggable, source_type: "Post"
+  end
+
+  class TypedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :post, foreign_key: :author_id
+    has_one :ordered_tagging, through: :post, source: :ordered_taggings, limits_per_record: true
+    has_many :ordered_tagging_posts, through: :ordered_tagging, source: :taggable, source_type: "Post"
+  end
+
+  # Only a link that reads its owner's records by a key of its own picks one.
+  def test_a_has_one_through_link_is_joined_the_way_the_association_reads_it
+    author = TypedAuthor.find(authors(:bob).id)
+
+    assert_equal author.ordered_tagging_posts.map(&:id).sort,
+      TypedAuthor.joins(:ordered_tagging_posts).where(id: author.id).pluck("posts.id").sort
   end
 
   connection = ActiveRecord::Base.lease_connection

@@ -93,6 +93,10 @@ class SourceTypeAuthor < ActiveRecord::Base
     class_name: "Post", foreign_key: :author_id
   has_many :first_taggings, through: :first_tagged_posts, source: :taggings
   has_many :posts_of_first_taggings, through: :first_taggings, source: :taggable, source_type: "Post"
+
+  has_many :posts, foreign_key: :author_id
+  has_many :taggings_commented_first, through: :posts, source: :first_taggings
+  has_many :posts_of_taggings_commented_first, through: :taggings_commented_first, source: :taggable, source_type: "Post"
 end
 
 class CategoryWithThroughCounterCache < Category
@@ -226,6 +230,17 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal expected, SourceTypeAuthor.preload(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
     assert_equal expected.uniq, SourceTypeAuthor.eager_load(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
     assert_equal [author] * 4, SourceTypeAuthor.joins(:posts_of_first_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_applies_the_scope_of_the_source_of_the_through_association
+    author = SourceTypeAuthor.find(authors(:mary).id)
+    # The tagging of `misc_by_mary` has no comment.
+    expected = [posts(:other_by_mary)]
+
+    assert_equal expected, author.posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal [author], SourceTypeAuthor.joins(:posts_of_taggings_commented_first).where(id: author.id)
   end
 
   def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
