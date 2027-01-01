@@ -13,7 +13,7 @@ module ActiveRecord
       attr_reader :scheme, :cast_type
 
       delegate :key_provider, :downcase?, :deterministic?, :previous_schemes, :with_context, :fixed?, to: :scheme
-      delegate :accessor, :type, :freezable?, :serialized?, :assert_valid_value, to: :cast_type
+      delegate :accessor, :type, :freezable?, :serialized?, :normalized?, :assert_valid_value, to: :cast_type
 
       # #### Options
       #

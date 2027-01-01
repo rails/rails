@@ -152,6 +152,10 @@ module ActiveModel
         false
       end
 
+      def normalized? # :nodoc:
+        false
+      end
+
       def mutable? # :nodoc:
         true
       end

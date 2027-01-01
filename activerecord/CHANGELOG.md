@@ -1,3 +1,12 @@
+*   Match `NULL` rows when a query value normalizes to `nil` and the attribute
+    is encrypted more than once.
+
+    With `normalizes :name, with: ->(name) { name.presence }` and two
+    deterministic `encrypts :name`, `where(name: "")` found nothing. It now
+    finds records whose name is `NULL`, as it does with one `encrypts`.
+
+    *Rafael Mendonça França*
+
 *   Fix `size` of a `has_many` with `autosave: true` losing unsaved changes.
 
     When no record in the database matched the association, `size` dropped the
