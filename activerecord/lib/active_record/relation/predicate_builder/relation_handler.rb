@@ -25,6 +25,11 @@ module ActiveRecord
           end
         end
 
+        # Without a limit, the order doesn't change which values there are.
+        if value.distinct_value && !value.has_limit_or_offset?
+          value = value.except(:order, :fallback_order)
+        end
+
         query = value.arel
         if attribute.is_a?(ComparisonAttribute)
           query = query.clone

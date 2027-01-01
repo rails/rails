@@ -1,3 +1,17 @@
+*   Fix `distinct` subqueries ordered by a column they do not select on
+    PostgreSQL.
+
+    The order is left out without a limit, as it doesn't change which values the
+    subquery returns.
+
+    ```ruby
+    Author.where(id: Post.distinct.select(:author_id).order(:created_at))
+    # Before: raises ActiveRecord::StatementInvalid
+    # After:  the authors of the posts
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix a `has_one :through` of a new record staying `nil` once it was read.
 
     Records it goes through that were added after the read were missed until a
