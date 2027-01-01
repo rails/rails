@@ -758,6 +758,40 @@ module ActiveRecord
       assert_equal [authors(:bob)], Author.find_by_sql(Author.where(id: 3..9223372036854775808).to_sql)
     end
 
+    def test_where_is_not_affected_by_mutating_a_string_given_for_an_integer
+      id = +"1"
+      relation = Post.where(id: id)
+      id.replace("2")
+
+      assert_equal [posts(:welcome)], relation.to_a
+    end
+
+    def test_where_is_not_affected_by_mutating_a_string_given_for_an_immutable_string
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "posts"
+        self.inheritance_column = nil
+        attribute :title, :immutable_string
+      end
+      title = posts(:welcome).title.dup
+      relation = model.where(title: title)
+      title.clear
+
+      assert_equal [posts(:welcome).id], relation.ids
+      assert_not_predicate title, :frozen?
+    end
+
+    def test_where_is_not_affected_by_mutating_a_string_in_an_array
+      ids = [+"1", +"2"]
+      titles = [posts(:welcome).title.dup, posts(:thinking).title.dup]
+      by_id = Post.where(id: ids)
+      by_title = Post.where(title: titles)
+      (ids + titles).each(&:clear)
+
+      expected = [posts(:welcome), posts(:thinking)]
+      assert_equal expected, by_id.order(:id).to_a
+      assert_equal expected, by_title.order(:id).to_a
+    end
+
     def test_where_with_unsupported_arguments
       assert_raises(ArgumentError) { Author.where(42) }
     end

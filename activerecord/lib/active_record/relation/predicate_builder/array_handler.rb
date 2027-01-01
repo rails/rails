@@ -21,7 +21,10 @@ module ActiveRecord
           case values.length
           when 0 then NullPredicate
           when 1 then predicate_builder.build(attribute, values.first)
-          else Arel::Nodes::HomogeneousIn.new(values, attribute, :in)
+          else
+            # Like a QueryAttribute, don't let the query change if a value is mutated later.
+            values.map! { |v| v.frozen? ? v : v.deep_dup }
+            Arel::Nodes::HomogeneousIn.new(values, attribute, :in)
           end
 
         if nils
