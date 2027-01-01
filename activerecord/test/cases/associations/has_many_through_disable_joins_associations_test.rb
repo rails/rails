@@ -451,7 +451,28 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
 
   def test_limit_and_scope_applied_in_double_join
     assert_equal [@member2], assert_queries_count(1) { @author.members.unnamed.limit(1).to_a }
-    assert_equal [@member2], assert_queries_count(3) { @author.no_joins_members.unnamed.limit(1) }
+    assert_equal [@member2], assert_queries_count(3) { @author.no_joins_members.unnamed.limit(1).to_a }
+  end
+
+  def test_limit_returns_a_relation_in_double_join
+    @member.update!(name: "first")
+    members = @author.no_joins_members
+
+    assert_equal [@member2], members.limit(1).where(name: nil).to_a
+    assert_equal [@member], members.limit(1).where(name: "first").to_a
+    assert_equal [@member2.id], members.limit(1).ids
+    assert_equal @member2.id, members.limit(1).pick(:id)
+  end
+
+  def test_finders_in_double_join
+    [@author.no_joins_members, @author.no_joins_members.unnamed].each do |members|
+      assert_equal @member2, members.take
+      assert_equal [@member2, @member], members.take(2)
+      assert_equal @member, members.last
+      assert_equal [@member2, @member], members.last(2)
+      assert_equal @member, members.find(@member.id)
+      assert_equal @member, members.find_by(id: @member.id)
+    end
   end
 
   def test_many_and_one_in_double_join
@@ -459,6 +480,13 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
 
     @comment2.destroy
     assert_predicate @author.reload.no_joins_members, :one?
+  end
+
+  def test_many_with_distinct_values_in_double_join
+    @post.comments.create!(body: "text", origin: Member.create!(name: "last"))
+
+    assert_equal [nil, nil, "last"], @author.no_joins_members.map(&:name)
+    assert_predicate @author.no_joins_members.select(:name).distinct, :many?
   end
 
   def test_limit_and_scope_in_double_join_applies_limit_in_memory

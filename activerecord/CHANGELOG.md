@@ -1,3 +1,22 @@
+*   Return a relation from `limit` on a `disable_joins` association that goes
+    through an ordered one.
+
+    It returned an array, so chaining on it raised, and so did `find`,
+    `find_by`, `take`, and `last`, which use it.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    author.comments.limit(2).where(spam: false)
+    # Before: raises NoMethodError
+    # After:  the first two that aren't spam, in the order of the posts
+    ```
+
+    *Thomas Klemm*
+
 *   Fix `FrozenError` when replacing a `has_one` with a record that can't be saved.
 
     It was raised if the previous record was destroyed, by `dependent: :destroy`

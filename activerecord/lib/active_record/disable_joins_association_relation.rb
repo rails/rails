@@ -12,11 +12,6 @@ module ActiveRecord
       super(klass)
     end
 
-    def limit(value)
-      return super unless ordered_by_ids?
-      has_limit_or_offset? ? super.to_a : records.take(value)
-    end
-
     def first(limit = nil)
       return super unless ordered_by_ids?
 
@@ -61,8 +56,9 @@ module ActiveRecord
       multiplies = repeats_records? && %w[sum average].include?(operation)
 
       # An aggregate folds the rows, so the limit is not meant to pick records first,
-      # and counting with eager loaded tables counts each record once.
-      if counts_rows ? has_include?(column_name) : !multiplies
+      # and counting with eager loaded tables counts each record once. The limit of
+      # distinct rows counts those, whichever they are.
+      if counts_rows ? (distinct_value && column_name == :all) || has_include?(column_name) : !multiplies
         return clone.without_lookup!.calculate(operation, column_name)
       end
 
