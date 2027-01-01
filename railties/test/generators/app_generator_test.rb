@@ -1139,7 +1139,9 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     Bundler.stub :original_env, mock_original_env do
       generator.stub :exec_bundle_command, ensure_environment_is_set do
-        quietly { generator.invoke_all }
+        generator.stub :rails_command, nil do
+          quietly { generator.invoke_all }
+        end
       end
     end
   end
@@ -1229,11 +1231,11 @@ class AppGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_esbuild_without_yarn_installed
-    generator([destination_root], javascript: "esbuild")
+    generator([destination_root], javascript: "esbuild", skip_git: true, skip_ci: true)
 
     # fallback to latest when yarn is not installed
-    generator.stub :dockerfile_yarn_version, "latest" do
-      quietly { generator.invoke_all }
+    generator.stub :capture_command, nil do
+      run_generator_instance
     end
 
     assert_gem "jsbundling-rails"
@@ -1269,12 +1271,12 @@ class AppGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_bun_without_bun_installed
-    generator([destination_root], javascript: "bun")
+    generator([destination_root], javascript: "bun", skip_git: true, skip_ci: true)
     bun_version = generator.class.const_get(:BUN_VERSION)
 
     # fallback to constant when bun is not installed
-    generator.stub :dockerfile_bun_version, bun_version do
-      quietly { generator.invoke_all }
+    generator.stub :capture_command, nil do
+      run_generator_instance
     end
 
     assert_gem "jsbundling-rails"
