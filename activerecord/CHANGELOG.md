@@ -1,3 +1,23 @@
+*   Fix a `has_one :through` of a new record staying `nil` once it was read.
+
+    Records it goes through that were added after the read were missed until a
+    reload, even after the save:
+
+    ```ruby
+    member = Member.new
+    member.club # => nil
+    member.build_membership(club: club)
+    member.save!
+
+    # Before
+    member.club # => nil
+
+    # After
+    member.club # => club
+    ```
+
+    *Ryuta Kamizono*
+
 *   Return a record from a `disable_joins` association as often as a join does.
 
     A record that more than one record in between points to was returned once,

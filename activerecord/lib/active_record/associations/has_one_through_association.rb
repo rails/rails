@@ -17,6 +17,14 @@ module ActiveRecord
       def synchronize_reference(_record)
       end
 
+      # The records it goes through can still be added to a new owner.
+      def load_target
+        was_loaded = loaded?
+        super
+        @loaded = false if !was_loaded && target.nil? && null_scope?
+        target
+      end
+
       private
         def find_target?
           super || (!loaded? && klass && target_in_memory?)
