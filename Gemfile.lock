@@ -5,6 +5,14 @@ GIT
   specs:
     bcrypt (3.1.22)
 
+GIT
+  remote: https://github.com/rails/sdoc.git
+  revision: 1c2c8b6d35306987d0c8b0191f4dd76de2659368
+  branch: stable
+  specs:
+    sdoc (2.6.5)
+      rdoc (>= 5.0)
+
 PATH
   remote: .
   specs:
@@ -458,10 +466,15 @@ GEM
     rb-fsevent (0.11.2)
     rb-inotify (0.11.1)
       ffi (~> 1.0)
+    rbs (4.4.1)
+      logger
+      prism (>= 1.6.0)
+      tsort
     rbtree (0.4.7)
-    rdoc (6.15.0)
+    rdoc (8.2.0)
       erb
-      psych (>= 4.0.0)
+      prism (>= 1.6.0)
+      rbs (>= 4.0.0)
       tsort
     redcarpet (3.6.1)
     redis (5.4.1)
@@ -550,8 +563,6 @@ GEM
       google-protobuf (~> 4.29)
     sass-embedded (1.83.4-x86_64-linux-gnu)
       google-protobuf (~> 4.29)
-    sdoc (2.6.5)
-      rdoc (>= 5.0)
     securerandom (0.4.1)
     selenium-webdriver (4.32.0)
       base64 (~> 0.2)
@@ -732,6 +743,7 @@ DEPENDENCIES
   rack (~> 3.0)
   rack-cache (~> 1.2)
   rails!
+  rdoc (~> 8.0)
   redcarpet (~> 3.6.1)
   redis (>= 4.0.1)
   redis-client (>= 0.28.0)
@@ -750,7 +762,7 @@ DEPENDENCIES
   rubocop-rails-omakase
   ruby-vips (~> 2.3)
   rubyzip (~> 2.0)
-  sdoc (~> 2.6.4)
+  sdoc!
   selenium-webdriver (>= 4.20.0)
   sneakers
   solid_cable
@@ -953,8 +965,9 @@ CHECKSUMS
   rake (13.3.0) sha256=96f5092d786ff412c62fde76f793cc0541bd84d2eb579caa529aa8a059934493
   rb-fsevent (0.11.2) sha256=43900b972e7301d6570f64b850a5aa67833ee7d87b458ee92805d56b7318aefe
   rb-inotify (0.11.1) sha256=a0a700441239b0ff18eb65e3866236cd78613d6b9f78fea1f9ac47a85e47be6e
+  rbs (4.4.1) sha256=8a2a1d5c601d2e20561d3a9925a9eb8cdca6480fde5b6ed022e4c325cf3c539a
   rbtree (0.4.7) sha256=1efabbcb3fd5f12249c9c8a610a765074868164eed0c50c9db2531c00ed161cb
-  rdoc (6.15.0) sha256=0f0e68864969e77c2acd4063a9585baa5216d362701d827a93feaa9cbae78b05
+  rdoc (8.2.0) sha256=c5dd59a5bec8d5eb2fda9e1de9fa9613576039ee42eaf73d209e2fb6cc67d70c
   redcarpet (3.6.1) sha256=d444910e6aa55480c6bcdc0cdb057626e8a32c054c29e793fa642ba2f155f445
   redis (5.4.1) sha256=b5e675b57ad22b15c9bcc765d5ac26f60b675408af916d31527af9bd5a81faae
   redis-client (0.32.0) sha256=f4f25913b4b14cd71bf30107fb368c42d7a45835a279c3f1c08b20927fb2ac4d
@@ -986,7 +999,7 @@ CHECKSUMS
   sass-embedded (1.83.4-arm64-darwin) sha256=27544704c5bf91f7ea61ee84478287dc76f190ca3865b9a6feda622d241ab187
   sass-embedded (1.83.4-x86_64-darwin) sha256=79f7b26c8c985357868e5b3e7c0854f8df091ff6449ec5bc1c78b7299e6439b4
   sass-embedded (1.83.4-x86_64-linux-gnu) sha256=4884125a60c4716d73f2c0b77096cb386fed1495ca5781625657c9045ff77fce
-  sdoc (2.6.5) sha256=7998b61c10775ee3179ccb0253774332d139e2c0649c251091f5868107a09b86
+  sdoc (2.6.5)
   securerandom (0.4.1) sha256=cc5193d414a4341b6e225f0cb4446aceca8e50d5e1888743fac16987638ea0b1
   selenium-webdriver (4.32.0) sha256=20dbdf27b586beeac9e2791a22312b414d0a30192b6ce144779f7dfde8ae8afe
   serverengine (2.0.7) sha256=14ed2e1c4e940739d7a2b9a18450842781d5afd6f99575b7e9296a69014275be

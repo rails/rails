@@ -61,7 +61,9 @@ group :mdl do
 end
 
 group :doc do
-  gem "sdoc", "~> 2.6.4"
+  gem "rdoc", "~> 8.0"
+  # Use the RDoc 8 compatibility fix until the next SDoc release (rails/sdoc#382).
+  gem "sdoc", github: "rails/sdoc", branch: "stable"
   gem "redcarpet", "~> 3.6.1", platforms: :ruby
   gem "w3c_validators", "~> 1.3.6"
   gem "rouge"
