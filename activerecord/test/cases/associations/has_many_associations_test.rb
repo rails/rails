@@ -2608,6 +2608,17 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_ids_reader_on_new_record_keeps_records_inserted_after_save_visible
+    firm = Firm.new(name: "Startup")
+    assert_empty firm.client_ids
+    firm.save!
+    Client.insert!({ name: "Inserted", firm_id: firm.id, type: "Client" })
+
+    assert_equal 1, firm.clients.size
+    assert_not_empty firm.clients
+    assert_equal [Client.find_by!(name: "Inserted").id], firm.client_ids
+  end
+
   def test_ids_reader_cache_should_be_cleared_when_collection_is_deleted
     firm = companies(:first_firm)
     assert_equal [2, 3, 11], firm.client_ids

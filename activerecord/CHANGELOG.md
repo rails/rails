@@ -1,3 +1,25 @@
+*   Fix `collection_ids` of a new record staying empty after it is saved.
+
+    An empty list read before the save was remembered, so records inserted
+    afterwards were missed until a reload, by `size` and `empty?` too:
+
+    ```ruby
+    post = Post.new(title: "t", body: "b")
+    post.comment_ids # => []
+    post.save!
+    Comment.insert!({ post_id: post.id, body: "inserted" })
+
+    # Before
+    post.comment_ids   # => []
+    post.comments.size # => 0
+
+    # After
+    post.comment_ids   # => [1]
+    post.comments.size # => 1
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `count` with `group` and `having` on relations with `eager_load` or
     `includes` on PostgreSQL and MySQL.
 
