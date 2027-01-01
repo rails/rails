@@ -2433,6 +2433,18 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_preload_has_many_through_with_source_type_and_conditions_uses_primary_key_of_inverse
+    author = Author.create!(name: "Author", author_code: "code")
+    post = posts(:welcome)
+    post.polymorphic_comments.create!(body: "plain", person: author)
+    assert_equal [author], post.authors_of_plain_comments.to_a
+
+    post = Post.preload(:authors_of_plain_comments).find(post.id)
+    assert_no_queries do
+      assert_equal [author], post.authors_of_plain_comments.to_a
+    end
+  end
+
   def test_preload_has_many_through_with_source_type_and_conditions_and_preload_in_scope
     post = posts(:misc_by_bob)
     expected = post.taggings.map { |tagging| [tagging.id, tagging.taggable] }.sort_by(&:first)
