@@ -109,7 +109,8 @@ require "active_support/core_ext/hash/indifferent_access"
 ```
 
 NOTE: Throughout this guide, each extension includes a note indicating where it
-is defined, which tells you what to `require` after `active_support`.
+is defined. That is the file to `require` after `active_support`, unless
+otherwise noted.
 
 You can also load all extensions for a given class using
 `active_support/core_ext/<class>`:
@@ -118,6 +119,9 @@ You can also load all extensions for a given class using
 require "active_support"
 require "active_support/core_ext/hash"
 ```
+
+Some methods also depend on extensions for other classes. See the relevant
+sections for which files to `require`.
 
 To load all core extensions at once:
 
@@ -479,7 +483,8 @@ classes such as `DateTime` (`TimeWithZone` only passes that check because it
 overrides `is_a?`). Rails uses this pattern for classes that act like `Date` or
 `Time`.
 
-NOTE: Defined in `active_support/core_ext/object/acts_like.rb`.
+NOTE: Defined in `active_support/core_ext/object/acts_like.rb`. For dates and
+times, require `active_support/time` instead.
 
 [Object#acts_like?]:
     https://api.rubyonrails.org/classes/Object.html#method-i-acts_like-3F
@@ -2285,7 +2290,8 @@ the time zone. The default is `:local`:
 INFO: All three methods return `nil` for blank strings. Refer to the
 documentation of `Date._parse` for further details on supported string formats.
 
-NOTE: Defined in `active_support/core_ext/string/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/string/conversions.rb`. Require
+`active_support/core_ext/string` instead to use these methods.
 
 [String#to_date]:
     https://api.rubyonrails.org/classes/String.html#method-i-to_date
@@ -2635,7 +2641,8 @@ given elements appended:
 ["Alice", "Bob"].including("Carol", "Dave")    # => ["Alice", "Bob", "Carol", "Dave"]
 ```
 
-NOTE: Defined in `active_support/core_ext/enumerable.rb`.
+NOTE: Defined in `active_support/core_ext/enumerable.rb`. Also require
+`active_support/core_ext/array/access` to use it.
 
 [Enumerable#including]:
     https://api.rubyonrails.org/classes/Enumerable.html#method-i-including
@@ -3016,7 +3023,8 @@ Contributor.limit(2).order(:rank).to_xml(skip_types: true)
 # </contributors>
 ```
 
-NOTE: Defined in `active_support/core_ext/array/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/array/conversions.rb`. Also require
+`active_support/core_ext/hash/conversions` when the array contains hashes.
 
 [Array#to_xml]: https://api.rubyonrails.org/classes/Array.html#method-i-to_xml
 
@@ -3318,7 +3326,8 @@ Contributor.limit(2).order(:rank).to_xml(skip_types: true)
 # </contributors>
 ```
 
-NOTE: Defined in `active_support/core_ext/array/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/array/conversions.rb`. Also require
+`active_support/core_ext/hash/conversions` when the array contains hashes.
 
 [Array#to_xml]: https://api.rubyonrails.org/classes/Array.html#method-i-to_xml
 
@@ -3609,7 +3618,8 @@ By default the root node is `"hash"`, configurable via the `:root` option. The
 default XML builder is `Builder::XmlMarkup`, which can be replaced via the
 `:builder` option. Other options like `:dasherize` are forwarded to the builder.
 
-NOTE: Defined in `active_support/core_ext/hash/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/hash/conversions.rb`. Also require
+`active_support/core_ext/array/conversions` when the hash contains arrays.
 
 [Hash#to_xml]: https://api.rubyonrails.org/classes/Hash.html#method-i-to_xml
 
@@ -3909,7 +3919,9 @@ As shown in the example above, the `:db` format generates a `BETWEEN` SQL
 clause. This is useful in Active Record queries to support range values in
 conditions.
 
-NOTE: Defined in `active_support/core_ext/range/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/range/conversions.rb`. For the `:db`
+format, also require `active_support/time` for date and time ranges, or
+`active_support/core_ext/numeric/conversions` for numeric ranges.
 
 ### `===` and `include?`
 
@@ -5220,7 +5232,8 @@ ERB::Util.html_escape_once("1 < 2 &amp; 3")
 This is useful when content may have already been partially escaped and you want
 to ensure it is safe without corrupting it.
 
-NOTE: Defined in `active_support/core_ext/erb/util.rb`.
+NOTE: Defined in `active_support/core_ext/erb/util.rb`. Require
+`active_support/core_ext/string/output_safety` instead to use these methods.
 
 [ERB::Util#html_escape]:
     https://api.rubyonrails.org/classes/ERB/Util.html#method-i-html_escape
