@@ -158,7 +158,16 @@ module ActiveRecord
         end
 
         def serialize_with_oldest(value)
-          previous_types.first.serialize(cast_type.serialize(value))
+          previous_types.first.serialize(type_encrypted_with_oldest.serialize(value))
+        end
+
+        # Up to Rails 8.1 the oldest scheme skipped the encryption of an earlier +encrypts+, which reads the value as
+        # unencrypted data. Skip it to find those rows, but not for binary data: deterministic encryption alone replaces
+        # the bytes that aren't UTF-8.
+        def type_encrypted_with_oldest
+          type = cast_type
+          type = type.cast_type while type.is_a?(EncryptedAttributeType) && type.support_unencrypted_data? && !type.cast_type.binary?
+          type
         end
 
         def serialize_with_current(value)
