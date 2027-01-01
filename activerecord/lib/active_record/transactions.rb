@@ -365,11 +365,14 @@ module ActiveRecord
           fire_on = Array(options[:on]).freeze
           assert_valid_transaction_action(fire_on)
           options[:if] = [
-            -> { transaction_include_any_action?(fire_on) },
+            if name == :rollback
+              -> { rolledback_transaction_include_any_action?(fire_on) }
+            else
+              -> { transaction_include_any_action?(fire_on) }
+            end,
             *options[:if]
           ]
         end
-
 
         super(name, *filter_list, &block)
       end
@@ -382,7 +385,8 @@ module ActiveRecord
 
           args << options
 
-          if options[:on]
+          # `set_callback` does this for the others.
+          if options[:on] && position == :before
             fire_on = Array(options[:on]).freeze
             assert_valid_transaction_action(fire_on)
             options[:if] = [
@@ -437,7 +441,7 @@ module ActiveRecord
     # Ensure that it is not called if the object was never persisted (failed create),
     # but call it after the commit of a destroyed object.
     def committed!(should_run_callbacks: true) # :nodoc:
-      @_start_transaction_state = nil
+      @_write_log&.committed!
       if should_run_callbacks
         _run_commit_callbacks
       end
@@ -445,19 +449,14 @@ module ActiveRecord
       @_trigger_update_callback = @_trigger_destroy_callback = false
     end
 
-    # Call the #after_rollback callbacks. The `force_restore_state` argument indicates if the record
-    # state should be rolled back to the beginning or just to the last savepoint.
-    def rolledback!(force_restore_state: false, should_run_callbacks: true) # :nodoc:
+    # Call the #after_rollback callbacks.
+    def rolledback!(should_run_callbacks: true, **) # :nodoc:
       if should_run_callbacks
         _run_rollback_callbacks
       end
     ensure
-      # If the transaction the state was remembered in rolled back, nothing done since then persisted.
-      if force_restore_state || @_start_transaction_state&.dig(:transaction_state)&.rolledback?
-        restore_transaction_record_state
-        @_start_transaction_state = nil
-        @_trigger_update_callback = @_trigger_destroy_callback = false
-      end
+      # After the callbacks, which see the record as it was saved.
+      @_write_log&.undo_rolledback
     end
 
     # Executes a block within a transaction and captures its return value as a
@@ -476,7 +475,7 @@ module ActiveRecord
           implicit_persistence_transaction(connection) do
             transaction = connection.current_transaction
             add_to_transaction(ensure_finalize || has_transactional_callbacks?)
-            remember_transaction_record_state
+            log_write(enrolled: true)
 
             status = yield
             raise ActiveRecord::Rollback unless status
@@ -498,78 +497,79 @@ module ActiveRecord
 
       def init_internals
         super
-        @_start_transaction_state = nil
         @_last_transaction_return_status = nil
         @_new_record_before_last_commit = nil
       end
 
       def initialize_copy(other)
         super
-        @_deletion = nil if @_deletion
+        @_write_log = @_write_log&.copy_for(self)
       end
 
       def mark_as_destroyed
-        return super if destroyed?
-
-        @_deletion = nil
-        self.class.with_connection do |connection|
-          transaction = connection.current_transaction
-          if transaction.open?
-            # The transaction only has a weak reference to it.
-            @_deletion = Deletion.new(self, transaction.state)
-            transaction.add_record(@_deletion, false)
-          end
-        end
+        log_write.destroyed unless destroyed?
         super
       end
 
-      # Save the new record state and id of a record so it can be restored later if a transaction fails.
-      def remember_transaction_record_state
-        @_start_transaction_state ||= {
-          id: id,
-          new_record: @new_record,
-          previously_new_record: @previously_new_record,
-          destroyed: @destroyed,
-          attributes: @attributes,
-          frozen?: frozen?,
-          transaction_state: self.class.with_connection(&:current_transaction).state
-        }
-
-        @_new_record_before_last_commit = @_start_transaction_state[:new_record]
+      def _delete_row
+        log_write
+        super
       end
 
-      # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
-      def restore_transaction_record_state
-        if restore_state = @_start_transaction_state
-          @new_record = restore_state[:new_record]
-          @previously_new_record = restore_state[:previously_new_record]
-          @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
-          @destroyed = restore_state[:destroyed]
-          attributes = restore_state[:attributes].map do |attr|
-            value = @attributes.fetch_value(attr.name)
-            attr = attr.with_value_from_user(value) if attr.value != value
-            attr
-          end
-          @_lock_history&.restore(attributes)
-          @_deferred_touch&.restore(attributes)
-          @attributes = attributes
-          @mutations_from_database = nil
-          @mutations_before_last_save = nil
-          columns = self.class.primary_key_definition.columns
-          restored_id = Array(restore_state[:id])
-          if columns.map { |col| @attributes.fetch_value(col) } != restored_id
-            columns.zip(restored_id).each do |col, val|
-              @attributes.write_from_user(col, val)
-            end
-          end
-          freeze if restore_state[:frozen?]
-          @_deletion&.restore
+      def _increment_row(*)
+        log_write
+        super
+      end
+
+      # Returns the entry for what the current transaction writes to the record.
+      def log_write(enrolled: false)
+        @_write_log ||= WriteLog.new(self)
+        self.class.with_connection do |connection|
+          @_write_log.write(connection.current_transaction, enrolled: enrolled)
         end
+      end
+
+      # Called before the attributes are written.
+      def log_written_attributes(names)
+        log_write
+        @_write_log.replace_attributes(names)
+      end
+
+      # Called after `_increment_row`.
+      def log_incremented_attribute(name)
+        @_write_log.replace_attributes([name]) unless @_write_log.rolledback_attribute?(name)
+      end
+
+      # Called with a block that writes the attributes, and returns whether the row was updated.
+      def log_updated_columns(names)
+        attributes_were = names.filter_map { |name| @attributes[name] if _has_attribute?(name) }
+        updated = yield
+      ensure
+        @_write_log.updated_columns(attributes_were, updated)
+      end
+
+      # Called before the record gets what is in the row.
+      def log_reloaded_attributes(attributes)
+        @_write_log&.reloaded_attributes(attributes)
+      end
+
+      def _identity_query_constraints_hash
+        constraints = super
+        @_write_log ? @_write_log.constraints_in_row(constraints) : constraints
       end
 
       # Determine if a transaction included an action for :create, :update, or :destroy. Used in filtering callbacks.
       def transaction_include_any_action?(actions)
-        actions.any? do |action|
+        actions.intersect?(transaction_actions)
+      end
+
+      # The record may have been saved since the transaction rolled back.
+      def rolledback_transaction_include_any_action?(actions)
+        actions.intersect?(@_write_log&.rolledback_actions || transaction_actions)
+      end
+
+      def transaction_actions
+        ACTIONS.select do |action|
           case action
           when :create
             persisted? && @_new_record_before_last_commit
@@ -624,41 +624,326 @@ module ActiveRecord
       end
   end
 
-  # Added to the transaction instead of the record, which would also run its
-  # callbacks.
-  class Deletion # :nodoc:
-    STATE = %i[@attributes @mutations_from_database @previously_new_record @destroyed].freeze
+  # What was written to the row of a record in transactions that can still roll back. There is
+  # one entry for each open transaction, which has the values it replaced in the record.
+  #
+  # Undoing an entry puts them back. If a later entry replaced the same value again, its write
+  # is still in the row, and only what it replaced changes. So what `after_rollback` callbacks
+  # write is kept without treating it differently.
+  #
+  # It is added to the transaction instead of the record for writes that don't run callbacks.
+  class WriteLog # :nodoc:
+    class Write # :nodoc:
+      FLAGS = %i[@_trigger_update_callback @_trigger_destroy_callback @_new_record_before_last_commit].freeze
 
-    def initialize(record, transaction_state)
-      @record = record
-      @transaction_state = transaction_state
-      @record_state = STATE.index_with { |name| record.instance_variable_get(name) }
+      # `replaced` has instance variables by symbol, and attributes by string. The `early_keys`
+      # among them are put back before an `after_rollback` callback writes the record.
+      attr_reader :replaced, :early_keys, :frozen
+      attr_accessor :enrolled, :rolledback_actions
+
+      def initialize(record, transaction_state)
+        @record = record
+        @transaction_state = transaction_state
+        @frozen = record.frozen?
+        @replaced = {}
+        @early_keys = FLAGS.dup
+        @id_attributes = record.class.primary_key_definition.columns.index_with { |name| attributes[name] }
+      end
+
+      def rolledback?
+        @transaction_state&.rolledback?
+      end
+
+      def committed!
+        @transaction_state = nil unless rolledback?
+      end
+
+      # Or written outside of a transaction.
+      def committed?
+        @transaction_state.nil?
+      end
+
+      # Writes of the same group are undone together: the ones in a transaction and its released
+      # savepoints, and the ones that rolled back at once.
+      def group
+        if rolledback_actions
+          self
+        elsif rolledback?
+          :rolledback
+        else
+          @transaction_state&.unreleased
+        end
+      end
+
+      def inserted?
+        @replaced.key?(:@new_record)
+      end
+
+      def destroyed?
+        @replaced.key?(:@destroyed)
+      end
+
+      # An id assigned by the database or a callback, and the lock version, aren't unsaved changes.
+      def exact?(name)
+        @id_attributes.key?(name) || @early_keys.include?(name)
+      end
+
+      def saving(first:)
+        # They are still set from the last commit.
+        @record._new_record_before_last_commit = false if first
+        replace(:@mutations_before_last_save, (@record.instance_variable_get(:@mutations_before_last_save) unless first))
+        replace_variables(*FLAGS, :@previously_new_record)
+        replace_variables(:@new_record) if @record.new_record?
+      end
+
+      def destroyed
+        replace_variables(:@attributes, :@mutations_from_database, :@previously_new_record, :@destroyed)
+        replace(:@destroyed_by_association, nil)
+      end
+
+      def replace_attributes(names)
+        names.each { |name| replace_attribute(attributes[name]) }
+      end
+
+      def replace_attribute(attribute)
+        replace(attribute.name, @id_attributes.fetch(attribute.name, attribute))
+      end
+
+      def replace_lock_attribute(name, attribute)
+        @early_keys |= [name]
+        replace(name, attribute)
+      end
+
+      def merge(write)
+        @replaced = write.replaced.merge(@replaced)
+        @early_keys |= write.early_keys
+        @enrolled ||= write.enrolled
+      end
+
+      def copy_for(record)
+        copy = dup
+        copy.record = record
+        copy.replaced = @replaced.dup
+        copy
+      end
+
+      protected
+        attr_writer :record, :replaced
+
+      private
+        def attributes
+          @record.instance_variable_get(:@attributes)
+        end
+
+        def replace(key, value)
+          @replaced[key] = value unless @replaced.key?(key)
+        end
+
+        def replace_variables(*names)
+          names.each { |name| replace(name, @record.instance_variable_get(name)) }
+        end
     end
 
-    def restore
-      return unless @record.destroyed? && @transaction_state.rolledback?
+    def initialize(record)
+      @record = record
+      @writes = []
+    end
 
-      attributes = @record_state[:@attributes]
-      unless attributes.frozen?
-        @record.instance_variable_get(:@_lock_history)&.restore(attributes)
-        @record.instance_variable_get(:@_deferred_touch)&.restore(attributes)
+    # A clone is restored to the same state if it is saved in the same transaction.
+    def copy_for(record)
+      copy = WriteLog.new(record)
+      @writes.each { |write| copy.writes << write.copy_for(record) }
+      copy
+    end
+
+    def write(transaction, enrolled: false)
+      if write = rolledback_write
+        suspend(write)
+      else
+        @writes.reject!(&:committed?)
       end
-      @record_state.each { |name, value| @record.instance_variable_set(name, value) }
-      @record.destroyed_by_association = nil
-      @record.instance_variable_set(:@_trigger_destroy_callback, false)
+
+      if @writes.empty? || @writes.last.group != transaction.state&.unreleased
+        @writes << Write.new(@record, transaction.state)
+        transaction.add_record(self, false) unless enrolled
+      end
+
+      write = @writes.last
+      if enrolled
+        write.saving(first: @writes.none?(&:enrolled))
+        write.enrolled = true
+        @record._new_record_before_last_commit ||= @record.new_record?
+      end
+      write
+    end
+
+    def replace_attributes(names)
+      write_to_undo&.replace_attributes(names)
+    end
+
+    # If an `after_rollback` callback didn't update the row, the change is still unsaved.
+    def updated_columns(attributes_were, updated)
+      if !updated && write = rolledback_write
+        attributes_were.each { |attribute| undo_attribute(attributes, attribute, write.exact?(attribute.name)) }
+      elsif write = write_to_undo
+        attributes_were.each { |attribute| write.replace_attribute(attribute) }
+      end
+    end
+
+    # There is nothing left to undo for the writes that rolled back. What another instance wrote
+    # in a transaction that is still open can roll back with it.
+    def reloaded_attributes(reloaded)
+      @writes.reverse_each do |write|
+        undo(write, write.replaced.keys.grep(String)) if write.rolledback?
+      end
+
+      if write = write_to_undo
+        changed = attributes.keys.select do |name|
+          reloaded.key?(name) && changed_in_row?(attributes[name], reloaded[name])
+        end
+        write.replace_attributes(changed)
+      end
+    end
+
+    # The value that rolled back is still in the record, and not in the row.
+    def rolledback_attribute?(name)
+      rolledback_writes_of(name).any?
+    end
+
+    # An `after_rollback` callback sees the `id` that rolled back, but the row has the one from
+    # before that.
+    def constraints_in_row(constraints)
+      return constraints unless rolledback_write
+
+      constraints.to_h do |name, value|
+        write = rolledback_writes_of(name).last
+        [name, write && !write.inserted? ? write.replaced[name].original_value : value]
+      end
+    end
+
+    # The actions that rolled back, if the record was written again since then.
+    def rolledback_actions
+      rolledback_write&.rolledback_actions
+    end
+
+    def undo_rolledback
+      return unless write = rolledback_write
+
+      thaw_attributes if write.enrolled && !write.frozen && @record.frozen? && !@record.destroyed?
+
+      # Nothing could be written to a row that doesn't exist anymore.
+      writes = write.inserted? ? @writes[@writes.index(write)..] : [write]
+      writes.reverse_each do |write|
+        undo(write, write.replaced.keys)
+        @writes.delete(write)
+      end
+      @record.send(:restore_touched_attributes)
+      forget_committed
     end
 
     def before_committed!; end
 
-    def committed!(**); end
+    def committed!(**)
+      @writes.each(&:committed!)
+      forget_committed
+    end
 
     def rolledback!(**)
-      # The record may have been deleted again by a callback of another record.
-      restore if @record.instance_variable_get(:@_deletion).equal?(self)
+      # The callbacks of the record have to run before that.
+      undo_rolledback unless rolledback_write&.enrolled
     end
 
     def trigger_transactional_callbacks?
       false
     end
+
+    protected
+      attr_reader :writes
+
+    private
+      def attributes
+        @record.instance_variable_get(:@attributes)
+      end
+
+      # Doesn't read the values, as an attribute that was read can be changed in place. Most are
+      # the same in the row, and don't have to be cast.
+      def changed_in_row?(attribute_was, attribute)
+        attribute_was.original_value_for_database != attribute.original_value_for_database &&
+          attribute_was.original_value != attribute.original_value
+      end
+
+      # The latest first, and none if the attribute was written again since then.
+      def rolledback_writes_of(name)
+        @writes.reverse_each.select { |write| write.replaced.key?(name) }.take_while(&:rolledback?)
+      end
+
+      # `increment!` and `update_columns` aren't undone on their own, so that they can be retried.
+      # They are if they follow a save, or if they are called in an `after_rollback` callback.
+      def write_to_undo
+        if rolledback_write
+          @writes.reverse_each.find { |write| !write.rolledback? }
+        else
+          @writes.reverse_each.find(&:enrolled)
+        end
+      end
+
+      # The last one if several did, as the others are waiting for an `after_rollback` callback
+      # that it happened in.
+      def rolledback_write
+        while @writes.size > 1 && @writes[-2].group == @writes[-1].group
+          write = @writes.pop
+          @writes.last.merge(write)
+        end
+        @writes.reverse_each.find(&:rolledback?)
+      end
+
+      # The writes of an `after_rollback` callback are needed until the record is restored.
+      def forget_committed
+        @writes.reject!(&:committed?) unless rolledback_write
+      end
+
+      # The record is written before it was restored. The next write has its own actions, and
+      # needs the lock version that is in the row.
+      def suspend(write)
+        return if write.rolledback_actions
+
+        write.rolledback_actions = @record.send(:transaction_actions)
+        undo(write, write.early_keys)
+      end
+
+      # The record was frozen after it was saved.
+      def thaw_attributes
+        @record.instance_variable_set(:@attributes, attributes.map(&:itself))
+        @record.instance_variable_set(:@mutations_from_database, nil)
+      end
+
+      def undo(write, keys)
+        writes = @writes[@writes.index(write)..]
+
+        # The record was reloaded after it was destroyed.
+        keys -= [:@attributes, :@mutations_from_database] if !@record.frozen? || writes.drop(1).any?(&:destroyed?)
+
+        keys.each do |key|
+          next unless write.replaced.key?(key)
+          value = write.replaced.delete(key)
+
+          if later_write = writes.find { |later| later.replaced.key?(key) }
+            later_write.replaced[key] = value
+          elsif key.is_a?(Symbol)
+            @record.instance_variable_set(key, value)
+          else
+            # A destroyed record is frozen, and gets the attributes from before that back.
+            attribute_sets = writes.filter_map { |later| later.replaced[:@attributes] }
+            attribute_sets << attributes
+            attribute_sets.reject(&:frozen?).each { |set| undo_attribute(set, value, write.exact?(key)) }
+          end
+        end
+      end
+
+      def undo_attribute(attribute_set, attribute, exact)
+        value = attribute_set.fetch_value(attribute.name)
+        attribute = attribute.with_value_from_user(value) unless exact || attribute.value == value
+        attribute_set[attribute.name] = attribute
+      end
   end
 end
