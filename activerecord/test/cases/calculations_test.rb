@@ -1808,6 +1808,25 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_grouped_count_with_having_on_a_selected_primary_key
+      connection = ActiveRecord::Base.lease_connection
+      old_sql_mode = connection.select_value("SELECT @@SESSION.sql_mode")
+      # Otherwise, a column that isn't in the GROUP BY can't be selected.
+      connection.execute("SET SESSION sql_mode = #{connection.quote(old_sql_mode.sub("ONLY_FULL_GROUP_BY", ""))}")
+
+      posts = Post.where(id: 6..).group(:author_id)
+      expected = posts.count
+      assert_not_empty expected
+
+      ["id", :id, "posts.id"].each do |column|
+        assert_equal expected, posts.select(column).having("id > 5").count
+      end
+    ensure
+      connection.execute("SET SESSION sql_mode = #{connection.quote(old_sql_mode)}")
+    end
+  end
+
   def test_distinct_pluck_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments).distinct
     author_ids = Post.all.map(&:author_id).uniq.sort

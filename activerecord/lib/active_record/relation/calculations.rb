@@ -258,7 +258,9 @@ module ActiveRecord
 
         relation = apply_join_dependency
 
-        if operation == "count" && !distinct_value && !distinct_select?(column_name || select_for_count(references: false))
+        counts_keys = operation == "count" && !distinct_value && !distinct_select?(column_name || select_for_count(references: false))
+
+        if counts_keys
           if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
             # DISTINCT in the subquery would limit values, not records, and rule out their order.
             return relation.execute_simple_calculation(operation, column_name, true)
@@ -274,6 +276,12 @@ module ActiveRecord
           relation.order_values = relation.fallback_order_values = [] if group_values.empty?
           columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
           relation = relation.distinct_without_removable_joins(columns)
+        end
+
+        if counts_keys && group_values.any?
+          # HAVING brings the select into the query, where GROUP BY may not allow the key.
+          column_name ||= relation.send(:select_for_count)
+          relation.select_values = []
         end
 
         relation.calculate(operation, column_name)
@@ -666,9 +674,7 @@ module ActiveRecord
           select_value = select_value.as(model.adapter_class.quote_column_name(column_alias))
 
           select_values = [select_value]
-          # HAVING can use an alias from the select, but doesn't need the primary key that
-          # #calculate selects to count records, and GROUP BY may not allow it.
-          select_values += self.select_values - Array(primary_key) unless having_clause.empty?
+          select_values += self.select_values unless having_clause.empty?
 
           select_values.concat group_columns.map { |aliaz, field|
             aliaz = model.adapter_class.quote_column_name(aliaz)
