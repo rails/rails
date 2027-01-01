@@ -1,3 +1,27 @@
+*   Fix uniqueness validation failing when a record takes the value of a sibling
+    that is marked for destruction.
+
+    ```ruby
+    class List < ApplicationRecord
+      has_many :items
+      accepts_nested_attributes_for :items, allow_destroy: true
+    end
+
+    class Item < ApplicationRecord
+      validates :name, uniqueness: true
+    end
+
+    list.update(items_attributes: [{ id: item.id, _destroy: true }, { name: item.name }])
+    ```
+
+    The new item was invalid because the one marked for destruction still had
+    the name in the database. The list destroys that item before it saves the
+    new one, so the name is now checked when the new item is saved.
+
+    Fixes #51992.
+
+    *Murat Rahmi Kurtul*
+
 *   Return a relation from `limit` on a `disable_joins` association that goes
     through an ordered one.
 
