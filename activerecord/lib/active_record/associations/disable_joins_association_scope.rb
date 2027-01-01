@@ -21,7 +21,7 @@ module ActiveRecord
           records = add_constraints(reflection, lookup, owner, head: false)
           lookup = Lookup.new(
             ids: records.pluck(next_reflection.association_route.origin_key.name),
-            order_rank: order_rank(records)
+            order_rank: [order_rank(records), lookup.order_rank].max
           )
         end
 
@@ -70,9 +70,8 @@ module ActiveRecord
           if order_rank(scope) < lookup.order_rank
             split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids)
             split_scope.where_clause += scope.where_clause
-            # Reordering by the key in Ruby needs the key and all the records loaded,
-            # and `unscope` is already applied to the where clause.
-            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :select))
+            # `unscope` is already applied to the where clause.
+            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :reordering))
             split_scope
           else
             scope

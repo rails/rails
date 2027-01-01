@@ -71,6 +71,15 @@ class Author < ActiveRecord::Base
     source: :comments,
     disable_joins: true
 
+  has_many :ratings_of_comments_of_posts_ordered_by_default,
+    through: :comments_of_posts_ordered_by_default,
+    source: :ratings
+
+  has_many :no_joins_ratings_of_comments_of_posts_ordered_by_default,
+    through: :comments_of_posts_ordered_by_default,
+    source: :ratings,
+    disable_joins: true
+
   has_many :scoped_comments,
     -> { select(:id, :post_id, :body).includes(:ratings).order(id: :desc).limit(2).readonly.strict_loading },
     through: :posts,

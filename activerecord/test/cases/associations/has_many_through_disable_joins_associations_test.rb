@@ -205,6 +205,16 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [second_comment, first_comment], author.no_joins_comments_of_posts_ordered_by_default.to_a
   end
 
+  def test_to_a_on_disable_joins_through_keeps_the_order_of_the_first_of_several_associations
+    author = authors(:bob)
+    posts = 3.times.map { author.posts.create!(title: "title", body: "body") }
+    second, first, third = posts.values_at(1, 2, 0).map { |post| post.comments.create!(body: "body").ratings.create! }
+    ratings = [first, second, third]
+
+    assert_equal ratings, author.ratings_of_comments_of_posts_ordered_by_default.to_a
+    assert_equal ratings, author.no_joins_ratings_of_comments_of_posts_ordered_by_default.to_a
+  end
+
   def test_to_a_on_disable_joins_with_a_fallback_order_scope_through_a_fallback_ordered_association
     author = authors(:bob)
     first_post = author.posts.create!(title: "first", body: "body")
@@ -238,6 +248,7 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     comments = author.no_joins_scoped_comments_of_posts_ordered_by_default.to_a
 
     assert_equal [second_comment, first_comment], comments
+    assert_equal %w[id body], comments.first.attributes.keys
     assert comments.all?(&:readonly?)
     assert comments.all?(&:strict_loading?)
     assert comments.all? { |comment| comment.association(:ratings).loaded? }
@@ -317,6 +328,33 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
   def test_order_applied_in_double_join
     assert_equal [@member2, @member], assert_queries_count(1) { @author.members.to_a }
     assert_equal [@member2, @member], assert_queries_count(3) { @author.no_joins_members.to_a }
+  end
+
+  def test_order_applied_to_plucked_values_in_double_join
+    @member.update!(name: "first")
+    @member2.update!(name: "second")
+    members = @author.no_joins_members
+
+    assert_equal [@member2.id, @member.id], @author.members.ids
+    assert_equal [@member2.id, @member.id], members.ids
+    assert_equal [@member.id, @member2.id], members.reverse_order.ids
+    assert_equal ["second", "first"], members.pluck(:name)
+    assert_equal [["second", @member2.id], ["first", @member.id]], members.pluck(:name, :id)
+    assert_equal ["second", "first"], members.select(:name).map(&:name)
+    assert_equal ["first"], members.offset(1).pluck(:name)
+    assert_equal [@member2.id, @member.id], members.eager_load(:member_type).ids
+
+    @member.update!(name: "second")
+    assert_equal ["second"], members.distinct.pluck(:name)
+  end
+
+  def test_offset_and_reorder_in_double_join
+    members = @author.no_joins_members
+
+    assert_equal [@member], members.offset(1).to_a
+    assert_equal [@member], members.offset(1).limit(1)
+    assert_equal [@member, @member2].sort_by(&:id), members.reorder(:id).to_a
+    assert_equal [@member, @member2].sort_by(&:id), members.find_each.to_a
   end
 
   def test_first_and_scope_applied_in_double_join

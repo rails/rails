@@ -1,3 +1,23 @@
+*   Fix `offset`, `select`, `pluck`, and `ids` on a `disable_joins` association
+    that goes through an ordered one.
+
+    The records are sorted in Ruby by the order of the earlier association,
+    which these ignored, or failed without the column to sort by.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    # In the order of the posts, the comments are 2, 3, 1.
+    author.comments.ids
+    # Before: [1, 2, 3]
+    # After:  [2, 3, 1]
+    ```
+
+    *Ryuta Kamizono*
+
 *   Apply the `limit` and `offset` of a `disable_joins` association's scope when
     it goes through an ordered association.
 
