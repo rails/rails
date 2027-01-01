@@ -33,13 +33,12 @@ module ActiveSupport
     #
     # Redis cache server setup guide: https://redis.io/topics/lru-cache
     #
-    # * Supports vanilla Redis, hiredis, and +Redis::Distributed+.
-    # * Supports Memcached-like sharding across Redises with +Redis::Distributed+.
+    # * Supports vanilla Redis and hiredis.
+    # * Supports Memcached-like sharding across Redises with +RedisClient::HashRing+.
     # * Fault tolerant. If the Redis server is unavailable, no exceptions are
     #   raised. Cache fetches are all misses and writes are dropped.
     # * Local cache. Hot in-memory primary cache within block/middleware scope.
-    # * +read_multi+ and +write_multi+ support for Redis mget/mset. Use
-    #   +Redis::Distributed+ 4.0.1+ for distributed mget support.
+    # * +read_multi+ uses Redis +MGET+. +write_multi+ pipelines +SET+ commands.
     # * +delete_matched+ support for Redis KEYS globs.
     # * +read+ supports <tt>delete: true</tt> to atomically read and delete
     #   a cache entry using the Redis +GETDEL+ command.
