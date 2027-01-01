@@ -52,12 +52,16 @@ module ActiveRecord
       if other.is_a?(Hash)
         Relation::HashMerger.new(self, other).merge
       elsif other.is_a?(Relation)
-        Relation::Merger.new(self, other).merge
+        other.merge_into(self)
       elsif other.respond_to?(:to_proc)
         instance_exec(&other)
       else
         raise ArgumentError, "#{other.inspect} is not an ActiveRecord::Relation"
       end
+    end
+
+    def merge_into(relation) # :nodoc:
+      Relation::Merger.new(relation, self).merge
     end
 
     # Removes the condition(s) specified in `skips` from the query.
