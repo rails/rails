@@ -1,3 +1,21 @@
+*   `recognize_path` returns the same path parameters as a request.
+
+    Previously, it decoded them a second time and returned binary strings:
+
+    ```ruby
+    # get "files/:id", to: "files#show"
+
+    Rails.application.routes.recognize_path("/files/50%2525")[:id]
+    # Before: "50%"
+    # After:  "50%25"
+
+    Rails.application.routes.recognize_path("/files/caf%C3%A9")[:id] == "café"
+    # Before: false
+    # After:  true
+    ```
+
+    *gavelsvvvv*
+
 *   Report a `SyntaxError` raised during a request as itself.
 
     Previously, the error reporter raised an `ArgumentError` for it, which hid

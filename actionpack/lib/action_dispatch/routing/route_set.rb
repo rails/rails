@@ -1034,12 +1034,6 @@ module ActionDispatch
       def recognize_path_with_request(req, path, extras, raise_on_missing: true)
         @router.recognize(req) do |route, params|
           params.merge!(extras)
-          params.each do |key, value|
-            if value.is_a?(String)
-              value = value.dup.force_encoding(Encoding::BINARY)
-              params[key] = URI::RFC2396_PARSER.unescape(value)
-            end
-          end
           req.path_parameters = params
           app = route.app
           if app.matches?(req) && app.dispatcher?

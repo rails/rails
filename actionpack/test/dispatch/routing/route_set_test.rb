@@ -70,6 +70,35 @@ module ActionDispatch
         end
       end
 
+      test "recognize_path decodes the path once" do
+        draw do
+          get "foo/:id", to: "action_dispatch/routing/route_set_test/foo#show"
+        end
+
+        assert_equal "50%", @set.recognize_path("/foo/50%25")[:id]
+        assert_equal "50%25", @set.recognize_path("/foo/50%2525")[:id]
+        assert_equal "%41", @set.recognize_path("/foo/%2541")[:id]
+      end
+
+      test "recognize_path returns UTF-8 parameters" do
+        draw do
+          get "foo/:id", to: "action_dispatch/routing/route_set_test/foo#show"
+        end
+
+        id = @set.recognize_path("/foo/caf%C3%A9")[:id]
+
+        assert_equal "café", id
+        assert_equal Encoding::UTF_8, id.encoding
+      end
+
+      test "recognize_path does not decode the extras" do
+        draw do
+          get "foo", to: "action_dispatch/routing/route_set_test/foo#index"
+        end
+
+        assert_equal "50%25", @set.recognize_path("/foo", extras: { q: "50%25" })[:q]
+      end
+
       test "URL helpers are added when route is added" do
         draw do
           get "foo", to: SimpleApp.new("foo#index")
