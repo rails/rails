@@ -238,7 +238,8 @@ module ActiveRecord
         # in for it in the join: an alias carries no schema of its own.
         def unqualified_table_name(reflection, association)
           return unless alias_tracker.limits_per_record?
-          return unless reflection.limits_per_record? || association.limits_per_record?
+          return unless reflection.limits_per_record? || association.limits_per_record? ||
+            reflection.source_limits_own_records?
 
           name = reflection.klass.arel_table.name
           name.tr(".", "_") if name.include?(".")

@@ -58,7 +58,9 @@ module ActiveRecord
             end
 
             applies = applied_limits(reflection, index, chain.length, scope)
-            partition = partition_join(scope, alias_tracker, applies, own: index.zero?)
+            # The source picks a record for each record in between, not each owner.
+            reader = applies == :source ? reflection.innermost_source_reflection : reflection
+            partition = partition_join(scope, alias_tracker, applies, reader, own: index.zero?)
 
             # The source association picks its records for each record in
             # between, which the join around reads one row of: its subquery is
@@ -90,7 +92,6 @@ module ActiveRecord
             # subquery picks with a `LIMIT` of its own, an `offset` and all. A
             # source reads it for each record in between.
             if partition
-              reader = in_between ? self.reflection.source_reflection : reflection
               scope.limit!(1) if reader.has_one?
             end
 
@@ -145,6 +146,10 @@ module ActiveRecord
               # subquery: take them in, to correlate the whole chain to the owner.
               # One that keeps rows without a link drops them here all the same.
               scope = scope.joins(*joins) unless joins.empty? || in_between
+
+              # A subquery that reads one table outside it has the names of the
+              # others to itself, which SQL of the scope's own may use.
+              aliases = Hash.new(0).merge!(foreign_table.name => 1) if joins.empty? || in_between
 
               # An `ON` clause cannot express a `LIMIT`/`OFFSET` per owner. Run
               # the whole scope once per row of the foreign table instead,
@@ -331,6 +336,9 @@ module ActiveRecord
 
             next_reflection, next_table = next_link
 
+            # Nor does one whose source picks its records, which joins a subquery.
+            return if next_reflection.limits_records_of_next_link?
+
             # A table the chain already had to alias is not the scope's to claim.
             return unless Arel::Table === next_table
 
@@ -460,10 +468,9 @@ module ActiveRecord
           # be put in whole. Without one, a window function can number each
           # owner's rows for the join to pick from. Without either the join
           # drops its `LIMIT` as before.
-          def partition_join(scope, alias_tracker, applies, own:)
-            # The source picks a record for each record in between, not each owner.
-            reader = applies == :source ? reflection.source_reflection : reflection
-            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reader, scope))
+          def partition_join(scope, alias_tracker, applies, reader, own:)
+            picks_one = (own || applies == :source) && picks_one_record?(reader, scope)
+            return unless scope.has_limit_or_offset? || picks_one
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.
@@ -490,7 +497,8 @@ module ActiveRecord
 
           # Which records the limit merged in here picks for, if any: the
           # association's own and the chain's last link pick for the owners, and
-          # the source for each record in between. One further in reaches neither.
+          # the source of any link for each record in between. The limit of a link
+          # further in, which is not its source's, reaches neither.
           def applied_limits(link, index, length, scope)
             if index.zero?
               if reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
@@ -501,6 +509,9 @@ module ActiveRecord
                 # An order picks the one record of the chain it reads for the owner.
                 :own
               end
+            elsif link.limits_records_of_next_link?
+              # Another association can have joined the links after it already.
+              :source
             elsif index == length - 1 && link.limits_per_record?
               :own
             end
