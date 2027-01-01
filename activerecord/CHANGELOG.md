@@ -1,3 +1,19 @@
+*   Fix `where` being affected by mutating a given string before the query runs.
+
+    The value was only copied if the type of the attribute is mutable, and never
+    in an array of several values:
+
+    ```ruby
+    id = +"1"
+    posts = Post.where(id: id)
+    id.replace("2")
+    posts.to_a
+    # Before: the post with id 2
+    # After:  the post with id 1
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `eager_load` and `joins` of a nested `has_many :through` with a
     `source_type:` ignoring the scope of the source association.
 

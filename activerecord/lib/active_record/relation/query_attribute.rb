@@ -14,10 +14,10 @@ module ActiveRecord
           # we don't need to serialize StatementCache::Substitute
         elsif @type.serialized?
           value_for_database
-        elsif @type.mutable? # If the type is simply mutable, we deep_dup it.
-          unless @value_before_type_cast.frozen?
-            @value_before_type_cast = @value_before_type_cast.deep_dup
-          end
+        elsif !@value_before_type_cast.frozen?
+          # Otherwise we deep_dup it. The type doesn't matter here: a mutable string can be
+          # given for an attribute of any type.
+          @value_before_type_cast = @value_before_type_cast.deep_dup
         end
       end
 
