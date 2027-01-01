@@ -4883,7 +4883,7 @@ Time.zone.local(2026, 5, 5, 14, 30, 0)
 Time.zone.parse("2026-05-05 14:30:00")
 # => Tue, 05 May 2026 14:30:00 EDT -04:00
 
-Time.zone.at(1778337000)
+Time.zone.at(1777984200)
 # => Tue, 05 May 2026 08:30:00 EDT -04:00
 ```
 
