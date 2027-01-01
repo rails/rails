@@ -118,7 +118,7 @@ class QueuingTest < ActiveSupport::TestCase
       wait_until = Time.now + 3.seconds
       TestJob.set(wait_until: wait_until, priority: 20).perform_later "#{@id}.1"
       TestJob.set(wait_until: wait_until, priority: 10).perform_later "#{@id}.2"
-      wait_for_jobs_to_finish_for(10.seconds)
+      wait_for_jobs_to_finish_for(10.seconds, ids: ["#{@id}.1", "#{@id}.2"])
       assert_job_executed "#{@id}.1"
       assert_job_executed "#{@id}.2"
       assert_job_executed_before("#{@id}.2", "#{@id}.1")
@@ -130,7 +130,7 @@ class QueuingTest < ActiveSupport::TestCase
       jobs_manager.tube.pause(3)
       TestJob.set(priority: 20).perform_later "#{@id}.1"
       TestJob.set(priority: 10).perform_later "#{@id}.2"
-      wait_for_jobs_to_finish_for(10.seconds)
+      wait_for_jobs_to_finish_for(10.seconds, ids: ["#{@id}.1", "#{@id}.2"])
       assert_job_executed "#{@id}.1"
       assert_job_executed "#{@id}.2"
       assert_job_executed_before("#{@id}.2", "#{@id}.1")
