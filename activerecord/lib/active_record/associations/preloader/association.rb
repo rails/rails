@@ -508,11 +508,13 @@ module ActiveRecord
 
           # A `belongs_to` source reads one record back under a key several of
           # an owner's records in between share, so the query has to say which
-          # owner each row came back for.
+          # owner each row came back for. The keys of a source that reads through
+          # links of its own are the records of those, not the ones in between.
           def attributes_owners?
             return @attributes_owners if defined?(@attributes_owners)
 
-            @attributes_owners = @reflection.source_reflection.belongs_to? || reads_one_record_in_between?
+            source = @reflection.source_reflection
+            @attributes_owners = source.belongs_to? || source.through_reflection? || reads_one_record_in_between?
           end
 
           def owners_by_key
@@ -609,6 +611,12 @@ module ActiveRecord
           end
 
           private
+            # A source that reads through links of its own can have a `has_one`
+            # among them, which reads one record for each record of the next.
+            def picks_records_of_next_link?(link)
+              super || link.limits_per_record? && link.reads_one_record?
+            end
+
             # The records were loaded with the scope of the last link already.
             def picked_link_scope(table)
               link = chain.last
@@ -809,8 +817,8 @@ module ActiveRecord
 
         # A through association's limit picks its owners' records, not the keys
         # of this query: correlate it to those owners, through the chain's links.
-        def correlate_to_owners!(reflection, owners, picked_link_records = nil)
-          @owner_chain = OwnerChain.new(reflection, owners, picked_link_records)
+        def correlate_to_owners!(owner_chain)
+          @owner_chain = owner_chain
           @limits_per_record = true
 
           # They came back under the owners' limit, which is not what this

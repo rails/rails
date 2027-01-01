@@ -24,10 +24,14 @@ module ActiveRecord
           inner.reselect(keys.map { |key| table[key] }).drop_global_optimizer_hints!
         end
 
+        def picks_records_of_next_link?(reflection)
+          reflection.limits_records_of_next_link?
+        end
+
         # The records the source association reads for each record in between,
         # read by a query of its own: the join around it reads every one of them.
         def match_source_records(scope, reflection, outer, next_reflection, foreign_table, owner = nil)
-          return unless reflection.limits_records_of_next_link?
+          return unless picks_records_of_next_link?(reflection)
 
           keys = reflection.key_columns
           return if keys.empty?

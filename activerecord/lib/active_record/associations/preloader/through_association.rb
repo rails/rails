@@ -17,10 +17,14 @@ module ActiveRecord
         end
 
         def preloaded_records
+          return records_in_query_order if @owner_chain
+
           @preloaded_records ||= owners.flat_map { |owner| records_by_owner[owner] }.uniq(&:__id__)
         end
 
         def records_by_owner
+          return source_records_by_owner || {} if @owner_chain
+
           # Distinct objects for the same row are different owners, as in Association#load_records.
           @records_by_owner ||= owners.each_with_object({}.compare_by_identity) do |owner, result|
             if loaded?(owner)
@@ -50,6 +54,13 @@ module ActiveRecord
             records.uniq! if scope.distinct_value
             result[owner] = records
           end
+        end
+
+        # The query that loads the source applies the limit, so where the source
+        # reads through links of its own, it is the one at the end of those.
+        def correlate_to_owners!(*)
+          super
+          ignore_loaded_target!
         end
 
         def runnable_loaders
@@ -96,7 +107,7 @@ module ActiveRecord
           end
 
           def through_scope_filters_source?
-            !reflection.options[:disable_joins] &&
+            !@owner_chain && !reflection.options[:disable_joins] &&
               through_reflection.klass.table_name != klass.table_name &&
               !reflection_scope.where_clause.empty? && !source_query_filters?
           end
@@ -165,7 +176,8 @@ module ActiveRecord
           # A `has_one` link leaves one record in between for each owner, so its key
           # applies the limit per owner as it is.
           def limits_by_middle_records?
-            through_reflection.limits_per_record? && through_reflection.reads_one_record?
+            through_reflection.limits_per_record? && through_reflection.reads_one_record? &&
+              !source_reflection.through_reflection?
           end
 
           def own_scope_reads_only_source?
@@ -192,11 +204,14 @@ module ActiveRecord
             @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
 
-              if limits_per_owner?
+              if @owner_chain
+                loaders.each { |loader| loader.correlate_to_owners!(@owner_chain) }
+              elsif limits_per_owner?
                 if limits_by_middle_records?
                   loaders.each(&:limits_per_record!)
                 else
-                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners, picked_link_records) }
+                  owner_chain = OwnerChain.new(reflection, owners, picked_link_records)
+                  loaders.each { |loader| loader.correlate_to_owners!(owner_chain) }
                 end
               elsif !reflection.source_limits_own_records?
                 # These keys are the records in between, not the owners here, so
@@ -222,7 +237,10 @@ module ActiveRecord
             # query that loads the source does so under a scope of its own.
             return false if reflection.options[:disable_joins] || through_scope_filters_source?
 
-            reflection.limits_own_records?(klass)
+            reflection.limits_own_records?(klass) &&
+              # A nested source has more links to join, which only the query that
+              # applies the limit does.
+              (!source_reflection.through_reflection? || source_query_limits_owners? && source_query_joins_chain?)
           end
 
           def middle_records
