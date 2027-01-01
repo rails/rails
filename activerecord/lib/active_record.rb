@@ -107,7 +107,6 @@ module ActiveRecord
     autoload :AttributeMethods
     autoload :AutosaveAssociation
     autoload :ConnectionAdapters
-    autoload :DisableJoinsAssociationRelation
     autoload :FutureResult
     autoload :LegacyYamlAdapter
     autoload :Promise

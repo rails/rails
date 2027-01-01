@@ -9,7 +9,6 @@ module ActiveRecord
           ActiveRecord::Relation,
           ActiveRecord::Associations::CollectionProxy,
           ActiveRecord::AssociationRelation,
-          ActiveRecord::DisableJoinsAssociationRelation,
         ]
       end
 

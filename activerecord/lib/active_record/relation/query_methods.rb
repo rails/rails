@@ -2767,7 +2767,28 @@ module ActiveRecord
         # for many under an aggregate, which no order of a join's tells apart.
         orders += join_orders unless join_orders.empty? || distinct_value || aggregate_select?
 
+        orders = arrange_lookup_positions(arel, orders) if distinct_value || !group_values.empty?
+
         arel.order(*orders) unless orders.empty?
+      end
+
+      # A query that merges rows can't order by the positions `disable_joins`
+      # looked them up in, unless it loads distinct records and selects them too.
+      def arrange_lookup_positions(arel, orders)
+        positions, others = orders.partition do |order|
+          Arel::Nodes::Ordering === order && Associations::DisableJoinsAssociationScope::Position === order.expr
+        end
+        return orders if positions.empty?
+        return others unless group_values.empty?
+
+        # Eager loading selects its columns with a proc.
+        return orders unless select_values.empty? || select_values.any?(Proc)
+
+        orders.map do |order|
+          next order unless positions.include?(order)
+          arel.project(order.expr.first.as("lookup_position"))
+          order.class.new(order.expr.first)
+        end
       end
 
       def aggregate_select?

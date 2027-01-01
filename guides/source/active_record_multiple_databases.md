@@ -1085,9 +1085,9 @@ There are some tradeoffs to be aware of with this option:
    queries, depending on the association, rather than one join. If the query for
    `humans` returns many IDs, the query for `treats` may send a large `IN`
    list.
-2. Since Rails is no longer performing a join, a query with an order or limit
-   is sorted in-memory because an order from one table cannot be applied to
-   another table.
+2. Since Rails is no longer performing a join, an order from one table cannot be
+   applied to another table. If `humans` is ordered, the query for `treats` also
+   sends the position of each ID to sort by.
 3. This setting must be added to all associations where you want joining to be
    disabled. Rails can't guess this for you because association loading is
    lazy. To load `treats` in `@dog.treats`, Rails already needs to know what
