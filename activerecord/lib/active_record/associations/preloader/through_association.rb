@@ -112,8 +112,39 @@ module ActiveRecord
                 source_query_limits_owners? &&
                   (limits_by_middle_records? ? own_scope_reads_only_source? : source_query_joins_chain?)
               else
-                reflection.source_limits_own_records? && own_scope_reads_only_source?
+                own_scope_reads_only_source? &&
+                  (reflection.source_limits_own_records? || !reflection_scope.has_limit_or_offset? && source_aliased?)
               end
+          end
+
+          # Whether the query of the records in between would join the source under
+          # an alias, as their own scope joins its table too. The conditions can't
+          # always be read from there, as an SQL string can use the table name.
+          def source_aliased?
+            query = through_query
+            return false unless query.joins_tables?
+
+            source = reflection.source_type_reflection || source_reflection
+            query.eager_load!(source).eager_loaded_table(source.name).name != klass.table_name
+          end
+
+          # Whether our own conditions are on the records in between, and the source
+          # has a scope of its own, which its own query applies.
+          def source_scope_applies_separately?
+            return false unless source_reflection.scope && reflection.scope
+
+            !own_scope.joins_tables? && own_scope.effective_order_values.empty? &&
+              !own_scope.where_clause.may_reference_tables?([klass.table_name]) && source_aliased?
+          end
+
+          def own_scope
+            reflection.scope_for(klass.unscoped, owners.first)
+          end
+
+          def through_query
+            through_klass = through_reflection.klass
+            through_klass.scope_for_association
+              .merge!(self.class.reflection_scope_for(through_reflection, through_klass, owners.first))
           end
 
           def source_query_limits_owners?
@@ -133,7 +164,7 @@ module ActiveRecord
           end
 
           def own_scope_reads_only_source?
-            !reflection.scope || reads_only_source?(reflection.scope_for(klass.unscoped, owners.first))
+            !reflection.scope || reads_only_source?(own_scope)
           end
 
           def reads_only_source?(scope)
@@ -316,10 +347,17 @@ module ActiveRecord
             end
 
             if through_scope_filters_source?
+              includes = [*values[:includes], *values[:eager_load]].presence
+
+              if source_scope_applies_separately?
+                scope.where_clause += own_scope.where_clause
+                scope.skip_limits_per_record!
+                scope.preload!(source_reflection.name => [*includes, *values[:preload]])
+                return cascade_strict_loading(scope)
+              end
+
               scope.where_clause += reflection_scope.where_clause
               scope.skip_limits_per_record!
-
-              includes = [*values[:includes], *values[:eager_load]].presence
 
               # The class fixed by `source_type` can't be preloaded, only eager loaded.
               if source_type_reflection = reflection.source_type_reflection
@@ -368,12 +406,10 @@ module ActiveRecord
           # too. If one of those takes the name of the source table, the source is
           # joined under an alias, so read our conditions and order from there.
           def read_aliased_source(scope, source)
-            through_klass = through_reflection.klass
-            through_query = through_klass.scope_for_association
-              .merge!(self.class.reflection_scope_for(through_reflection, through_klass, owners.first))
-            return unless through_query.joins_tables?
+            query = through_query
+            return unless query.joins_tables?
 
-            table = through_query.merge!(scope).eager_loaded_table(source.name)
+            table = query.merge!(scope).eager_loaded_table(source.name)
             return if table.name == klass.table_name
 
             # The name of the source table is that of the other join, which alone

@@ -434,6 +434,41 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_preloading_an_association_with_sql_conditions_through_a_scope_that_joins_the_source_table
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+
+    categories = Category.where("categories.id = categorizations.category_id AND categories.name = 'Technology'")
+    scopes = {
+      unqualified: -> { where("category_id = 2") },
+      qualified: -> { where("categorizations.category_id = 2") },
+      negated: -> { where.not("categorizations.category_id = 1") },
+      joined: -> { joins(:category).where("categorizations.category_id = 2") },
+      subquery: -> { where(categories.arel.exists) },
+    }
+    post_class = Class.new(ScopeJoinsPost) do
+      def self.name = "Post"
+
+      scopes.each { |name, scope| has_many name, scope, class_name: "Categorization", foreign_key: :post_id }
+    end
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :categorized_posts, -> { joins(:categorizations).distinct }, anonymous_class: post_class, foreign_key: :author_id
+      scopes.each_key do |name|
+        has_many name, through: :categorized_posts
+        has_many :"#{name}_of_welcome", -> { where("posts.title = 'Welcome to the weblog'") }, through: :categorized_posts, source: name
+      end
+    end
+
+    scopes.keys.flat_map { |name| [name, :"#{name}_of_welcome"] }.each do |association|
+      read = ->(authors) { authors.order(:id).map { |a| a.public_send(association).map(&:id).uniq.sort } }
+      expected = read.(author_class.all)
+
+      assert_not_empty expected.flatten, association
+      assert_equal expected, read.(author_class.preload(association)), association
+    end
+  end
+
   def test_preloading_an_ordered_association_through_a_scope_that_joins_the_source_table
     Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
     read = ->(relation) { relation.find(authors(:david).id).categorized_post_ordered_categorizations.map(&:id) }
