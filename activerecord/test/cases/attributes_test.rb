@@ -579,6 +579,18 @@ module ActiveRecord
       assert_same type, model.send(:type_for_column, column)
     end
 
+    test "immutable_strings_by_default keeps the default attributes shareable" do
+      skip unless defined?(Ractor)
+
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        self.immutable_strings_by_default = true
+      end
+
+      assert_instance_of Type.lookup(:immutable_string).class, model.type_for_attribute("title")
+      assert Ractor.shareable?(model._default_attributes)
+    end
+
     test "immutable_strings_by_default leaves types without an immutable counterpart alone" do
       # PostgreSQL's `OID::Array` delegates #type to its subtype, so a
       # `varchar[]` column reports `:string` without being a string type.
