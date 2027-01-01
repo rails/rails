@@ -1006,6 +1006,35 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal expected, actual
   end
 
+  def test_to_sql_on_eager_load_with_limit
+    # Posts without comments need an order of their own, or any of them can be picked.
+    orders = [
+      "posts.id DESC",
+      "comments.id DESC, posts.id",
+      "LENGTH(comments.body), comments.id, posts.id",
+      "LENGTH(posts.title), posts.id",
+      "posts.id, LENGTH(posts.title)",
+    ]
+
+    orders.each do |order|
+      relation = Post.eager_load(:comments).order(Arel.sql(order)).limit(3).offset(1)
+
+      sql = assert_no_queries { relation.to_sql }
+      assert_equal relation.map(&:id).sort, Post.lease_connection.select_rows(sql).map { |row| row.first.to_i }.uniq.sort, order
+    end
+  end
+
+  def test_to_sql_on_eager_load_with_limit_and_composite_primary_key
+    3.times { |i| Cpk::Order.create!(id: [7, i + 1]).books.create!(id: [7, i + 1]) }
+
+    ["cpk_orders.id DESC", "cpk_books.id DESC", "ABS(cpk_orders.id) DESC"].each do |order|
+      relation = Cpk::Order.eager_load(:books).where(shop_id: 7).order(Arel.sql(order)).limit(2)
+
+      sql = assert_no_queries { relation.to_sql }
+      assert_equal relation.map(&:id).sort, Cpk::Order.find_by_sql("SELECT shop_id, id FROM cpk_orders WHERE (id, shop_id) IN (SELECT t0_r0, t0_r1 FROM (#{sql}) AS loaded)").map(&:id).sort, order
+    end
+  end
+
   def test_to_sql_on_scoped_proxy
     auth = Author.first
     Post.where("1=1").written_by(auth)

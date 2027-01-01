@@ -530,30 +530,7 @@ module ActiveRecord
       def distinct_relation_for_primary_key # :nodoc:
         limited_ids = skip_query_cache_if_necessary do
           model.with_connection do |conn|
-            order_source = order_columns_source
-
-            limited =
-              if own = without_removable_joins(order_source == :function ? :own : order_source)
-                own.select_values = Array(primary_key)
-                own
-              elsif order_source == :function
-                distinct_by_group
-              elsif order_source == :joined && conn.supports_window_functions?
-                distinct_by_row_number
-              else
-                primary_key_columns = Array(primary_key).map do |column|
-                  conn.visitor.compile(table[column])
-                end
-
-                orders = effective_order_values.map { |order| inline_order_binds(conn, order) }
-                values = conn.columns_for_distinct(primary_key_columns, orders)
-
-                relation = reselect(values).distinct!
-                relation.order_values = orders
-                relation
-              end
-
-            conn.select_rows(limited.arel, "SQL").map do |results|
+            conn.select_rows(relation_for_limited_ids(conn).arel, "SQL").map do |results|
               results.last(Array(primary_key).length) # ignores order values for MySQL and PostgreSQL
             end
           end
@@ -569,7 +546,25 @@ module ActiveRecord
         end
       end
 
-      def apply_join_dependency(eager_loading: group_values.empty?) # :nodoc:
+      # The same records as `distinct_relation_for_primary_key`, without a query.
+      def distinct_relation_with_limited_ids_subquery # :nodoc:
+        # An order value can have the name of the primary key too.
+        names = Array(primary_key).map { |column| "__limited_#{column}" }
+        limited = model.with_connection { |conn| relation_for_limited_ids(conn, distinct_names: names) }
+
+        # DISTINCT can have the order values in the SELECT too.
+        if limited.distinct_value
+          limited_ids = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(limited.arel.ast), "limited_ids")
+          limited = Relation.create(model, table: limited_ids)._select!(*names.map { |name| limited_ids[name] })
+        end
+
+        columns = Array(primary_key).map { |column| table[column] }
+        columns = columns.one? ? columns.first : Arel::Nodes::Grouping.new(columns)
+
+        except(:limit, :offset).where!(Arel::Nodes::In.new(columns, limited.arel.ast))
+      end
+
+      def apply_join_dependency(eager_loading: group_values.empty?, load_limited_ids: true) # :nodoc:
         join_dependency = construct_join_dependency(
           eager_load_values | includes_values, Arel::Nodes::OuterJoin
         )
@@ -578,8 +573,10 @@ module ActiveRecord
         if eager_loading && limit_needs_distinct_records?(join_dependency)
           if limited_to_one_record_by_primary_key?
             relation.limit!(nil)
-          else
+          elsif load_limited_ids
             relation = relation.distinct_relation_for_primary_key
+          else
+            relation = relation.distinct_relation_with_limited_ids_subquery
           end
         end
 
@@ -608,6 +605,31 @@ module ActiveRecord
         end
 
         relation
+      end
+
+      def relation_for_limited_ids(conn, distinct_names: [])
+        order_source = order_columns_source
+
+        if own = without_removable_joins(order_source == :function ? :own : order_source)
+          own.select_values = Array(primary_key)
+          own
+        elsif order_source == :function
+          distinct_by_group
+        elsif order_source == :joined && conn.supports_window_functions?
+          distinct_by_row_number
+        else
+          primary_key_columns = Array(primary_key).zip(distinct_names).map do |column, name|
+            column = conn.visitor.compile(table[column])
+            name ? "#{column} AS #{conn.quote_column_name(name)}" : column
+          end
+
+          orders = effective_order_values.map { |order| inline_order_binds(conn, order) }
+          values = conn.columns_for_distinct(primary_key_columns, orders)
+
+          relation = reselect(values).distinct!
+          relation.order_values = orders
+          relation
+        end
       end
 
       # The order is in the SELECT too, where PostgreSQL has to find the same
