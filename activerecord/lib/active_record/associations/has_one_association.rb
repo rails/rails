@@ -99,7 +99,7 @@ module ActiveRecord
 
                 if save && !record.save
                   nullify_owner_attributes(record)
-                  set_owner_attributes(target) if target
+                  set_owner_attributes(target) if target && !target.destroyed?
                   raise RecordNotSaved.new("Failed to save the new associated #{reflection.name}.", record)
                 end
               end

@@ -711,6 +711,31 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
     assert_nil new_ship.pirate_id
   end
 
+  def test_replacement_failure_due_to_new_record_with_dependent_option_should_raise_error
+    firm = companies(:first_firm)
+
+    [:account, :deletable_account].each do |name|
+      error = assert_raise(ActiveRecord::RecordNotSaved) do
+        firm.public_send("#{name}=", Account.new)
+      end
+
+      assert_equal "Failed to save the new associated #{name}.", error.message
+      assert_equal accounts(:signals37), firm.public_send(name)
+      assert_equal firm.id, accounts(:signals37).reload.firm_id
+    end
+  end
+
+  def test_replacement_failure_with_destroyed_existing_record_should_raise_error
+    pirate = pirates(:blackbeard)
+    pirate.ship.destroy
+
+    error = assert_raise(ActiveRecord::RecordNotSaved) do
+      pirate.ship = Ship.new
+    end
+
+    assert_equal "Failed to save the new associated ship.", error.message
+  end
+
   def test_association_keys_bypass_attribute_protection
     car = Car.create(name: "honda")
 

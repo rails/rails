@@ -1,3 +1,20 @@
+*   Fix `FrozenError` when replacing a `has_one` with a record that can't be saved.
+
+    It was raised if the previous record was destroyed, by `dependent: :destroy`
+    or `dependent: :delete`, or already before the assignment:
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :destroy
+    end
+
+    user.profile = Profile.new(name: nil) # invalid
+    # Before: FrozenError: can't modify frozen attributes
+    # After:  ActiveRecord::RecordNotSaved: Failed to save the new associated profile.
+    ```
+
+    *Andrei Fedoseev*
+
 *   Fix `distinct` subqueries ordered by a column they do not select on
     PostgreSQL.
 
