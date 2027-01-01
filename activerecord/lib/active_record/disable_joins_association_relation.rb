@@ -148,6 +148,12 @@ module ActiveRecord
         relation
       end
 
+      # Its query picks the right records, but not in the order of the lookup.
+      def compute_cache_version(*)
+        load if limits_in_memory?
+        super
+      end
+
       def exec_queries(&block)
         return clone.without_lookup!.load(&block).records if loads_once?
         return super unless arranges_rows?

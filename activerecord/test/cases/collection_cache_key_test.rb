@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/author"
 require "models/computer"
 require "models/developer"
 require "models/mentor"
@@ -13,7 +14,7 @@ require "models/cpk"
 
 module ActiveRecord
   class CollectionCacheKeyTest < ActiveRecord::TestCase
-    fixtures :developers, :projects, :developers_projects, :topics, :comments, :posts
+    fixtures :developers, :projects, :developers_projects, :topics, :comments, :posts, :authors
 
     test "collection_cache_key on model" do
       assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, Developer.collection_cache_key)
@@ -461,6 +462,19 @@ module ActiveRecord
           assert_match(/\A3-\d+-\h+\z/, version)
           assert_equal relation.dup.load.cache_version, version, relation.to_sql
         end
+      end
+    end
+
+    test "cache_version of a disable_joins association with an offset is the same loaded and unloaded" do
+      with_collection_cache_versioning do
+        comments = authors(:david).no_joins_comments_of_posts_ordered_by_default.all
+        version = comments.offset(1).cache_version
+
+        assert_equal comments.offset(1).load.cache_version, version
+        assert_not_equal comments.reorder(:id).offset(1).cache_version, version
+
+        comments.cache_version
+        assert_not_predicate comments, :loaded?
       end
     end
 
