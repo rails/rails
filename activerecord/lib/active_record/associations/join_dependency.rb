@@ -210,9 +210,8 @@ module ActiveRecord
           child.join_constraints(foreign_table, foreign_klass, join_type, alias_tracker) do |reflection, remaining_reflection_chain|
             joined_table_key = [foreign_table, remaining_reflection_chain]
             root = reflection == child.reflection
-            # A `LATERAL` subquery keeps only the records its `LIMIT` picks, and
-            # takes the links of its chain in, so another association neither
-            # reads through its tables nor lends it any.
+            # A `LATERAL` subquery keeps only the records its `LIMIT` picks, so
+            # another association neither reads through its table nor lends it one.
             shared = !lateral_join?(child.reflection)
             table, terminated = @joined_tables[joined_table_key] if shared
 
@@ -222,7 +221,7 @@ module ActiveRecord
             end
 
             table_name = @references[reflection.name.to_sym]&.to_s
-            table_name ||= unqualified_table_name(reflection, child.reflection)
+            table_name ||= unqualified_table_name(reflection)
 
             table = alias_tracker.aliased_table_for(reflection.klass.arel_table, table_name) do
               name = reflection.alias_candidate(parent.table_name)
@@ -236,10 +235,9 @@ module ActiveRecord
 
         # The name a table read under a schema goes by where a subquery stands
         # in for it in the join: an alias carries no schema of its own.
-        def unqualified_table_name(reflection, association)
+        def unqualified_table_name(reflection)
           return unless alias_tracker.limits_per_record?
-          return unless reflection.limits_per_record? || association.limits_per_record? ||
-            reflection.source_limits_own_records?
+          return unless reflection.limits_per_record? || reflection.source_limits_own_records?
 
           name = reflection.klass.arel_table.name
           name.tr(".", "_") if name.include?(".")

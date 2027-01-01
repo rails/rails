@@ -2802,17 +2802,6 @@ end
 Author.preload(:top_posts) # each author gets their own three posts
 ```
 
-A `has_many :through` association takes the option too, where the `limit` picks
-each record's own associated records from across the whole chain:
-
-```ruby
-class Author < ApplicationRecord
-  has_many :posts
-  has_many :top_comments, -> { order(id: :desc).limit(3) },
-    through: :posts, source: :comments, limits_per_record: true
-end
-```
-
 A `has_one` takes it too, where the scope reads one record of several, which its
 `order` picks, as a `limit` of one or an `offset` does:
 
@@ -2823,9 +2812,11 @@ class Author < ApplicationRecord
 end
 ```
 
-A link of a `has_many :through` chain picks the records in between with a
-`limit` of its own where the link takes the option, and the chain reaches no
-further than the ones it picks:
+The option is for an association that reads its records directly. Declaring it
+on a `:through` association raises an `ArgumentError`.
+
+A `:through` association can read through one that has the option, though, and
+then reaches no further than the records its `limit` picks:
 
 ```ruby
 class Author < ApplicationRecord
@@ -2837,12 +2828,8 @@ end
 Author.preload(:top_post_comments) # the comments of each author's three posts
 ```
 
-The option is read off the link, so the association reading through it says
-nothing about it, as `top_post_comments` does not here.
-
-The source association of a chain picks the records it reads for each record in
-between, where it takes the option, and the chain reads them of every one of
-them:
+The source association can have the option too, and then picks the records it
+reads for each record in between:
 
 ```ruby
 class Post < ApplicationRecord
@@ -2864,12 +2851,9 @@ one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and
 MariaDB among them, they number each record's own associated records with a
 window function instead, and keep the ones the `limit` picks.
 
-The `limit` goes on covering the query as a whole, and the log says so once for
-each reason, where the link or the source it belongs to leaves itself out of
-the option. It covers it too where that association is further in than the
-records the chain reaches: a link read through another link rather than by the
-owner, or the source of a source. Without a `LATERAL` subquery the numbering
-takes its place, which a scope can put out of reach as well:
+Without a `LATERAL` subquery, a scope can put the numbering out of reach. The
+`limit` is then ignored the way it is without the option, and the log says so
+once:
 
 * `preload` leaves the `limit` behind for a scope that calls `lock` or
   `distinct_on`.

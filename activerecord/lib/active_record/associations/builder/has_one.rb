@@ -7,10 +7,10 @@ module ActiveRecord::Associations::Builder # :nodoc:
     end
 
     def self.valid_options(options)
-      valid = super + [:class_name, :as, :through, :limits_per_record]
+      valid = super + [:class_name, :as, :through]
       valid += [:foreign_type] if options[:as]
       valid += [:ensuring_owner_was] if options[:dependent] == :destroy_async
-      valid += [:source, :source_type, :disable_joins] if options[:through]
+      valid += options[:through] ? [:source, :source_type, :disable_joins] : [:limits_per_record]
       valid
     end
 

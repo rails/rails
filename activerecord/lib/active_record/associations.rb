@@ -1427,23 +1427,18 @@ module ActiveRecord
         #     has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post",
         #       limits_per_record: true
         #
-        #   A <tt>has_many :through</tt> association takes the option too, where the <tt>limit</tt> picks each
-        #   record's own associated records from across the whole chain, and so does a link of that chain,
-        #   which picks the records in between and lets the chain reach no further than them, and its source
-        #   association, which picks the records it reads for each record in between.
+        #   The option is for an association that reads its records directly, so a <tt>:through</tt>
+        #   association doesn't take it. One that reads through an association with the option, as a link of
+        #   its chain or as its source, reaches no further than the records the <tt>limit</tt> picks.
         #
         #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
         #   subquery on PostgreSQL and MySQL 8.0.14+, and by numbering each record's own associated records
         #   with a window function elsewhere.
         #
-        #   The <tt>limit</tt> goes on covering the query as a whole, and the log says so once, where the link
-        #   or the source it belongs to leaves itself out of the option, or where that association is further
-        #   in than the records the chain reaches: a link read through another link rather than by the owner,
-        #   or the source of a source.
-        #   Without a +LATERAL+ subquery a scope can put the numbering out of reach as well: one that calls
+        #   Without a +LATERAL+ subquery a scope can put the numbering out of reach: one that calls
         #   <tt>lock</tt> or <tt>distinct_on</tt>, one that is <tt>distinct</tt> and groups as well or orders
         #   by anything but a column it reads, or one whose <tt>select</tt> names an expression rather than
-        #   columns.
+        #   columns. The <tt>limit</tt> is then ignored as it is without the option, and the log says so once.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.

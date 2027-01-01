@@ -8,7 +8,7 @@ module ActiveRecord
       private
         # Each owner's rows numbered in the scope's order, for the query to
         # pick from: the limit and the offset are applied by what reads it.
-        def number_rows(scope, partitions, name, owners = nil)
+        def number_rows(scope, partitions, name)
           # Rows a scope rolls up are rolled up before they are numbered,
           # so what one of them stands for has to be one owner's.
           ast = scope.unscope(:limit, :offset).group_rows_by(partitions).arel.ast
@@ -18,9 +18,6 @@ module ActiveRecord
           window.orders = ast.orders
           ast.cores.first.projections << window.row_number(name)
 
-          # A key the owner is matched by is on a link of the chain, which the
-          # join around this reads under the one name the subquery has.
-          owners&.each_with_index { |owner, index| ast.cores.first.projections << partitions[index].as(owner.name) }
           ast
         end
 

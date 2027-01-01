@@ -1635,16 +1635,14 @@
     With the option both run the scope once per owner with a `LATERAL`
     subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+), and
     elsewhere number each owner's rows with a window function and keep the
-    ones the `limit` picks. A `has_many :through` association takes the
-    option too, where the scope runs across the whole chain, correlated to
-    the owner, and so does a `has_one`, where an `order` of its own picks the
-    record it reads, as a `limit` of one or an `offset` does. A chain reaches
-    no further than the records the link the owner is read by picks for it,
-    be that the one record a `has_one` reads or the ones its own `limit`
-    keeps, and its source association picks the records it reads for each
-    record in between. Where the scope has none of these, or the `limit`
-    belongs to a link or a source further in than those, it goes on being
-    ignored, and the log says so once.
+    ones the `limit` picks. A `has_one` takes the option too, where an `order`
+    of its own picks the record it reads, as a `limit` of one or an `offset`
+    does.
+
+    The option is for an association that reads its records directly, so a
+    `:through` association doesn't take it. One that reads through an
+    association with the option, as a link of its chain or as its source,
+    reaches no further than the records that one picks.
 
     *Ryuta Kamizono*
 

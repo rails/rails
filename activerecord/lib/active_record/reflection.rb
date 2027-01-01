@@ -529,13 +529,11 @@ module ActiveRecord
 
       # Whether the scope picks the records this reads for each owner of its
       # own, which a chain reading through it reaches no further than.
-      def limits_own_records?(klass = nil, owner: nil)
+      def limits_own_records?(owner: nil)
         return false unless limits_per_record?
         # One that takes the owner reads a different limit for each of them.
         return false unless scope && (scope.arity == 0 || owner)
 
-        # Read after the guards: a polymorphic one has no class to read here.
-        klass ||= self.klass
         scope_for(klass.unscoped, owner).has_limit_or_offset?
       end
 
@@ -543,9 +541,6 @@ module ActiveRecord
       # record in between, which a chain reading through them reads them of.
       def source_limits_own_records?
         return false unless through_reflection?
-        # A limit of its own picks the records of the chain for each owner, and
-        # one query cannot pick for them and for the records in between as well.
-        return false if limits_own_records?
         # A source that reads through links of its own ends with the same source,
         # and the chain goes through the same records in between.
         return source_reflection.source_limits_own_records? if source_reflection.through_reflection?
