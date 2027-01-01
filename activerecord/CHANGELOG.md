@@ -1,3 +1,24 @@
+*   Fix the counter cache not being decremented when a `has_one` record with
+    `dependent: :destroy` is replaced or removed.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :destroy
+    end
+
+    class Profile < ActiveRecord::Base
+      belongs_to :user, counter_cache: true
+    end
+
+    user.create_profile!
+    user.profile = Profile.new
+    user.profiles_count
+    # Before: 2
+    # After:  1
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `joins` of an association whose scope ends in a SQL join and has a
     condition on a joined table.
 

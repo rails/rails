@@ -253,6 +253,15 @@ module ActiveRecord
       end
     end
 
+    def _destroy_replaced # :nodoc:
+      # Callbacks see `destroyed_by_association`, but the record's owner isn't
+      # destroyed with it, so the owner's counter still has to be updated.
+      @_destroying_replaced = true
+      destroy
+    ensure
+      @_destroying_replaced = false
+    end
+
     private
       def _create_record(attribute_names = self.attribute_names)
         id = super
@@ -271,7 +280,7 @@ module ActiveRecord
           counter_cached_association_names.each do |association_name|
             association = association(association_name)
 
-            unless destroyed_by_association && destroyed_by_association.foreign_key == association.reflection.foreign_key
+            if @_destroying_replaced || destroyed_by_association&.foreign_key != association.reflection.foreign_key
               association.decrement_counters
             end
           end
