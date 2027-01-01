@@ -117,7 +117,7 @@ module ActiveRecord
         developers.order("projects.name"),
         developers.order(:id).limit(2),
         with_projects,
-        with_projects.order("projects.name").limit(2),
+        with_projects.order("projects.name", :id).limit(2),
       ].each do |relation|
         assert_equal relation.spawn.load.cache_key, relation.cache_key
       end
