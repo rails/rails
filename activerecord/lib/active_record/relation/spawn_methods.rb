@@ -84,7 +84,7 @@ module ActiveRecord
 
     private
       def relation_with(values)
-        result = spawn
+        result = clone
         result.instance_variable_set(:@values, values)
         result
       end
