@@ -1,3 +1,10 @@
+*   Abort `rails new` and `bin/rails app:template` when `bundle install` fails.
+
+    Previously the failure was ignored and the generator went on to run commands
+    that need the missing gems, hiding the original error behind confusing ones.
+
+    *Chris Hasiński*
+
 *   Keep Bootsnap's cache in a volume in dev containers.
 
     `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at
