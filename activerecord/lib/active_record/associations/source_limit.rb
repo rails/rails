@@ -78,6 +78,11 @@ module ActiveRecord
             # Keep the scope's joins from hiding the outer table.
             query = inner.arel(aliases_without([foreign_table.name]))
           else
+            # Conditions on the tables outside hold for all the records of a
+            # record in between or for none, and the query around applies them.
+            # Not every database reads those tables from inside a derived table.
+            inner.where_clause -= inner.where_clause.only_on_others(table) unless inner.joins_tables?
+
             # The numbers stand in for the `LIMIT`, which the rows of every
             # record in between are read under rather than the one row's.
             partitions = reflection.association_route_for_join(next_reflection.klass).each_match.map { |_origin_column, destination_column| table[destination_column] }

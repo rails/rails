@@ -2765,6 +2765,7 @@ class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
       has_many :"good_tags_of_#{link}", -> { where("comments.body": "Good") }, through: link, source: :tags
       has_many :"popular_taggings_of_#{link}", -> { where("posts.title": "Popular") }, through: link, source: :taggings
     end
+    has_many :popular_last_taggings, -> { where("posts.title": "Popular") }, through: :comments, source: :last_taggings
     has_many :good_taggings_of_last_posts_comments, through: :last_posts, source: :good_taggings
     has_many :popular_taggings_of_last_posts, -> { where("posts.title": "Popular") }, through: :last_posts, source: :taggings
     has_many :popular_taggings_of_last_post, -> { where("posts.title": "Popular") }, through: :last_post, source: :taggings
@@ -2867,6 +2868,10 @@ class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
     def test_conditions_on_a_link_apply_along_with_a_limit_on_the_source
       assert_reads(:good_last_taggings, Post.where(author_id: @authors).order(:id)) do |post|
         good_comments(Comment.where(post_id: post.id)).filter_map { |comment| taggings(comment).last }.sort
+      end
+      assert_reads(:popular_last_taggings) do |author|
+        comments(author) { |posts| posts.select { |post| post.title == "Popular" } }
+          .filter_map { |comment| taggings(comment).last }.sort
       end
     end
 

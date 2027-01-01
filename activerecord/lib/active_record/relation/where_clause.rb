@@ -130,6 +130,12 @@ module ActiveRecord
         WhereClause.new(conjuncts(predicates).select { |node| predicate_references_only?(node, table) })
       end
 
+      # The conditions that read other tables and nothing of this one. Left out if
+      # in doubt, as for `references_only?`.
+      def only_on_others(table)
+        WhereClause.new(predicates.select { |node| predicate_references_only_others?(node, table) })
+      end
+
       # A subquery is not looked into, so it counts as one that may.
       def may_reference_tables?(names)
         predicates.any? do |node|
@@ -191,6 +197,12 @@ module ActiveRecord
           node.eql?("") || operands(node).all? do |operand|
             operand.is_a?(Arel::Attributes::Attribute) ? operand.relation == table : plain_value?(operand)
           end
+        end
+
+        def predicate_references_only_others?(node, table)
+          attributes, others = operands(node).partition { |operand| operand.is_a?(Arel::Attributes::Attribute) }
+          attributes.any? && attributes.none? { |attribute| attribute.relation == table } &&
+            others.all? { |operand| plain_value?(operand) }
         end
 
         def predicate_references_other_table?(node, table, outer_tables)
