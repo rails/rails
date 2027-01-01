@@ -1,3 +1,60 @@
+*   Return a record from a `disable_joins` association as often as a join does.
+
+    A record that more than one record in between points to was returned once,
+    while the same association with joins, or preloaded, returns it each time.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :memberships
+      has_many :clubs, through: :memberships, disable_joins: true
+    end
+
+    # The user has two memberships of club "a", and one of club "b".
+    user.clubs.count
+    # Before: 2
+    # After:  3
+    ```
+
+    Use `distinct` to return each record once.
+
+    *Ryuta Kamizono*
+
+*   Fix `offset`, `select`, `pluck`, and `ids` on a `disable_joins` association
+    that goes through an ordered one.
+
+    The records are sorted in Ruby by the order of the earlier association,
+    which these ignored, or failed without the column to sort by.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    # In the order of the posts, the comments are 2, 3, 1.
+    author.comments.ids
+    # Before: [1, 2, 3]
+    # After:  [2, 3, 1]
+    ```
+
+    *Ryuta Kamizono*
+
+*   Apply the `limit` and `offset` of a `disable_joins` association's scope when
+    it goes through an ordered association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :latest_comments, -> { limit(2) }, through: :posts, source: :comments, disable_joins: true
+    end
+
+    author.latest_comments.to_a
+    # Before: all the comments of the author's posts
+    # After:  the first two, in the order of the posts
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `collection_ids` of a new record staying empty after it is saved.
 
     An empty list read before the save was remembered, so records inserted

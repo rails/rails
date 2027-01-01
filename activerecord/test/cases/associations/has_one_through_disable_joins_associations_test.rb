@@ -45,6 +45,12 @@ class HasOneThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_predicate organization, :strict_loading?
   end
 
+  def test_disable_joins_through_reads_one_record_whatever_the_limit_of_the_scope
+    assert_not_nil @member.club
+    assert_equal @member.club, @member.limited_club
+    assert_equal @member.club, @member.limited_club_without_joins
+  end
+
   def test_nil_on_disable_joins_through
     member = members(:blarpy_winkup)
     assert_nil assert_queries_count(1) { member.organization }
