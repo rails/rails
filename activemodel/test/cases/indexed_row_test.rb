@@ -321,6 +321,7 @@ class RemapperTest < ActiveModel::TestCase
     remapped_row = remapper.build(row)
 
     assert_instance_of ActiveModel::IndexedRow::ExtendedIndexes, remapped_row.indexes
+    assert_equal [["id", 0], ["name", 2], ["extra", 3]], remapped_row.indexes.each_pair.to_a
     assert_equal "x", remapped_row.row[3]
     assert_equal({ "id" => 1, "extra" => "x" }, remapped_row.to_h)
     assert_equal 2, column_map.size

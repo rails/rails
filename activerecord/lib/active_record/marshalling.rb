@@ -19,8 +19,16 @@ module ActiveRecord
     end
 
     module Methods
+      def _attributes_for_dump # :nodoc:
+        if method(:attributes_for_database).owner == AttributeMethods::BeforeTypeCast
+          @attributes.initialized_values_for_database
+        else
+          attributes_for_database.reject { |name, value| value.nil? && !@attributes[name].initialized? }
+        end
+      end
+
       def _marshal_dump_7_1
-        payload = [attributes_for_database, new_record?]
+        payload = [_attributes_for_dump, new_record?]
 
         cached_associations = self.class.reflect_on_all_associations.select do |reflection|
           if association_cached?(reflection.name)
