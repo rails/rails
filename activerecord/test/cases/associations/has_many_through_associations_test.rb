@@ -1159,6 +1159,141 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [other_reader], post.readers.reload
   end
 
+  class LimitedThroughPerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    with_options class_name: "::Reference", foreign_key: :person_id do
+      has_many :references
+      has_many :first_references, -> { order(:id).limit(2) }, limits_per_record: true
+      has_many :second_references, -> { order(:id).offset(1).limit(1) }, limits_per_record: true
+      has_one :last_reference, -> { order(id: :desc) }, limits_per_record: true
+    end
+
+    with_options source: :job do
+      has_many :first_jobs, through: :first_references
+      has_many :first_jobs_destroy, through: :first_references, dependent: :destroy
+      has_many :first_jobs_nullify, through: :first_references, dependent: :nullify
+      has_many :second_jobs, through: :second_references
+      has_many :last_jobs, through: :last_reference
+    end
+  end
+
+  def create_limited_through_person
+    person = LimitedThroughPerson.create!(first_name: "person")
+    person.references.create!([{ job: jobs(:unicyclist) }, { job: jobs(:magician) }, { job: jobs(:unicyclist) }])
+    person
+  end
+
+  def test_delete_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.delete(jobs(:unicyclist))
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify = [jobs(:magician)]
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_through_an_offset_deletes_the_through_record_it_picks
+    person = create_limited_through_person
+
+    person.second_jobs.delete(jobs(:unicyclist))
+    assert_equal 3, person.references.count
+
+    person.second_jobs.delete(jobs(:magician))
+    assert_equal [jobs(:unicyclist).id] * 2, person.references.pluck(:job_id)
+  end
+
+  def test_delete_through_a_has_one_deletes_the_through_record_its_order_picks
+    person = create_limited_through_person
+
+    person.last_jobs.delete(jobs(:magician))
+    assert_equal 3, person.references.count
+
+    person.last_jobs.delete(jobs(:unicyclist))
+    assert_equal [jobs(:unicyclist).id, jobs(:magician).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  class LimitedThroughOrder < Cpk::Order
+    has_many :first_books, -> { order(:id).limit(2) }, class_name: "Cpk::Book", foreign_key: [:shop_id, :order_id],
+      limits_per_record: true
+    has_many :first_authors, through: :first_books, source: :author
+  end
+
+  def test_delete_through_a_limit_on_a_composite_primary_key
+    order = LimitedThroughOrder.create!(id: [1, 2_000])
+    author, other_author = Cpk::Author.create!(name: "a"), Cpk::Author.create!(name: "b")
+    order.books.create!(id: [author.id, 2_001])
+    order.books.create!(id: [other_author.id, 2_002])
+    order.books.create!(id: [author.id, 2_003])
+
+    order.first_authors.delete(author)
+
+    assert_equal [2_002, 2_003], order.books.reload.map(&:id_value).sort
+  end
+
   def test_associate_with_create_and_no_options
     peeps = posts(:thinking).people.count
     posts(:thinking).people.create(first_name: "foo")

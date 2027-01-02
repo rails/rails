@@ -268,7 +268,7 @@ module ActiveRecord
           inner = select_keys(inner, keys, table).limit(1)
           # Keep the scope's joins from hiding the outer table.
           arel = inner.arel(aliases_without([outer.name]))
-          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(arel.ast)))
+          scope.where!(query_constraint(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(arel.ast))))
         end
 
         # The records the chain's last link reads for the owner, read by a
