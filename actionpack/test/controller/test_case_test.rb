@@ -754,6 +754,16 @@ class TestCaseTest < ActionController::TestCase
     assert_nil @request.env["HTTP_ACCEPT"]
   end
 
+  def test_content_type_reset_between_requests
+    post :test_headers, params: { foo: "bar" }
+    env = ::JSON.parse(@response.body)
+    assert_equal "application/x-www-form-urlencoded", env["CONTENT_TYPE"]
+
+    get :test_headers
+    env = ::JSON.parse(@response.body)
+    assert_nil env["CONTENT_TYPE"]
+  end
+
   def test_xhr_with_params
     get :test_params, params: { id: 1 }, xhr: true
 
