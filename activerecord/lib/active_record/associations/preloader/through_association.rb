@@ -125,7 +125,8 @@ module ActiveRecord
                 true
               else
                 own_scope_reads_only_source? &&
-                  (reflection.source_limits_own_records? || !reflection_scope.has_limit_or_offset? && source_aliased?)
+                  (reflection.source_limits_own_records? || !reflection_scope.has_limit_or_offset? && source_aliased?) ||
+                  !!through_conditions
               end
           end
 
@@ -173,8 +174,22 @@ module ActiveRecord
           def source_aliased?
             query = through_query
             return false unless query.joins_tables?
+            return true if eager_loads_source_table?(query)
 
             query.eager_load!(joinable_source).eager_loaded_table(joinable_source.name).name != klass.table_name
+          end
+
+          # Another association that the scope of the records in between eager loads
+          # is joined after the source, which then takes the name of its table.
+          def eager_loads_source_table?(query)
+            return false if query.references_values.empty?
+
+            associations = query.eager_load_values | query.includes_values
+            names = associations.flat_map { |value| value.is_a?(Hash) ? value.keys : value }
+            return false if names.empty? || names.include?(joinable_source.name)
+
+            joins = query.construct_join_dependency(associations, Arel::Nodes::OuterJoin)
+            AliasTracker.joined_names(query.spawn.joins!(joins).arel.join_sources).include?(klass.table_name)
           end
 
           # A polymorphic source can't be joined, but the one that `source_type` fixes
@@ -186,10 +201,33 @@ module ActiveRecord
           # Whether our own conditions are on the records in between, and the source
           # has a scope of its own, which its own query applies.
           def source_scope_applies_separately?
-            return false unless source_reflection.scope && reflection.scope
+            return false unless reflection.scope
 
             !own_scope.joins_tables? && own_scope.effective_order_values.empty? &&
               !own_scope.where_clause.may_reference_tables?([klass.table_name]) && source_aliased?
+          end
+
+          # The conditions of our own scope on the records in between, if it has joins
+          # and its others can be applied by the query of the source, which has them.
+          def through_conditions
+            return @through_conditions if defined?(@through_conditions)
+
+            @through_conditions = (split_own_conditions if splits_own_scope?)
+          end
+
+          def splits_own_scope?
+            reflection.scope && !reflection.limits_per_record? &&
+              own_scope.joins_tables? && source_aliased?
+          end
+
+          def split_own_conditions
+            through_name = through_reflection.klass.table_name
+            orders = Relation::WhereClause.new(reflection_scope.effective_order_values)
+            source_names = [klass.table_name, *AliasTracker.joined_names(own_scope.arel.join_sources)]
+            return if !source_names.include?(through_name) && orders.may_reference_tables?([through_name])
+
+            source_clause = self.class.reflection_scope_for(source_reflection, klass).where_clause
+            (reflection_scope.where_clause - source_clause).split_by_tables([through_name], source_names - [through_name])&.first
           end
 
           def own_scope
@@ -240,7 +278,7 @@ module ActiveRecord
           end
 
           def source_preloaders
-            @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: scope, associate_by_default: false).loaders.tap do |loaders|
+            @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: source_scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
 
               if @owner_chain || filters_picked_records? || limits_per_owner? && !limits_by_middle_records?
@@ -255,6 +293,12 @@ module ActiveRecord
                 loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
               end
             end
+          end
+
+          def source_scope
+            return scope if through_scope_filters_source? || !through_conditions
+
+            scope.except(:limit, :offset).tap { |source_scope| source_scope.where_clause -= through_conditions }
           end
 
           # Whether the source query named the owner of each row it read.
@@ -298,7 +342,7 @@ module ActiveRecord
 
           def through_preloaders
             @through_preloaders ||= ActiveRecord::Associations::Preloader.new(records: owners, associations: through_reflection.name, scope: through_scope, associate_by_default: false).loaders.tap do |loaders|
-              loaders.each(&:ignore_loaded_target!) if through_scope_filters_source?
+              loaders.each(&:ignore_loaded_target!) if through_scope_filters_source? || through_conditions
               # A limit of the records in between picks them for the chain as a
               # whole, which falls back, so this query does not apply it either.
               unless limits_records_in_between?
@@ -456,6 +500,8 @@ module ActiveRecord
               end
 
               read_aliased_source(scope)
+            elsif through_conditions
+              scope.where_clause += through_conditions
             end
 
             cascade_strict_loading(scope)
