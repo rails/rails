@@ -209,7 +209,10 @@ module ActiveRecord
               # Only the predicates in `others` carry the scope's joins along, so a
               # scope that contributes none joins nothing twice to begin with.
               reusable = reusable_table(scope, others, klass, chain[index - 1]) if index > 0 && !others.empty?
-              aliases[reusable.name] = 0 if reusable
+              if reusable
+                aliases[reusable.name] = 0
+                join_first(scope, klass, chain[index - 1].first.source_reflection)
+              end
 
               tables = {}
               arel = scope.arel(aliases, tables)
@@ -359,6 +362,16 @@ module ActiveRecord
             end
 
             next_table
+          end
+
+          # The first association to join a table takes its name, which the join to
+          # reuse needs. Joins given as is stay in front of the associations, and an
+          # outer join where it is, as it would turn into an inner one.
+          def join_first(scope, klass, reflection)
+            return unless scope.joins_values.any? { |value| joins_association?(value, klass, reflection) }
+
+            position = scope.joins_values.index { |value| value.is_a?(Symbol) || value.is_a?(Hash) }
+            scope.joins_values = scope.joins_values.dup.insert(position, reflection.name)
           end
 
           # Whether the conditions read the join by the alias that it takes if its

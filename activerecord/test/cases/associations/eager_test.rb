@@ -306,6 +306,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :named_categorizations, -> { joins(:category).where("categories.name": ["General", "Technology"]) },
       class_name: "Categorization", foreign_key: :post_id
     has_many :general_authors, -> { where(categorizations: { category_id: 1 }) }, through: :categorizations, source: :author
+    has_many :qualified_categorizations, -> { where(categorizations: { special: true }) },
+      class_name: "Categorization", foreign_key: :post_id
     has_many :authored_categorizations, -> { where(author_id: Author.select(:id)) },
       class_name: "Categorization", foreign_key: :post_id
   end
@@ -725,6 +727,64 @@ class EagerAssociationTest < ActiveRecord::TestCase
       assert_equal expected.map(&:id), author_class.where(id: author.id).joins(association).pluck("categorizations.id").sort, association
       assert_equal expected, author_class.find(author.id).public_send(association).uniq.sort_by(&:id), association
     end
+  end
+
+  def test_joining_through_a_scope_that_joins_the_table_of_the_source_by_another_association_too
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      with_options class_name: "EagerAssociationTest::ScopeJoinsPost", foreign_key: :author_id do
+        has_many :source_last_posts, -> { joins(:named_categorizations, :categorizations).where("categorizations.category_id": 4) }
+        has_many :source_first_posts, -> { joins(:categorizations, :named_categorizations).where("categorizations.category_id": 4) }
+        has_many :qualified_posts, -> { joins(:qualified_categorizations, :categorizations).where("categorizations.category_id": 4) }
+      end
+
+      with_options source: :categorizations do
+        has_many :source_last_categorizations, through: :source_last_posts
+        has_many :source_first_categorizations, through: :source_first_posts
+        has_many :qualified_post_categorizations, through: :qualified_posts
+      end
+    end
+
+    author = author_class.find(authors(:david).id)
+    named = Post.create!(author_id: author.id, title: "Post", body: "Post")
+    unnamed = Post.create!(author_id: author.id, title: "Post", body: "Post")
+    Categorization.create!(post: named, category_id: 1)
+    categorization = Categorization.create!(post: named, category_id: 4, special: true)
+    Categorization.create!(post: unnamed, category_id: 4)
+
+    assert_equal [categorization], author.source_last_categorizations.distinct
+    assert_equal [categorization], author.source_first_categorizations.distinct
+    assert_equal [categorization], author.qualified_post_categorizations.distinct
+
+    assert_equal [categorization], author_class.eager_load(:source_last_categorizations).find(author.id).source_last_categorizations
+    assert_equal [categorization], author_class.eager_load(:source_first_categorizations).find(author.id).source_first_categorizations
+    assert_equal [categorization], author_class.eager_load(:qualified_post_categorizations).find(author.id).qualified_post_categorizations
+
+    david = author_class.where(id: author.id).distinct
+    assert_equal [categorization.id], david.joins(:source_last_categorizations).pluck("categorizations.id")
+    assert_equal [categorization.id], david.joins(:source_first_categorizations).pluck("categorizations.id")
+    assert_equal [categorization.id], david.joins(:qualified_post_categorizations).pluck("categorizations.id")
+
+    assert_equal [categorization.id], david.left_joins(:source_last_categorizations).pluck("categorizations.id")
+    assert_equal [categorization.id], david.left_joins(:source_first_categorizations).pluck("categorizations.id")
+    assert_equal [categorization.id], david.left_joins(:qualified_post_categorizations).pluck("categorizations.id")
+  end
+
+  def test_joining_through_a_scope_with_an_outer_join_of_the_source_keeps_the_records_in_between
+    author = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :uncategorized_posts, -> { joins(:comments).where.missing(:categorizations) },
+        class_name: "EagerAssociationTest::ScopeJoinsPost", foreign_key: :author_id
+      has_many :missing_categorizations, through: :uncategorized_posts, source: :categorizations
+    end.create!(name: "Author")
+    post = Post.create!(author_id: author.id, title: "Post", body: "Post")
+    Comment.create!(post: post, body: "Comment")
+
+    loaded = author.class.eager_load(:missing_categorizations, :uncategorized_posts).find(author.id)
+    assert_equal [post.id], loaded.uncategorized_posts.map(&:id)
+    assert_empty loaded.missing_categorizations
   end
 
   def test_eager_loading_with_scope_including_joins_keeps_owners_without_records
