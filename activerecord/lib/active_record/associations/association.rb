@@ -75,7 +75,10 @@ module ActiveRecord
       end
 
       def reset_negative_cache # :nodoc:
-        reset if loaded? && target.nil?
+        return unless loaded? && target.nil?
+
+        reset
+        reset_scope
       end
 
       # Reloads the \target and returns `self` on success.
