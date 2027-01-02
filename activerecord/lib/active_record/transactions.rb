@@ -638,7 +638,7 @@ module ActiveRecord
 
       # `replaced` has instance variables by symbol, and attributes by string. The `early_keys`
       # among them are put back before an `after_rollback` callback writes the record.
-      attr_reader :replaced, :early_keys, :frozen
+      attr_reader :replaced, :early_keys, :nullified, :frozen
       attr_accessor :enrolled, :rolledback_actions
 
       def initialize(record, transaction_state)
@@ -647,6 +647,7 @@ module ActiveRecord
         @frozen = record.frozen?
         @replaced = {}
         @early_keys = FLAGS.dup
+        @nullified = []
         @id_attributes = record.class.primary_key_definition.columns.index_with { |name| attributes[name] }
       end
 
@@ -684,8 +685,10 @@ module ActiveRecord
       end
 
       # An id assigned by the database or a callback, and the lock version, aren't unsaved changes.
+      # Neither is a key that removing the record from an association set to `nil`.
       def exact?(name)
-        @id_attributes.key?(name) || @early_keys.include?(name)
+        @id_attributes.key?(name) || @early_keys.include?(name) ||
+          (@nullified.include?(name) && attributes[name].value.nil?)
       end
 
       def saving(first:)
@@ -714,9 +717,15 @@ module ActiveRecord
         replace(name, attribute)
       end
 
+      def replace_nullified_attribute(name)
+        @nullified |= [name]
+        replace_attribute(attributes[name])
+      end
+
       def merge(write)
         @replaced = write.replaced.merge(@replaced)
         @early_keys |= write.early_keys
+        @nullified |= write.nullified
         @enrolled ||= write.enrolled
       end
 
