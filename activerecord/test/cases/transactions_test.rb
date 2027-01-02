@@ -1619,6 +1619,38 @@ class TransactionTest < ActiveRecord::TestCase
     Cpk::Book.delete_all
   end
 
+  def test_update_columns_of_a_column_that_was_not_loaded_is_unsaved_after_rollback
+    id = Topic.create!(title: "original").id
+    topic = Topic.select(:id, :title).find(id)
+
+    Topic.transaction do
+      topic.update!(title: "attempt")
+      topic.update_columns(author_name: "David")
+      raise ActiveRecord::Rollback
+    end
+
+    assert_includes topic.changed, "author_name"
+    topic.save!
+    assert_equal "David", Topic.find(id).author_name
+  end
+
+  def test_update_columns_of_an_ignored_column_that_was_selected_is_unsaved_after_rollback
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = nil
+      self.ignored_columns = ["author_name"]
+    end
+    topic = klass.select("topics.*").find(topics(:fifth).id)
+
+    klass.transaction do
+      topic.update!(title: "attempt")
+      topic.update_columns(author_name: "David")
+      raise ActiveRecord::Rollback
+    end
+
+    assert_includes topic.changed, "author_name"
+  end
+
   def test_restore_record_after_update_columns_with_unknown_attribute
     topic = topics(:fifth)
     title = topic.title
@@ -1655,40 +1687,43 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not_predicate topic, :frozen?
   end
 
-  def test_reloaded_change_of_another_instance_is_unsaved_after_rollback
+  def test_reloaded_change_of_others_is_not_overwritten_after_rollback
     topic = Topic.create!(title: "original")
-    id = topic.id
+    Topic.where(id: topic.id).update_all(replies_count: 5)
 
     Topic.transaction do
-      topic.update!(author_name: "attempt")
-      Topic.find(id).update!(title: "other")
+      topic.update!(title: "attempt")
       topic.reload
       raise ActiveRecord::Rollback
     end
 
-    assert_equal ["original", "other"], topic.title_change_to_be_saved
+    assert_equal ["original", "attempt"], topic.title_change_to_be_saved
+    assert_nil topic.replies_count_change_to_be_saved
+
+    Topic.where(id: topic.id).update_all(replies_count: 15)
     topic.save!
-    assert_equal "other", topic.reload.title
+    assert_equal 15, topic.reload.replies_count
   end
 
-  def test_reloaded_change_of_another_instance_is_unsaved_after_rollback_of_the_outer_transaction
+  def test_reloaded_change_of_others_is_not_overwritten_after_savepoint_rollback
     topic = Topic.create!(title: "original")
-    id = topic.id
+    Topic.where(id: topic.id).update_all(replies_count: 5)
 
     Topic.transaction do
-      topic.update!(author_name: "outer")
+      topic.update!(title: "outer")
       Topic.transaction(requires_new: true) do
-        topic.update!(author_name: "attempt")
+        topic.update!(title: "attempt")
+        topic.reload
         raise ActiveRecord::Rollback
       end
-      Topic.find(id).update!(title: "other")
-      topic.reload
-      assert_not_predicate topic, :changed?
-      raise ActiveRecord::Rollback
     end
 
-    assert_equal ["original", "other"], topic.title_change_to_be_saved
-    assert_equal [nil, "outer"], topic.author_name_change_to_be_saved
+    assert_equal ["outer", "attempt"], topic.title_change_to_be_saved
+    assert_nil topic.replies_count_change_to_be_saved
+
+    Topic.where(id: topic.id).update_all(replies_count: 15)
+    topic.save!
+    assert_equal 15, topic.reload.replies_count
   end
 
   def test_reload_in_transaction_does_not_read_the_attributes
@@ -1700,7 +1735,8 @@ class TransactionTest < ActiveRecord::TestCase
 
     # Is dumped as "---\na: 1\n", and isn't a hash.
     ["{a: 1}", "--- [1]"].each do |content|
-      topic = klass.find(raw.create!(content: content).id)
+      topic = klass.find(raw.create!.id)
+      raw.where(id: topic.id).update_all(content: content)
 
       klass.transaction do
         topic.update!(title: "saved")

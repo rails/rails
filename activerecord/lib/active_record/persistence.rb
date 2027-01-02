@@ -852,7 +852,7 @@ module ActiveRecord
 
       @association_cache = fresh_object.association_cache
       @association_cache.each_value { |association| association.owner = self }
-      log_reloaded_attributes(fresh_object.instance_variable_get(:@attributes))
+      log_reloaded_attributes
       @attributes = fresh_object.instance_variable_get(:@attributes)
       @new_record = false
       @previously_new_record = false

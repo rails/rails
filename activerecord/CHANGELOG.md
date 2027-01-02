@@ -1,3 +1,24 @@
+*   Don't overwrite what others committed after `reload` and a rollback.
+
+    If a record was saved and reloaded in a transaction that rolled back, every
+    column that `reload` found changed became an unsaved change, even if another
+    process had committed it. The next save then overwrote later changes.
+
+    ```ruby
+    post = Post.create!(title: "a") # likes: 0
+    # another process: likes + 5
+
+    Post.transaction do
+      post.update!(title: "b")
+      post.reload
+      raise ActiveRecord::Rollback
+    end
+
+    post.changes["likes"] # Before: [0, 5], after: nil
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `joins` of an association whose scope ends in a SQL join and has a
     condition on a joined table.
 
