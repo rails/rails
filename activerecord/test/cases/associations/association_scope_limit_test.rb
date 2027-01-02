@@ -3263,3 +3263,58 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
       end
     end
 end
+
+# A limited `:through` association loaded beside its link keeps its `limit` for
+# the owner rather than for each record in between.
+class AssociationScopeLimitBesideLinkTest < ActiveRecord::TestCase
+  fixtures :authors, :posts, :comments
+
+  class BesideLinkAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :posts, class_name: "AssociationScopeLimitBesideLinkTest::BesideLinkPost", foreign_key: :author_id
+    has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
+      limits_per_record: true
+
+    def self.name
+      "BesideLinkAuthor"
+    end
+  end
+
+  class BesideLinkPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, class_name: "AssociationScopeLimitBesideLinkTest::BesideLinkComment", foreign_key: :post_id
+
+    def self.name
+      "BesideLinkPost"
+    end
+  end
+
+  class BesideLinkComment < ActiveRecord::Base
+    self.table_name = "comments"
+    self.inheritance_column = nil
+
+    def self.name
+      "BesideLinkComment"
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+  if connection.supports_lateral_joins? || connection.supports_window_functions?
+    def test_eager_load_a_limited_through_association_beside_its_link
+      author = BesideLinkAuthor.create!(name: "a")
+      2.times do
+        post = BesideLinkPost.create!(author_id: author.id, title: "A post", body: "A body")
+        3.times { BesideLinkComment.create!(post_id: post.id, body: "A comment") }
+      end
+      expected = author.top_comments.ids.sort
+
+      [["posts", "top_comments"], ["top_comments", "posts"]].each do |names|
+        loaded = BesideLinkAuthor.where(id: author.id).eager_load(*names).sole
+        assert_equal expected, loaded.top_comments.ids.sort, names.inspect
+      end
+    end
+  end
+end
