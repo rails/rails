@@ -106,6 +106,21 @@ module ActiveRecord
         end
       end
 
+      def test_filtered_binds_encode_to_json
+        previous_filter_attributes = ActiveRecord::Base.filter_attributes
+        ActiveRecord::Base.filter_attributes = [:name]
+
+        event = assert_event_reported("active_record.sql", payload: { name: "Developer Load" }) do
+          Developer.where(name: "David").load
+        end
+
+        binds = event.dig(:payload, :binds)
+        assert_equal '[["name","[FILTERED]"]]', JSON.generate(binds)
+        assert_equal '[["name","[FILTERED]"]]', ActiveSupport::JSON.encode(binds)
+      ensure
+        ActiveRecord::Base.filter_attributes = previous_filter_attributes
+      end
+
       def test_binary_data_is_not_logged
         assert_event_reported("active_record.sql", payload: {
           binds: [["data", "<16 bytes of binary data>"]]

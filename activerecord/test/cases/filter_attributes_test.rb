@@ -38,6 +38,27 @@ class FilterAttributesTest < ActiveRecord::TestCase
     end
   end
 
+  test "filtered attribute_for_inspect forwards String methods" do
+    mask = Admin::User.first.attribute_for_inspect(:name)
+
+    assert_instance_of String, mask.try(:dup)
+    assert_instance_of String, mask.try!(:dup)
+    assert_instance_of String, mask.upcase
+    assert_respond_to mask, :upcase
+    assert_equal "[FILTERED]", mask.as_json
+    assert_equal '"[FILTERED]"', mask.to_json
+  end
+
+  test "filtered attribute_for_inspect keeps its YAML format" do
+    yaml = <<~YAML
+      --- !ruby/object:ActiveRecord::Core::InspectionMask
+      delegate_dc_obj: "[FILTERED]"
+    YAML
+
+    assert_equal yaml, YAML.dump(Admin::User.first.attribute_for_inspect(:name))
+    assert_equal "[FILTERED]", YAML.unsafe_load(yaml).as_json
+  end
+
   test "string filter_attributes perform partial match" do
     ActiveRecord::Base.filter_attributes = ["n"]
     Admin::Account.all.each do |account|
