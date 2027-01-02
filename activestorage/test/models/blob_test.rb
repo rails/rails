@@ -32,6 +32,18 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     assert_equal data, blob.download
   end
 
+  test "create_and_upload accepts an unlinked file" do
+    file = Tempfile.create
+    File.unlink(file.path)
+    file.write("Hello world!")
+
+    blob = ActiveStorage::Blob.create_and_upload!(io: file, filename: "hello.txt")
+
+    assert_equal "Hello world!", blob.download
+  ensure
+    file&.close
+  end
+
   test "create_and_upload sets byte size and checksum" do
     data = "Hello world!"
     blob = create_blob data: data
