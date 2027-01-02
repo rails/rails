@@ -718,6 +718,15 @@ class TagHelperTest < ActionView::TestCase
     assert_dom_equal "<p>limelight shines!</p>", tag.p("limelight") { " shines!" }
   end
 
+  def test_tag_builder_escapes_argument_and_block_separately
+    assert_dom_equal "<p>&lt;i&gt;<b>World</b></p>", tag.p("<i>") { tag.b("World") }
+    assert_dom_equal "<p><i>Hello</i><b>World</b></p>", tag.p("<i>Hello</i>", escape: false) { tag.b("World") }
+    assert_dom_equal "<p>1</p>", tag.p(1, escape: false) { nil }
+
+    unsafe_buffer = "World".html_safe.sub!("World", "<b>")
+    assert_dom_equal "<p>Hello &lt;b&gt;</p>", tag.p("Hello ") { unsafe_buffer }
+  end
+
   def test_content_tag_with_nested_html_attributes
     assert_dom_equal '<p hx-number="1" hx-string="hello" hx-string-with-quotes="double&quot;quote&quot;party&quot;" hx-data="{&quot;open&quot;:false}"></p>',
       content_tag("p", "", hx: { number: 1, string: "hello", string_with_quotes: 'double"quote"party"', data: { open: false } })
