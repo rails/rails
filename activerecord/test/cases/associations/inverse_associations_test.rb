@@ -870,6 +870,57 @@ class InverseBelongsToTests < ActiveRecord::TestCase
     end
   end
 
+  def test_reading_the_parent_of_a_duplicate_does_not_save_the_duplicate_with_the_parent
+    with_has_many_inversing(Interest) do
+      duplicate = interests(:trainspotting).dup
+      human = duplicate.human
+
+      assert_no_difference("Interest.count") { human.save! }
+      assert_predicate duplicate, :new_record?
+      assert_not_includes human.interests, duplicate
+    end
+  end
+
+  def test_preloading_the_parent_does_not_add_an_unsaved_record_to_the_inverse_collection
+    with_has_many_inversing(Interest) do
+      duplicate = interests(:trainspotting).dup
+      ActiveRecord::Associations::Preloader.new(records: [duplicate], associations: :human).call
+
+      assert_predicate duplicate.association(:human), :loaded?
+      assert_not_includes duplicate.human.interests, duplicate
+    end
+  end
+
+  def test_loading_the_parent_through_a_scope_does_not_attach_a_new_record
+    with_has_many_inversing(Interest) do
+      interest = Interest.new(human_id: interests(:trainspotting).human_id)
+      human = Human.where(id: interest.human_id).scoping { interest.human }
+
+      assert_not_includes human.interests, interest
+    end
+  end
+
+  def test_preloading_an_available_parent_does_not_attach_a_new_record
+    with_has_many_inversing(Interest) do
+      human = interests(:trainspotting).human
+      interest = Interest.new(human_id: human.id)
+      ActiveRecord::Associations::Preloader.new(records: [interest], associations: :human, available_records: [human]).call
+
+      assert_same human, interest.human
+      assert_not_includes human.interests, interest
+    end
+  end
+
+  def test_assigning_the_parent_of_an_unsaved_record_still_sets_the_inverse_collection
+    with_has_many_inversing(Interest) do
+      human = interests(:trainspotting).human
+      interest = Interest.new(human: human)
+
+      assert_includes human.interests, interest
+      assert_difference("Interest.count") { human.save! }
+    end
+  end
+
   def test_with_has_many_inversing_does_not_add_duplicate_associated_objects
     with_has_many_inversing(Interest) do
       human = Human.new
