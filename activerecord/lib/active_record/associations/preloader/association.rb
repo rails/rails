@@ -552,7 +552,7 @@ module ActiveRecord
           def correlate(relation, owners_table = nil)
             # The chain takes an alias for a table that it reads twice, as it does for
             # loading the association, or that the scope joins in its own SQL.
-            tracker = relation.alias_tracker(written_joins(relation))
+            tracker = relation.alias_tracker(relation.written_joins)
             tables = chain.each_with_index.map do |link, index|
               next link.klass.arel_table if index.zero?
 
@@ -618,16 +618,6 @@ module ActiveRecord
               ids = @picked_link_records.map { |record| keys.map { |key| record.read_attr(key) } }.uniq
               keys, ids = keys.first, ids.flatten(1) if keys.one?
               link.build_scope(table).where(keys => ids)
-            end
-
-            # Joins given as SQL or Arel nodes, which keep the names written there.
-            def written_joins(relation)
-              relation.joins_values.filter_map do |join|
-                case join
-                when String then Arel::Nodes::StringJoin.new(Arel.sql(join.strip))
-                when Arel::Nodes::Join then join
-                end
-              end
             end
 
             # Only conditions on other tables need the joins. They are left out

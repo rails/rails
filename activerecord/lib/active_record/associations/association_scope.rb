@@ -201,10 +201,13 @@ module ActiveRecord
           item.where_clause.references_other_tables?(item.table, chain.map(&:aliased_table))
         end
 
-        # Joins by the names of the associations, which the conditions use too.
+        # Joins by the names of the associations, which the conditions use too, unless
+        # a written join has the name. `includes` would load by a join for the names
+        # given to `references`, which no join takes.
         def merge_joins(scope, item)
           scope.merge! item.only(:joins, :left_outer_joins)
-          scope.references_values |= item.references_values - [item.model.table_name]
+          taken_names = item.alias_tracker(item.written_joins).aliases
+          scope.references_values |= item.references_values.grep(Arel::Nodes::SqlLiteral).reject { |name| taken_names[name] > 0 }
 
           associations = item.eager_load_values | item.includes_values
           scope.joins!(item.construct_join_dependency(associations, Arel::Nodes::OuterJoin)) unless associations.empty?
