@@ -166,6 +166,8 @@ Parameters to the path helpers, such as `:id` above, are passed to the generated
 
 Each of these `_path` helpers also have a corresponding `_url` helper (such as `photos_url`) which returns the same path prefixed with the current host, port, and path prefix.
 
+In controllers and views, path and URL helpers can fill in missing parameters from the current request's path. For example, when handling `GET /photos/10`, calling `edit_photo_path` without an argument returns `/photos/10/edit`. Pass the ID explicitly when linking to a different photo or when there's no current request.
+
 TIP: The prefix used before "_path" and "_url" is the route name and can be identified by looking at the "prefix" column of the `bin/rails routes` command output. To learn more see [Listing Existing Routes](#listing-existing-routes) below.
 
 ### Defining Multiple Resources at the Same Time
