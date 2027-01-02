@@ -192,6 +192,25 @@ module ApplicationTests
       assert_equal 200, last_response.status
     end
 
+    test "rails/health includes the revision when config.healthcheck_revision is enabled" do
+      add_to_config <<-RUBY
+        config.revision = "abc123"
+        config.healthcheck_revision = true
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "up" => "rails/health#show", as: :rails_health_check
+        end
+      RUBY
+
+      app("production")
+
+      get("/up", {}, "HTTPS" => "on")
+      assert_equal 200, last_response.status
+      assert_equal "abc123", last_response.headers["X-Revision"]
+    end
+
     test "simple controller" do
       simple_controller
 

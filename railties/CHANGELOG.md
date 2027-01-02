@@ -1,3 +1,17 @@
+*   Add `config.healthcheck_revision` to expose the application's revision on the health check endpoint.
+
+    When enabled, `Rails::HealthController` responses include `Rails.app.revision`
+    in the `X-Revision` header, so you can tell which version is running:
+
+    ```ruby
+    # config/environments/production.rb
+    config.healthcheck_revision = true
+    ```
+
+    It is disabled by default, as the health check is usually publicly accessible.
+
+    *Rob Zolkos*
+
 *   Keep Bootsnap's cache in a volume in dev containers.
 
     `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at
