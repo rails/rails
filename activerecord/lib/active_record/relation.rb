@@ -1509,6 +1509,16 @@ module ActiveRecord
         limits_per_record: !skip_limits_per_record_value)
     end
 
+    # Joins given as SQL or Arel nodes, which keep the names written there.
+    def written_joins # :nodoc:
+      joins_values.filter_map do |join|
+        case join
+        when String then Arel::Nodes::StringJoin.new(Arel.sql(join.strip))
+        when Arel::Nodes::Join then join
+        end
+      end
+    end
+
     class StrictLoadingScope # :nodoc:
       def self.empty_scope?
         true
