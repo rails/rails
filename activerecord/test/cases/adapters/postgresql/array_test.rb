@@ -417,6 +417,16 @@ class PostgresqlArrayTest < ActiveRecord::PostgreSQLTestCase
     assert_equal record, PgArray.where(tags: tags).take
   end
 
+  def test_in_order_of_several_columns_with_array
+    first = PgArray.create!(ratings: [10, 20], parent_id: 1)
+    second = PgArray.create!(ratings: [30], parent_id: 2)
+    empty = PgArray.create!(ratings: [], parent_id: 1)
+    PgArray.create!(ratings: [30], parent_id: 1)
+
+    assert_equal [second, empty, first], PgArray.in_order_of([:ratings, :parent_id], [[[30], 2], [[], 1], [[10, 20], 1]]).to_a
+    assert_equal [second, first], PgArray.in_order_of([:parent_id, :ratings], [[[2, [30]], [1, [10, 20]]]]).order(id: :desc).to_a
+  end
+
   def test_find_by_association_with_array_in_composite_key
     parent = PgArray.create!(ratings: [10, 20])
     record = PgArray.create!(ratings: parent.ratings, parent_id: parent.id)

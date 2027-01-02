@@ -5,6 +5,7 @@ require "models/author"
 require "models/categorization"
 require "models/post"
 require "models/book"
+require "models/cpk"
 
 class FieldOrderedValuesTest < ActiveRecord::TestCase
   fixtures :posts, :authors, :author_addresses
@@ -249,6 +250,81 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
     order = ["ebook", ["paperback", nil, "digital"], "letter"]
     books = Book.in_order_of(:format, order).order(Book.arel_table[:format].desc.nulls_last)
     assert_equal(["ebook", "paperback", "digital", nil, "letter"], books.map(&:format))
+  end
+
+  def test_in_order_of_with_composite_key
+    Cpk::Order.delete_all
+    ids = [[2, 1], [1, 2], [1, 3]]
+    ids.each { |id| Cpk::Order.create!(id: id) }
+    Cpk::Order.create!(id: [2, 4])
+
+    assert_equal(ids, Cpk::Order.in_order_of(Cpk::Order.primary_key, ids).map(&:id))
+    assert_equal(ids.reverse, Cpk::Order.in_order_of([:shop_id, :id], ids.reverse).map(&:id))
+    assert_equal([[1, 2], [2, 1]], Cpk::Order.in_order_of([:shop_id, :id], [[1, 2], [2, 1], [1, 2]]).map(&:id))
+    assert_equal([[1, 2]], Cpk::Order.in_order_of([:shop_id, :id], [[1, 2]]).map(&:id))
+    assert_equal([*ids, [2, 4]], Cpk::Order.in_order_of([:shop_id, :id], ids, filter: false).map(&:id))
+  end
+
+  def test_in_order_of_with_composite_key_groups_values_together
+    Cpk::Order.delete_all
+    [[2, 1], [1, 2], [1, 3]].each { |id| Cpk::Order.create!(id: id) }
+    orders = Cpk::Order.in_order_of([:shop_id, :id], [[1, 2], [[2, 1], [1, 3]]])
+
+    assert_equal([[1, 2], [1, 3], [2, 1]], orders.order(:shop_id).map(&:id))
+    assert_equal([[1, 2], [2, 1], [1, 3]], orders.order(shop_id: :desc).map(&:id))
+  end
+
+  def test_in_order_of_with_composite_key_filters_by_a_list_of_rows
+    sql = Cpk::Order.in_order_of([:shop_id, :id], [[1, 2], [1, 1]]).to_sql
+    where_sql = Cpk::Order.where([:shop_id, :id] => [[1, 2], [1, 1]]).to_sql
+
+    assert_operator(sql, :start_with?, where_sql)
+  end
+
+  def test_in_order_of_with_several_columns_and_nil
+    Cpk::Book.delete_all
+    keys = [[1, nil], [nil, nil], [1, 2], [nil, 2]]
+    keys.each.with_index(1) { |(shop_id, order_id), id| Cpk::Book.create!(id: [1, id], shop_id: shop_id, order_id: order_id) }
+
+    [keys, keys.reverse].each do |order|
+      assert_equal(order, Cpk::Book.in_order_of([:shop_id, :order_id], order).pluck(:shop_id, :order_id))
+    end
+    assert_equal([[1, nil]], Cpk::Book.in_order_of([:shop_id, :order_id], [[1, nil]]).pluck(:shop_id, :order_id))
+  end
+
+  def test_in_order_of_with_several_columns_ignores_unrepresentable_values
+    Book.destroy_all
+    books = [["ebook", :single], ["ebook", nil], ["paperback", :single]].map do |format, status|
+      Book.create!(format: format, nullable_status: status)
+    end
+    max_integer = Book.type_for_attribute(:id).send(:max_value)
+
+    assert_equal([books[2].id, books[0].id], Book.in_order_of([:format, :nullable_status], [["paperback", :single], ["ebook", :bogus], ["ebook", :single]]).ids)
+    assert_equal([books[1].id], Book.in_order_of([:id, :format], [[max_integer, "ebook"], [books[1].id, "ebook"]]).ids)
+    assert_empty(Book.in_order_of([:format, :nullable_status], [["ebook", :bogus]]))
+    assert_equal(3, Book.in_order_of([:format, :nullable_status], [["ebook", :bogus]], filter: false).count)
+  end
+
+  def test_in_order_of_with_columns_of_associations_and_expressions
+    Author.destroy_all
+    Book.destroy_all
+    john, bob = Author.create!(name: "John"), Author.create!(name: "Bob")
+    books = [[john, "ebook"], [bob, "paperback"], [john, "paperback"]].map { |author, format| author.books.create!(format: format) }
+    order = [["John", "paperback"], ["Bob", "paperback"], ["John", "ebook"]]
+
+    assert_equal(books.reverse, Book.joins(:author).in_order_of(["authors.name", :format], order).to_a)
+    assert_equal(books.reverse, Book.includes(:author).in_order_of(["authors.name", :format], order).to_a)
+    assert_equal(books.reverse, Book.joins(:author).in_order_of([Arel.sql("LOWER(authors.name)"), :format], order.map { |name, format| [name.downcase, format] }).to_a)
+  end
+
+  def test_in_order_of_with_composite_key_and_invalid_arguments
+    assert_empty(Cpk::Order.in_order_of([:shop_id, :id], []))
+    assert_raises(ArgumentError) { Cpk::Order.in_order_of([], [[1, 2]]) }
+    assert_raises(ArgumentError) { Cpk::Order.in_order_of([:shop_id, Arel.sql("id")], [[1]]) }
+    [1, [1], [1, 2, 3], [[1, 2], [1]]].each do |value|
+      assert_raises(ArgumentError) { Cpk::Order.in_order_of([:shop_id, :id], [[1, 2], value]) }
+    end
+    assert_raises(ActiveRecord::UnknownAttributeReference) { Cpk::Order.in_order_of([:shop_id, "id; DELETE"], [[1, 2]]) }
   end
 
   if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)

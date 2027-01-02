@@ -745,6 +745,7 @@ module ActiveRecord
       beta = topic.create!(title: "Beta")
 
       assert_equal [beta, alpha], topic.in_order_of(:title, ["BETA", "ALPHA"]).to_a
+      assert_equal [beta, alpha], topic.in_order_of([:id, :title], [[beta.id, "BETA"], [alpha.id, "ALPHA"]]).to_a
     end
 
     def test_bind_attribute_uses_query_predicate_expressions

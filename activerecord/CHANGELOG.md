@@ -1,3 +1,17 @@
+*   Support several columns in `in_order_of`, such as a composite primary key.
+
+    ```ruby
+    Order.in_order_of([:shop_id, :id], [[1, 2], [1, 1]])
+    # SELECT "orders".* FROM "orders"
+    #   WHERE ("orders"."shop_id", "orders"."id") IN ((1, 2), (1, 1))
+    #   ORDER BY CASE
+    #     WHEN "orders"."shop_id" = 1 AND "orders"."id" = 2 THEN 1
+    #     WHEN "orders"."shop_id" = 1 AND "orders"."id" = 1 THEN 2
+    #   END ASC
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `joins` of an association whose scope ends in a SQL join and has a
     condition on a joined table.
 

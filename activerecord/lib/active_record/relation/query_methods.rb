@@ -1005,8 +1005,23 @@ module ActiveRecord
     # #     ELSE 3
     # #   END ASC
     # ```
+    #
+    # `column` can be an array of columns, such as a composite primary key, with an array
+    # of values for each position. To group them together, pass an array of those arrays.
+    #
+    # ```
+    # Order.in_order_of([:shop_id, :id], [[1, 2], [[1, 1], [2, 1]]])
+    # # SELECT "orders".* FROM "orders"
+    # #   WHERE ("orders"."shop_id", "orders"."id") IN ((1, 2), (1, 1), (2, 1))
+    # #   ORDER BY CASE
+    # #     WHEN "orders"."shop_id" = 1 AND "orders"."id" = 2 THEN 1
+    # #     WHEN ("orders"."shop_id", "orders"."id") IN ((1, 1), (2, 1)) THEN 2
+    # #   END ASC
+    # ```
     def in_order_of(column, values, filter: true)
-      model.disallow_raw_sql!([column], permit: model.adapter_class.column_name_with_order_matcher)
+      raise ArgumentError, "The columns of .in_order_of() must not be empty." if column == []
+
+      model.disallow_raw_sql!(Array.wrap(column), permit: model.adapter_class.column_name_with_order_matcher)
       if values.empty?
         return filter ? spawn.none! : spawn
       end
@@ -1015,29 +1030,21 @@ module ActiveRecord
     end
 
     def _in_order_of!(column, values, filter) # :nodoc:
-      if column.is_a?(Arel::Nodes::SqlLiteral)
-        arel_column = column
+      columns, types = Array.wrap(column).map { |name| column_and_type_for_in_order_of(name) }.transpose
+
+      if column.is_a?(Array)
+        arel_column = ColumnTuple.new
+        values = conditions_for_in_order_of(column, values, columns, types)
       else
-        arel_column = order_column(column.to_s)
-
-        type_caster =
-          if arel_column.is_a?(Arel::Nodes::SqlLiteral)
-            model.type_caster.type_for_attribute(column)
-          else
-            arel_column.type_caster
-          end
-
-        values = cast_values_for_in_order_of(values, type_caster)
-
-        if arel_column.is_a?(PredicateBuilder::ComparisonAttribute)
-          values = comparison_values_for_in_order_of(values, arel_column)
-        end
-        if values.empty?
-          return filter ? none! : self
-        end
+        arel_column = columns.first
+        values = cast_values_for_in_order_of(values, arel_column, types.first)
       end
 
-      _references!(column_references([arel_column]))
+      if values.empty?
+        return filter ? none! : self
+      end
+
+      _references!(column_references(columns))
       _order!([model.adapter_class.build_order_for_value_position(arel_column, values, filter: filter)])
 
       if filter
@@ -3006,38 +3013,73 @@ module ActiveRecord
         end
       end
 
-      def cast_values_for_in_order_of(values, type_caster)
-        bad_value = Symbol # use some object that can not be a valid value
-
-        values = values.map do |value|
-          if value.is_a?(Array)
-            cast_values_for_in_order_of(value, type_caster).without(bad_value)
-          else
-            serialized = type_caster.serialize(value) if type_caster.serializable?(value)
-
-            if value.nil?
-              nil
-            elsif !serialized.nil?
-              Arel::Nodes::Quoted.new(serialized)
-            else
-              bad_value
-            end
-          end
+      # Stands for several columns in `in_order_of`, whose values are the conditions
+      # that compare each of the columns.
+      class ColumnTuple # :nodoc:
+        def eq(condition)
+          condition
         end
 
-        values.reject { |v| v == bad_value || (v.is_a?(Array) && v.empty?) }
+        def in(conditions)
+          conditions.one? ? conditions.first : Arel::Nodes::RowValueIn.new(Arel::Nodes::Or.new(conditions))
+        end
+      end
+      private_constant :ColumnTuple
+
+      def column_and_type_for_in_order_of(column)
+        return [column, nil] if column.is_a?(Arel::Nodes::SqlLiteral)
+
+        arel_column = order_column(column.to_s)
+        if arel_column.is_a?(Arel::Nodes::SqlLiteral)
+          [arel_column, model.type_caster.type_for_attribute(column)]
+        else
+          [arel_column, arel_column.type_caster]
+        end
       end
 
-      def comparison_values_for_in_order_of(values, column)
-        values.map do |value|
+      def conditions_for_in_order_of(names, values, columns, types)
+        values.filter_map do |value|
+          tuples = value.is_a?(Array) && value.all?(Array) ? value : [value]
+          unless tuples.all? { |tuple| tuple.is_a?(Array) && tuple.size == names.size }
+            raise ArgumentError, "Expected corresponding value for #{names} to be an Array of #{names.size} elements"
+          end
+
+          tuples.filter_map do |tuple|
+            conditions = []
+            columns.zip(types, tuple) do |column, type, v|
+              cast_value_for_in_order_of(v, column, type) do |operand|
+                # A list of rows needs the types of the values.
+                operand = Relation::QueryAttribute.new(column.name, v, type) if column.instance_of?(Arel::Attributes::Attribute)
+                conditions << column.eq(operand)
+              end
+            end
+            Arel::Nodes::And.new(conditions) if conditions.size == columns.size
+          end.presence
+        end
+      end
+
+      def cast_values_for_in_order_of(values, column, type)
+        values.each_with_object([]) do |value, result|
           if value.is_a?(Array)
-            comparison_values_for_in_order_of(value, column)
-          elsif value.nil?
-            nil
+            group = cast_values_for_in_order_of(value, column, type)
+            result << group unless group.empty?
           else
-            column.comparison_expression(Arel::Nodes.build_quoted(value))
+            cast_value_for_in_order_of(value, column, type) { |operand| result << operand }
           end
         end
+      end
+
+      # Doesn't yield a value that the type can't represent.
+      def cast_value_for_in_order_of(value, column, type)
+        return yield(value) if value.nil? || type.nil?
+        return unless type.serializable?(value)
+
+        serialized = type.serialize(value)
+        return if serialized.nil?
+
+        operand = Arel::Nodes::Quoted.new(serialized)
+        operand = column.comparison_expression(operand) if column.is_a?(PredicateBuilder::ComparisonAttribute)
+        yield operand
       end
 
       def arel_column_aliases_from_hash(fields)
