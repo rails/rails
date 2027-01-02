@@ -729,6 +729,17 @@ module ActiveRecord
       assert_equal [Post.maximum(:author_id)], Author.where(id: author_ids).ids
     end
 
+    if current_adapter?(:PostgreSQLAdapter)
+      def test_where_with_distinct_relation_keeps_the_order_for_distinct_on
+        Post.where(author_id: 1).update_all(title: "same")
+        Post.where(author_id: 2).update_all(title: "same")
+        author_ids = Post.where(title: "same").distinct.select("ON (title) author_id")
+
+        assert_equal [1], Author.where(id: author_ids.order(:title, :author_id)).ids
+        assert_equal [2], Author.where(id: author_ids.order(:title, author_id: :desc)).ids
+      end
+    end
+
     def test_where_on_association_with_collection_polymorphic_relation
       treasures = Treasure.where(name: ["diamond", "emerald"], price_estimates: PriceEstimate.all)
       assert_equal [treasures(:diamond)], treasures

@@ -1,3 +1,19 @@
+*   Fix using a relation loaded with `load_async` in another query canceling its
+    own query.
+
+    If the query hadn't started yet, reading the relation afterwards raised:
+
+    ```ruby
+    posts = Post.order(:title).load_async
+    first_posts = posts.limit(3).to_a
+
+    posts.to_a
+    # Before: raises ActiveRecord::FutureResult::Canceled
+    # After:  the posts
+    ```
+
+    *Rafael Mendonça França*
+
 *   Don't mark a serialized attribute as changed when its stored value is only
     encoded differently from what the coder writes.
 
@@ -207,8 +223,9 @@
 *   Fix `distinct` subqueries ordered by a column they do not select on
     PostgreSQL.
 
-    The order is left out without a limit, as it doesn't change which values the
-    subquery returns.
+    The order is left out without a limit, as it doesn't change which values of a
+    column the subquery returns. It is kept if the `select` has anything but
+    columns, such as SQL.
 
     ```ruby
     Author.where(id: Post.distinct.select(:author_id).order(:created_at))
