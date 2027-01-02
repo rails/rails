@@ -159,6 +159,18 @@ module ActiveRecord
         [WhereClause.new(own), WhereClause.new(others)]
       end
 
+      # Splits into the predicates on the tables in `names` and the ones on those in
+      # `other_names`. Returns nil if one may be on both, or on neither.
+      def split_by_tables(names, other_names)
+        parts = predicates.partition do |node|
+          clause = WhereClause.new([node])
+          on_names = clause.may_reference_tables?(names)
+          return if on_names == clause.may_reference_tables?(other_names)
+          on_names
+        end
+        parts.map { |nodes| WhereClause.new(nodes) }
+      end
+
       # Reads the columns of the tables named by the keys from the values instead.
       # An SQL string or a subquery is left as it is.
       def replace_tables(tables)
@@ -223,6 +235,9 @@ module ActiveRecord
             operands(node.expressions)
           when Array
             node.flat_map { |child| operands(child) }
+          when Arel::Nodes::BoundSqlLiteral
+            binds = [*node.positional_binds, *node.named_binds&.values].flatten
+            [node.sql_with_placeholders, *binds.select { |bind| Arel.arel_node?(bind) || bind.is_a?(Relation) }]
           else
             [node]
           end

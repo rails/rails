@@ -176,7 +176,7 @@ module ActiveRecord
 
                 unless index.zero?
                   taken_names ||= chain.map { |link| link.aliased_table.name } +
-                    items.first.flat_map { |_, head_item| joined_names(scope_joins(head_item).first) }
+                    items.first.flat_map { |_, head_item| AliasTracker.joined_names(scope_joins(head_item).first) }
                   aliased_joins = alias_joins(scope, item, own_tables, taken_names)
                 end
 
@@ -225,7 +225,7 @@ module ActiveRecord
         # makes its conditions read the aliases that they take.
         def alias_joins(scope, item, own_tables, taken_names)
           joins, tables = scope_joins(item, taken_names)
-          taken_names.concat(joined_names(joins))
+          taken_names.concat(AliasTracker.joined_names(joins))
 
           aliased_clause = item.where_clause.replace_tables(tables.except(*own_tables))
           # Merged into a scope on the same table, the joins would be on the source.
@@ -395,7 +395,7 @@ module ActiveRecord
           clause = item.where_clause + Relation::WhereClause.new(item.order_values)
 
           clause.may_reference_tables?(names) &&
-            joined_names(scope_joins(item, [table_name]).first).intersect?(names)
+            AliasTracker.joined_names(scope_joins(item, [table_name]).first).intersect?(names)
         end
 
         def joins_source?(item, link)
@@ -414,10 +414,6 @@ module ActiveRecord
           item.joins!(item.construct_join_dependency(associations, Arel::Nodes::OuterJoin)) unless associations.empty?
           tables = {}
           [item.arel(aliases_without(names), tables).join_sources, tables]
-        end
-
-        def joined_names(joins)
-          AliasTracker.unnest_joins(joins).map(&:left).grep_v(String).map(&:name)
         end
 
         def eval_scope(reflection, scope, owner)
