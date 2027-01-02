@@ -376,6 +376,16 @@ class TextHelperTest < ActionView::TestCase
     assert_equal("...was challenging for...", excerpt("This day was challenging for judge Allen and his colleagues.", /\b(\w*allen\w*)\b/i, radius: 5))
   end
 
+  def test_excerpt_uses_the_first_regexp_match_even_when_the_same_text_appears_earlier
+    text = "catalog and cat food"
+    assert_equal "...and cat foo...", excerpt(text, /\bcat\b/, radius: 4)
+    assert_equal "...and cat food", excerpt(text, /\bcat\b/, separator: " ", radius: 1)
+  end
+
+  def test_excerpt_with_separator_does_not_break_words_when_phrase_spans_tokens
+    assert_equal "a cat", excerpt("a cat", "a c", separator: " ")
+  end
+
   def test_excerpt_should_not_be_html_safe
     assert_false excerpt("This is a beautiful! morning", "beautiful", radius: 5).html_safe?
   end
