@@ -26,6 +26,21 @@ module ActionText
       assert_dom_equal expected, actual.to_html
     end
 
+    test "round-tripping attachments preserves alt including decorative empty alt" do
+      editor = ActionText::Editor::TrixEditor.new
+
+      [
+        %(<action-text-attachment url="https://example.com/racecar.jpg" content-type="image/jpeg" alt="A racecar on a track"></action-text-attachment>),
+        %(<action-text-attachment url="https://example.com/divider.png" content-type="image/png" alt=""></action-text-attachment>),
+        %(<action-text-attachment url="https://example.com/photo.jpg" content-type="image/jpeg" caption="Photo"></action-text-attachment>),
+      ].each do |html|
+        editable = editor.as_editable(Fragment.wrap(html))
+        canonical = editor.as_canonical(editable)
+
+        assert_dom_equal html, canonical.to_html
+      end
+    end
+
     test "#editor_name removes the Editor suffix" do
       editor = ActionText::Editor::TrixEditor.new
 
