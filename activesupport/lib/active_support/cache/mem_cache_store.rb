@@ -333,10 +333,10 @@ module ActiveSupport
 
         # Reads multiple entries from the cache implementation.
         def read_multi_entries(names, **options)
-          keys_to_names = names.index_by { |name| normalize_key(name, options) }
-          payloads = read_multi_serialized_entries(keys_to_names.keys, **options)
+          keys_to_names = names.index_by { |name| [normalize_key(name, options), name] }
+          payloads = read_multi_serialized_entries(keys_to_names.keys.map(&:first).uniq, **options)
 
-          keys_to_names.each_with_object({}) do |(key, name), values|
+          keys_to_names.each_with_object({}) do |((key, _), name), values|
             entry = deserialize_entry(payloads[key], raw: options[:raw])
 
             unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
