@@ -13,6 +13,10 @@ module ActiveRecord
             :point
           end
 
+          def force_equality?(value)
+            value.is_a?(::Array) && value.size == 2 && value.all? { |coordinate| coordinate.is_a?(::Numeric) }
+          end
+
           def cast(value)
             case value
             when ::String

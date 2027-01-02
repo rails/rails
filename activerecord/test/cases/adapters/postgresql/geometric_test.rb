@@ -60,6 +60,33 @@ class PostgresqlPointTest < ActiveRecord::PostgreSQLTestCase
     assert_match %r{t\.point\s+"z",\s+default: \[14\.4, 15\.5\]$}, output
   end
 
+  def test_find_or_create_by_point
+    coordinates = ActiveRecord::Point.new(10, 25.2)
+    record = PostgresqlPoint.find_or_create_by!(x: coordinates)
+
+    assert_equal record, PostgresqlPoint.find_or_create_by!(x: coordinates)
+    assert_equal record, PostgresqlPoint.find_by(x: coordinates)
+    assert_nil PostgresqlPoint.find_by(x: ActiveRecord::Point.new(10, 25.3))
+  end
+
+  def test_where_not_with_point
+    coordinates = ActiveRecord::Point.new(10, 25.2)
+    PostgresqlPoint.create!(x: coordinates)
+    other = PostgresqlPoint.create!(x: [11, 25.2])
+    missing = PostgresqlPoint.create!(x: nil)
+
+    assert_equal [other], PostgresqlPoint.where.not(x: coordinates)
+    assert_equal [missing], PostgresqlPoint.where(x: nil)
+    assert_equal 2, PostgresqlPoint.where.not(x: nil).count
+  end
+
+  def test_find_by_coordinate_pair
+    record = PostgresqlPoint.create!(x: [10, 25.2])
+
+    assert_equal record, PostgresqlPoint.find_by(x: [10, 25.2])
+    assert_equal [record], PostgresqlPoint.where(x: [10, 25.2])
+  end
+
   def test_roundtrip
     PostgresqlPoint.create! x: [10, 25.2]
     record = PostgresqlPoint.first
