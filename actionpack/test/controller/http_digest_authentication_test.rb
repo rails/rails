@@ -116,6 +116,26 @@ class HttpDigestAuthenticationTest < ActionController::TestCase
     assert_equal "Authentication Failed", @response.body
   end
 
+  test "authentication request without response" do
+    header = encode_credentials(username: "pretty", password: "please")
+    @request.env["HTTP_AUTHORIZATION"] = header.sub(/, response='[^']*'/, "")
+    assert_no_match "response=", @request.env["HTTP_AUTHORIZATION"]
+    get :display
+
+    assert_response :unauthorized
+    assert_equal "Authentication Failed", @response.body
+  end
+
+  test "authentication request without opaque" do
+    header = encode_credentials(username: "pretty", password: "please")
+    @request.env["HTTP_AUTHORIZATION"] = header.sub(/, opaque='[^']*'/, "")
+    assert_no_match "opaque=", @request.env["HTTP_AUTHORIZATION"]
+    get :display
+
+    assert_response :unauthorized
+    assert_equal "Authentication Failed", @response.body
+  end
+
   test "authentication request with invalid realm" do
     @request.env["HTTP_AUTHORIZATION"] = encode_credentials(username: "pretty", password: "foo", realm: "NotSecret")
     get :display
