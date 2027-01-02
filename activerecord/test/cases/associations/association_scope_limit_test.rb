@@ -2681,6 +2681,311 @@ class AssociationScopeLimitThroughLimitedSourceTest < ActiveRecord::TestCase
     end
 end
 
+# A `through` association is preloaded in a query for each step, where the one
+# that loads the source is joined out to the owners for a limit on the chain.
+class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
+  class Tag < ActiveRecord::Base
+    self.table_name = "tags"
+  end
+
+  class Tagging < ActiveRecord::Base
+    self.table_name = "taggings"
+
+    belongs_to :tag, class_name: "AssociationScopeLimitPreloadThroughTest::Tag"
+  end
+
+  class Comment < ActiveRecord::Base
+    self.table_name = "comments"
+    self.inheritance_column = nil
+
+    belongs_to :origin, polymorphic: true
+    has_many :taggings, class_name: "AssociationScopeLimitPreloadThroughTest::Tagging", foreign_key: :taggable_id
+    has_many :tags, through: :taggings, source: :tag
+    has_many :last_taggings, -> { order(id: :desc).limit(1) }, limits_per_record: true,
+      class_name: "AssociationScopeLimitPreloadThroughTest::Tagging", foreign_key: :taggable_id
+    has_many :selected_taggings, -> { select(:id, :tag_id) },
+      class_name: "AssociationScopeLimitPreloadThroughTest::Tagging", foreign_key: :taggable_id
+    has_many :first_tags, -> { order("tags.id").limit(1) }, through: :taggings, source: :tag, limits_per_record: true
+  end
+
+  class Post < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    with_options class_name: "AssociationScopeLimitPreloadThroughTest::Comment" do
+      has_many :comments
+      has_many :last_comments, -> { order(id: :desc).limit(2) }, limits_per_record: true
+      has_one :last_comment, -> { order(id: :desc) }, limits_per_record: true
+    end
+    has_many :taggings, through: :comments, source: :taggings
+    has_many :good_taggings, -> { where("comments.body": "Good") }, through: :comments, source: :taggings
+    has_many :last_comments_taggings, through: :last_comments, source: :taggings
+    has_many :last_comment_taggings, through: :last_comment, source: :taggings
+    has_many :tags, through: :comments, source: :tags
+    has_many :tags_through_taggings, through: :taggings, source: :tag
+
+    [:last_comments, :last_comment].each do |link|
+      has_many :"good_taggings_of_#{link}", -> { where("comments.body": "Good") }, through: link, source: :taggings
+      has_many :"included_good_taggings_of_#{link}", -> { includes(:tag).where("comments.body": "Good") },
+        through: link, source: :taggings
+      has_many :"good_tags_of_#{link}", -> { where("comments.body": "Good") }, through: link, source: :tags
+    end
+    has_many :sorted_taggings_of_last_comments, -> { order("comments.id DESC", "taggings.id DESC") },
+      through: :last_comments, source: :taggings
+    has_many :good_origins_of_last_comments, -> { where("comments.body": "Good") }, through: :last_comments,
+      source: :origin, source_type: "AssociationScopeLimitPreloadThroughTest::Tag"
+    has_many :good_last_taggings, -> { where("comments.body": "Good") }, through: :comments, source: :last_taggings
+    has_many :good_selected_taggings_of_last_comments, -> { where("comments.body": "Good") },
+      through: :last_comments, source: :selected_taggings
+  end
+
+  class Author < ActiveRecord::Base
+    self.table_name = "authors"
+
+    with_options class_name: "AssociationScopeLimitPreloadThroughTest::Post" do
+      has_many :posts
+      has_many :last_posts, -> { order(id: :desc).limit(1) }, limits_per_record: true
+      has_one :last_post, -> { order(id: :desc) }, limits_per_record: true
+    end
+
+    [:posts, :last_posts, :last_post].each do |link|
+      [:taggings, :good_taggings, :last_comments_taggings, :last_comment_taggings].each do |source|
+        has_many :"#{source}_of_#{link}", -> { order("taggings.id").limit(2) },
+          through: link, source: source, limits_per_record: true
+      end
+
+      [:tags, :tags_through_taggings].each do |source|
+        has_many :"#{source}_of_#{link}", -> { order("tags.id").limit(3) },
+          through: link, source: source, limits_per_record: true
+      end
+    end
+
+    has_many :comments, through: :posts, source: :comments
+    has_many :tags_of_comments, -> { order("tags.id").limit(3) },
+      through: :comments, source: :tags, limits_per_record: true
+
+    [:last_comments, :last_comment].each do |link|
+      has_many link, through: :posts, source: link
+      has_many :"good_taggings_of_#{link}", -> { where("comments.body": "Good") }, through: link, source: :taggings
+      has_many :"good_tags_of_#{link}", -> { where("comments.body": "Good") }, through: link, source: :tags
+      has_many :"popular_taggings_of_#{link}", -> { where("posts.title": "Popular") }, through: link, source: :taggings
+    end
+    has_many :popular_last_taggings, -> { where("posts.title": "Popular") }, through: :comments, source: :last_taggings
+    has_many :good_taggings_of_last_posts_comments, through: :last_posts, source: :good_taggings
+    has_many :popular_taggings_of_last_posts, -> { where("posts.title": "Popular") }, through: :last_posts, source: :taggings
+    has_many :popular_taggings_of_last_post, -> { where("posts.title": "Popular") }, through: :last_post, source: :taggings
+  end
+
+  setup do
+    tags = Array.new(3) { |index| Tag.create!(name: "Tag #{index}") }
+
+    @authors = { "a" => [[2, 1, 2], [1, 3, 0]], "b" => [[0, 2], [2, 2, 1]], "c" => [[], [0]], "d" => [] }.map do |name, posts|
+      Author.create!(name: name).tap do |author|
+        posts.each_with_index do |comments, index|
+          title = name == "b" && index == 1 ? "Plain" : "Popular"
+          post = Post.create!(author_id: author.id, title: title, body: "A body")
+          comments.each_with_index do |count, index|
+            comment = Comment.create!(post_id: post.id, body: index.odd? ? "Good" : "Bad",
+              origin_id: tags[index].id, origin_type: index == 1 && count > 2 ? "Other" : Tag.name)
+            count.times { |i| comment.taggings.create!(tag_id: tags[(index + i) % 3].id) }
+          end
+        end
+      end
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    { posts: :to_a, last_posts: ->(posts) { posts.last(1) }, last_post: ->(posts) { posts.last(1) } }.each do |link, pick|
+      define_method(:"test_a_limit_through_#{link}_picks_among_the_records_of_a_nested_source") do
+        assert_reads(:"taggings_of_#{link}") { |author| taggings(comments(author, &pick)).first(2) }
+        assert_reads(:"good_taggings_of_#{link}") do |author|
+          taggings(comments(author, &pick).select { |comment| comment.body == "Good" }).first(2)
+        end
+      end
+
+      define_method(:"test_a_limit_through_#{link}_picks_among_the_records_of_a_nested_source_with_a_limited_link") do
+        assert_reads(:"last_comments_taggings_of_#{link}") do |author|
+          taggings(comments(author, last: 2, &pick)).first(2)
+        end
+        assert_reads(:"last_comment_taggings_of_#{link}") do |author|
+          taggings(comments(author, last: 1, &pick)).first(2)
+        end
+      end
+
+      define_method(:"test_a_limit_through_#{link}_picks_among_the_records_of_a_nested_belongs_to_source") do
+        [:tags, :tags_through_taggings].each do |source|
+          assert_reads(:"#{source}_of_#{link}") do |author|
+            tags(comments(author, &pick)).first(3)
+          end
+        end
+      end
+    end
+
+    def test_a_limit_through_a_nested_link_picks_among_the_records_of_a_nested_source
+      assert_reads(:tags_of_comments) do |author|
+        tags(comments(author, &:to_a)).first(3)
+      end
+    end
+
+    { last_comments: 2, last_comment: 1 }.each do |link, last|
+      define_method(:"test_conditions_on_#{link}_of_a_post_apply_to_the_records_it_picks") do
+        posts = Post.where(author_id: @authors).order(:id)
+        good = -> post { good_comments(Comment.where(post_id: post.id).order(:id).last(last)) }
+
+        assert_reads(:"good_taggings_of_#{link}", posts) { |post| taggings(good.(post)) }
+        assert_reads(:"included_good_taggings_of_#{link}", posts) { |post| taggings(good.(post)) }
+        assert_reads(:"good_tags_of_#{link}", posts) { |post| tags(good.(post)) }
+      end
+
+      define_method(:"test_conditions_on_#{link}_of_each_post_apply_to_the_records_it_picks") do
+        assert_reads(:"good_taggings_of_#{link}") { |author| taggings(good_comments(comments(author, last: last, &:to_a))) }
+        assert_reads(:"good_tags_of_#{link}") { |author| tags(good_comments(comments(author, last: last, &:to_a))) }
+        assert_reads(:"popular_taggings_of_#{link}") do |author|
+          taggings(comments(author, last: last) { |posts| posts.select { |post| post.title == "Popular" } })
+        end
+      end
+    end
+
+    def test_conditions_of_a_nested_source_apply_to_the_records_of_a_limited_link
+      assert_reads(:good_taggings_of_last_posts_comments) do |author|
+        taggings(good_comments(comments(author) { |posts| posts.last(1) }))
+      end
+    end
+
+    def test_conditions_on_a_limited_link_of_a_nested_source_apply_to_the_records_it_picks
+      [:popular_taggings_of_last_posts, :popular_taggings_of_last_post].each do |name|
+        assert_reads(name) do |author|
+          taggings(comments(author) { |posts| posts.last(1).select { |post| post.title == "Popular" } })
+        end
+      end
+    end
+
+    def test_conditions_on_a_limited_link_apply_along_with_a_source_type
+      assert_reads(:good_origins_of_last_comments, Post.where(author_id: @authors).order(:id)) do |post|
+        good_comments(Comment.where(post_id: post.id).order(:id).last(2))
+          .select { |comment| comment.origin_type == Tag.name }.map(&:origin_id)
+      end
+    end
+
+    def test_conditions_on_a_link_apply_along_with_a_limit_on_the_source
+      assert_reads(:good_last_taggings, Post.where(author_id: @authors).order(:id)) do |post|
+        good_comments(Comment.where(post_id: post.id)).filter_map { |comment| taggings(comment).last }.sort
+      end
+      assert_reads(:popular_last_taggings) do |author|
+        comments(author) { |posts| posts.select { |post| post.title == "Popular" } }
+          .filter_map { |comment| taggings(comment).last }.sort
+      end
+    end
+
+    def test_conditions_on_a_limited_link_apply_along_with_a_select_on_the_source
+      assert_reads(:good_selected_taggings_of_last_comments, Post.where(author_id: @authors).order(:id)) do |post|
+        taggings(good_comments(Comment.where(post_id: post.id).order(:id).last(2)))
+      end
+    end
+
+    def test_preload_conditions_on_a_link_reads_nothing_where_no_record_matches
+      Tagging.delete_all
+      posts = Post.where(author_id: @authors)
+
+      assert_preloads_nothing(:good_taggings_of_last_comments, posts)
+      assert_preloads_nothing(:good_selected_taggings_of_last_comments, posts)
+      assert_preloads_nothing(:good_last_taggings, posts)
+    end
+
+    def test_preload_a_limit_through_a_belongs_to_source_reads_nothing_where_no_record_matches
+      Tag.delete_all
+      assert_preloads_nothing(:first_tags, Comment.where(post_id: Post.where(author_id: @authors)))
+    end
+
+    def test_preload_orders_by_a_limited_link
+      posts = Post.where(author_id: @authors).order(:id)
+      expected = posts.map do |post|
+        Comment.where(post_id: post.id).order(:id).last(2).flat_map { |comment| taggings(comment) }.reverse
+      end
+
+      assert_equal expected, posts.map { |post| post.sorted_taggings_of_last_comments.map(&:id) }
+      assert_equal expected, posts.preload(:sorted_taggings_of_last_comments).map { |post| post.sorted_taggings_of_last_comments.map(&:id) }
+    end
+
+    def test_preload_conditions_on_a_limited_link_loads_what_the_scope_includes
+      posts = Post.where(author_id: @authors).preload(:included_good_taggings_of_last_comments)
+      taggings = posts.flat_map { |post| post.included_good_taggings_of_last_comments.to_a }
+
+      assert_predicate taggings, :any?
+      assert taggings.all? { |tagging| tagging.association(:tag).loaded? }
+    end
+
+    def test_preload_a_limit_leaves_the_records_of_a_nested_source_alone
+      authors = Author.where(id: @authors).preload(:taggings_of_posts).to_a
+      posts = authors.flat_map { |author| author.posts.to_a }
+      assert_predicate posts, :any?
+      assert_predicate posts.select { |post| post.association(:taggings).loaded? }, :empty?
+    end
+
+    def test_preload_a_limit_reads_all_the_records_of_a_loaded_nested_source
+      expected = Author.where(id: @authors).order(:id).map { |author| author.taggings_of_posts.map(&:id) }
+      authors = Author.where(id: @authors).order(:id).preload(posts: :taggings).to_a
+      ActiveRecord::Associations::Preloader.new(records: authors, associations: :taggings_of_posts).call
+
+      assert_equal expected, authors.map { |author| author.taggings_of_posts.map(&:id) }
+    end
+  end
+
+  private
+    def comments(author, last: nil, &pick)
+      pick.(Post.where(author_id: author.id).order(:id).to_a).flat_map do |post|
+        comments = Comment.where(post_id: post.id).order(:id).to_a
+        last ? comments.last(last) : comments
+      end
+    end
+
+    def good_comments(comments)
+      comments.select { |comment| comment.body == "Good" }
+    end
+
+    def taggings(comments)
+      Tagging.where(taggable_id: comments).order(:id).ids
+    end
+
+    def tags(comments)
+      Tagging.where(taggable_id: comments).pluck(:tag_id).sort
+    end
+
+    def assert_preloads_nothing(name, owners)
+      assert_predicate owners, :any?
+
+      with_and_without_lateral do |lateral|
+        owners.preload(name).each do |owner|
+          assert_predicate owner.association(name), :loaded?
+          assert_empty owner.public_send(name), "#{name} preload, lateral: #{lateral}"
+        end
+      end
+    end
+
+    def assert_reads(name, owners = Author.where(id: @authors).order(:id), &block)
+      expected = owners.map(&block)
+      assert_predicate expected.flatten, :any?
+
+      read = -> relation { relation.map { |owner| owner.public_send(name).map(&:id).sort } }
+      with_and_without_lateral do |lateral|
+        assert_equal expected, read.(owners), "#{name} reader, lateral: #{lateral}"
+        assert_equal expected, read.(owners.preload(name)), "#{name} preload, lateral: #{lateral}"
+      end
+    end
+
+    def with_and_without_lateral
+      connection = ActiveRecord::Base.lease_connection
+      laterals = [connection.supports_lateral_joins?]
+      laterals |= [false] if connection.supports_window_functions?
+      laterals.each do |lateral|
+        connection.stub(:supports_lateral_joins?, lateral) { yield lateral }
+      end
+    end
+end
+
 # A subquery stands in for the table it picks the records of, under an alias
 # that carries no schema of its own, so a qualified name loses it there.
 class AssociationScopeLimitQualifiedNameTest < ActiveRecord::TestCase
