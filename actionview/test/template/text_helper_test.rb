@@ -258,6 +258,32 @@ class TextHelperTest < ActionView::TestCase
     assert_equal "Agile rails", highlight("Agile rails", ["", nil])
   end
 
+  def test_highlight_does_not_match_a_part_of_a_character_reference
+    assert_equal "Tom &amp; Jerry <mark>a</mark>nd S<mark>a</mark>m", highlight("Tom & Jerry and Sam", "a")
+    assert_equal "Tom &amp; Jerry", highlight("Tom & Jerry", "amp")
+    assert_equal "Tom &amp; Jerry", highlight("Tom & Jerry", ";")
+    assert_equal "1 &lt; 2 <mark>t</mark>imes", highlight("1 < 2 times", "t")
+    assert_equal "<mark>Q</mark>&amp;<mark>A</mark>", highlight("Q&A", /\w+/)
+    assert_equal "Q&amp;[A]", highlight("Q&A", "a") { |match| "[#{match}]" }
+    assert_equal "caf&eacute; &#233; &#xE9; <mark>e</mark>", highlight("caf&eacute; &#233; &#xE9; e", "e", sanitize: false)
+    assert_equal "it&#39;s <mark>39</mark>", highlight("it&#39;s 39", "39", sanitize: false)
+
+    assert_equal "Q<mark>&amp;</mark>A", highlight("Q&A", "&amp;")
+    assert_equal "<mark>Q&amp;A</mark>", highlight("Q&A", /\S+/)
+    assert_equal "A<mark>T</mark>&<mark>T</mark>", highlight("AT&T", "t", sanitize: false)
+    assert_equal "&frac12; <mark>1</mark>", highlight("&frac12; 1", "1", sanitize: false)
+  end
+
+  def test_highlight_with_named_groups_in_a_regexp_phrase
+    assert_equal "[rails] and [rerails]", highlight("rails and rerails", /(?<prefix>re)?rails/) { |match| "[#{match}]" }
+    assert_equal "[rails] &amp; [rerails]", highlight("rails & rerails", /(?<prefix>re)?rails/) { |match| "[#{match}]" }
+    assert_equal(
+      "<mark>rails</mark> &amp; <mark>rerails</mark>",
+      highlight("rails & rerails", /(?<prefix>re)?rails/, highlighter: '<mark>\0</mark>')
+    )
+    assert_equal "Tom &amp; J[e]rry [a]nd S[a]m", highlight("Tom & Jerry and Sam", /(?<vowel>[ae])/) { |match| "[#{match}]" }
+  end
+
   def test_highlight_with_html
     assert_equal(
       "<p>This is a <mark>beautiful</mark> morning, but also a <mark>beautiful</mark> day</p>",
