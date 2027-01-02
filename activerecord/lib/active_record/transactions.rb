@@ -506,7 +506,7 @@ module ActiveRecord
         @_write_log = @_write_log&.copy_for(self)
       end
 
-      def mark_as_destroyed
+      def _mark_as_destroyed
         log_write.destroyed unless destroyed?
         super
       end

@@ -447,7 +447,7 @@ module ActiveRecord
     #: () -> self
     def delete
       _delete_row if persisted?
-      mark_as_destroyed
+      _mark_as_destroyed
     end
 
     # Deletes the record in the database and freezes this instance to reflect
@@ -469,7 +469,7 @@ module ActiveRecord
       _raise_readonly_record_error if readonly?
       destroy_associations
       @_trigger_destroy_callback ||= persisted? && destroy_row > 0
-      mark_as_destroyed
+      _mark_as_destroyed
     end
 
     # Deletes the record in the database and freezes this instance to reflect
@@ -979,7 +979,7 @@ module ActiveRecord
         end
       end
 
-      def mark_as_destroyed
+      def _mark_as_destroyed
         @previously_new_record = false
         @destroyed = true
         freeze
