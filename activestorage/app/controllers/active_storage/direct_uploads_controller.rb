@@ -19,7 +19,9 @@ class ActiveStorage::DirectUploadsController < ActiveStorage::BaseController
 
   private
     def blob_args
-      params.expect(blob: [:filename, :byte_size, :checksum, :content_type, metadata: {}]).to_h.symbolize_keys
+      blob_params = params.expect(blob: [:filename, :byte_size, :checksum, :content_type, metadata: {}])
+      blob_params.require([:filename, :byte_size, :checksum])
+      blob_params.to_h.symbolize_keys
     end
 
     def direct_upload_json(blob)

@@ -173,6 +173,28 @@ class ActiveStorage::DiskDirectUploadsControllerTest < ActionDispatch::Integrati
     assert_nothing_raised { blob.variant(resize_to_limit: [100, 100]) }
   end
 
+  test "creating a direct upload without a required attribute responds with bad request" do
+    attributes = { filename: "hello.txt", byte_size: 5, checksum: OpenSSL::Digest::MD5.base64digest("Hello") }
+
+    attributes.each_key do |name|
+      [attributes.except(name), attributes.merge(name => nil)].each do |blob|
+        assert_no_difference -> { ActiveStorage::Blob.count } do
+          post rails_direct_uploads_url, params: { blob: blob }, as: :json
+        end
+
+        assert_response :bad_request
+      end
+    end
+  end
+
+  test "creating a direct upload for an empty file" do
+    post rails_direct_uploads_url, params: { blob: {
+      filename: "empty.txt", byte_size: 0, checksum: OpenSSL::Digest::MD5.base64digest("") } }, as: :json
+
+    assert_response :success
+    assert_equal 0, response.parsed_body["byte_size"]
+  end
+
   test "creating new direct upload does not include root in json" do
     checksum = OpenSSL::Digest::MD5.base64digest("Hello")
     metadata = {
