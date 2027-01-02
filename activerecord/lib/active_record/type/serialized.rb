@@ -37,13 +37,17 @@ module ActiveRecord
         return false if value.nil?
 
         if @comparable
-          old_value = deserialize(raw_old_value)
-          old_value != value
-        else
-          raw_new_value = encoded(value)
-          raw_old_value.nil? != raw_new_value.nil? ||
-            subtype.changed_in_place?(raw_old_value, raw_new_value)
+          return deserialize(raw_old_value) != value
         end
+
+        raw_new_value = encoded(value)
+
+        return false unless serialized_differently?(raw_old_value, raw_new_value)
+
+        # An earlier version of the coder, or something other than Active Record, may have encoded the same value
+        # differently. Equal values can still be written differently, like 1 and 1.0, so compare what the coder writes.
+        old_value = deserialize(raw_old_value)
+        old_value != value || serialized_differently?(serialize(old_value), raw_new_value)
       end
 
       def accessor
@@ -72,6 +76,14 @@ module ActiveRecord
 
         def default_value?(value)
           value == coder.load(nil)
+        end
+
+        def serialized_differently?(raw_old_value, raw_new_value)
+          if raw_old_value.nil? || raw_new_value.nil?
+            raw_old_value != raw_new_value
+          else
+            subtype.changed_in_place?(raw_old_value, raw_new_value)
+          end
         end
 
         def encoded(value)
