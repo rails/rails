@@ -248,6 +248,12 @@ class TextHelperTest < ActionView::TestCase
     assert_equal %(<em>wow</em> <em>em</em>), highlight("wow em", %w(wow em), highlighter: '<em>\1</em>')
   end
 
+  def test_highlight_ignores_blank_phrases
+    assert_equal "Agile <mark>rails</mark>", highlight("Agile rails", ["rails", ""])
+    assert_equal "Agile <mark>rails</mark>", highlight("Agile rails", ["rails", nil, " "])
+    assert_equal "Agile rails", highlight("Agile rails", ["", nil])
+  end
+
   def test_highlight_with_html
     assert_equal(
       "<p>This is a <mark>beautiful</mark> morning, but also a <mark>beautiful</mark> day</p>",

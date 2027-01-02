@@ -180,11 +180,12 @@ module ActionView
       #   # => "<a href=\"javascript:alert('no!')\">ruby</a> on <mark>rails</mark>"
       def highlight(text, phrases, options = {}, &block)
         text = sanitize(text) if options.fetch(:sanitize, true)
+        phrases = Array(phrases).reject(&:blank?)
 
-        if text.blank? || phrases.blank?
+        if text.blank? || phrases.empty?
           text || ""
         else
-          patterns = Array(phrases).map { |phrase| Regexp === phrase ? phrase : Regexp.escape(phrase) }
+          patterns = phrases.map { |phrase| Regexp === phrase ? phrase : Regexp.escape(phrase) }
           pattern = /(#{patterns.join("|")})/i
           # The text after a tag begins with the ">" that closes it. Leave it
           # in the segment so phrases can see it as context, but keep it out
