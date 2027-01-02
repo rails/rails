@@ -814,7 +814,9 @@ module ActiveRecord
           # and `OID::Array` reports `:string` while being an array.
           if immutable_strings_by_default && type.type == :string &&
               type.respond_to?(:to_immutable_string)
-            type = type.to_immutable_string
+            # Frozen like the types of the type map, so that the schema context
+            # can be shared with Ractors.
+            type = type.to_immutable_string.freeze
           end
 
           type
