@@ -58,7 +58,9 @@ module ActiveRecord
             end
 
             applies = applied_limits(reflection, index, chain.length, scope)
-            partition = partition_join(scope, alias_tracker, applies, own: index.zero?)
+            # The source picks a record for each record in between, not each owner.
+            reader = applies == :source ? reflection.innermost_source_reflection : reflection
+            partition = partition_join(scope, alias_tracker, applies, reader, own: index.zero?)
 
             # The source association picks its records for each record in
             # between, which the join around reads one row of: its subquery is
@@ -90,7 +92,6 @@ module ActiveRecord
             # subquery picks with a `LIMIT` of its own, an `offset` and all. A
             # source reads it for each record in between.
             if partition
-              reader = in_between ? self.reflection.source_reflection : reflection
               scope.limit!(1) if reader.has_one?
             end
 
@@ -145,6 +146,10 @@ module ActiveRecord
               # subquery: take them in, to correlate the whole chain to the owner.
               # One that keeps rows without a link drops them here all the same.
               scope = scope.joins(*joins) unless joins.empty? || in_between
+
+              # A subquery that reads one table outside it has the names of the
+              # others to itself, which SQL of the scope's own may use.
+              aliases = Hash.new(0).merge!(foreign_table.name => 1) if joins.empty? || in_between
 
               # An `ON` clause cannot express a `LIMIT`/`OFFSET` per owner. Run
               # the whole scope once per row of the foreign table instead,
@@ -203,8 +208,11 @@ module ActiveRecord
             else
               # Only the predicates in `others` carry the scope's joins along, so a
               # scope that contributes none joins nothing twice to begin with.
-              reusable = reusable_table(scope, klass, chain[index - 1]) if index > 0 && !others.empty?
-              aliases[reusable.name] = 0 if reusable
+              reusable = reusable_table(scope, others, klass, chain[index - 1]) if index > 0 && !others.empty?
+              if reusable
+                aliases[reusable.name] = 0
+                join_first(scope, klass, chain[index - 1].first.source_reflection)
+              end
 
               tables = {}
               arel = scope.arel(aliases, tables)
@@ -324,16 +332,18 @@ module ActiveRecord
           # The table allocated for the link the chain is about to join next, when
           # the scope joins the very association that link joins. Claiming it joins
           # the table once, under its own name, instead of twice under an alias.
-          def reusable_table(scope, klass, next_link)
+          def reusable_table(scope, where_clause, klass, next_link)
             # A `LATERAL` subquery takes the scope whole, joins and all, so a chain
             # that may build one has no join of a scope's to reuse out here.
             return if reflection.limits_per_record?
 
             next_reflection, next_table = next_link
 
+            # Nor does one whose source picks its records, which joins a subquery.
+            return if next_reflection.limits_records_of_next_link?
+
             # A table the chain already had to alias is not the scope's to claim.
             return unless Arel::Table === next_table
-            return unless next_reflection.respond_to?(:source_reflection)
 
             # `AssociationReflection#source_reflection` returns itself, so a next
             # link that isn't a through association is covered here too.
@@ -342,9 +352,39 @@ module ActiveRecord
 
             values = scope.joins_values + scope.left_outer_joins_values
             values += scope.eager_load_values | scope.includes_values unless scope.references_values.empty?
-            reused = values.any? { |value| joins_association?(value, klass, source_reflection) }
+            values = values.select { |value| joins_association?(value, klass, source_reflection) }
+            return if values.empty? || read_by_alias?(scope, where_clause, source_reflection)
 
-            next_table if reused
+            # A join nested under a collection can be of another record in it, so its
+            # conditions are not the ones of the records that the next link joins.
+            if source_reflection.collection? && values.any? { |value| nests_joins?(value, klass, source_reflection) }
+              return unless where_clause.may_reference_tables?([source_reflection.table_name, source_reflection.name.to_s])
+            end
+
+            next_table
+          end
+
+          # The first association to join a table takes its name, which the join to
+          # reuse needs. Joins given as is stay in front of the associations, and an
+          # outer join where it is, as it would turn into an inner one.
+          def join_first(scope, klass, reflection)
+            return unless scope.joins_values.any? { |value| joins_association?(value, klass, reflection) }
+
+            position = scope.joins_values.index { |value| value.is_a?(Symbol) || value.is_a?(Hash) }
+            scope.joins_values = scope.joins_values.dup.insert(position, reflection.name)
+          end
+
+          # Whether the conditions read the join by the alias that it takes if its
+          # table is joined already, or is the one of the scope.
+          def read_by_alias?(scope, where_clause, reflection)
+            table_name = scope.model.table_name
+            name = reflection.alias_candidate(table_name)
+            return false unless where_clause.may_reference_tables?([name])
+
+            aliases = Hash.new(0).merge!(table_name => 1)
+            AliasTracker.unnest_joins(scope.spawn.arel(aliases).join_sources).any? do |join|
+              join.left.name == name if join.left.respond_to?(:name)
+            end
           end
 
           # Whether a `joins` value names this association. `joins` flattens arrays
@@ -358,6 +398,12 @@ module ActiveRecord
               value.any? { |name, _nested| Symbol === name && klass._reflect_on_association(name) == reflection }
             else
               false
+            end
+          end
+
+          def nests_joins?(value, klass, reflection)
+            value.is_a?(Hash) && value.any? do |name, nested|
+              nested.present? && joins_association?(name, klass, reflection)
             end
           end
 
@@ -435,10 +481,9 @@ module ActiveRecord
           # be put in whole. Without one, a window function can number each
           # owner's rows for the join to pick from. Without either the join
           # drops its `LIMIT` as before.
-          def partition_join(scope, alias_tracker, applies, own:)
-            # The source picks a record for each record in between, not each owner.
-            reader = applies == :source ? reflection.source_reflection : reflection
-            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reader, scope))
+          def partition_join(scope, alias_tracker, applies, reader, own:)
+            picks_one = (own || applies == :source) && picks_one_record?(reader, scope)
+            return unless scope.has_limit_or_offset? || picks_one
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.
@@ -465,7 +510,8 @@ module ActiveRecord
 
           # Which records the limit merged in here picks for, if any: the
           # association's own and the chain's last link pick for the owners, and
-          # the source for each record in between. One further in reaches neither.
+          # the source of any link for each record in between. The limit of a link
+          # further in, which is not its source's, reaches neither.
           def applied_limits(link, index, length, scope)
             if index.zero?
               if reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
@@ -476,6 +522,9 @@ module ActiveRecord
                 # An order picks the one record of the chain it reads for the owner.
                 :own
               end
+            elsif link.limits_records_of_next_link?
+              # Another association can have joined the links after it already.
+              :source
             elsif index == length - 1 && link.limits_per_record?
               :own
             end

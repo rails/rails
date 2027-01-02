@@ -27,9 +27,9 @@ module TestCaseHelpers
       jobs_manager.clear_jobs
     end
 
-    def wait_for_jobs_to_finish_for(seconds = 60)
+    def wait_for_jobs_to_finish_for(seconds = 60, ids: [@id])
       Timeout.timeout(seconds) do
-        while !job_executed do
+        until ids.all? { |id| job_executed(id) } do
           sleep 0.25
         end
       end

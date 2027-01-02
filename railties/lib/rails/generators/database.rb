@@ -177,7 +177,7 @@ module Rails
         end
 
         def gem
-          ["pg", ["~> 1.1"]]
+          ["pg", ["~> 1.3"]]
         end
 
         def base_package

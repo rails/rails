@@ -12,6 +12,21 @@ require "models/computer"
 class NamedScopingTest < ActiveRecord::TestCase
   fixtures :posts, :authors, :topics, :comments, :author_addresses
 
+  def test_except_and_only_in_a_scope_ignore_the_state_of_the_current_scope
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = nil
+
+      scope :unordered, -> { relation = self; none.scoping { relation.except(:order) } }
+      scope :only_filtered, -> { relation = self; none.scoping { relation.only(:where) } }
+    end
+    topics = klass.where(approved: true).order(:id)
+
+    assert_not_empty topics
+    assert_equal topics.to_a, topics.unordered.sort_by(&:id)
+    assert_equal topics.to_a, topics.only_filtered.sort_by(&:id)
+  end
+
   def test_implements_enumerable
     assert_not_empty Topic.all
 

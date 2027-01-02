@@ -9,11 +9,258 @@
 
     *Vikash Agarwal*
 
+*   Fix `joins`, `left_joins` and `eager_load` leaving out the joins of an
+    association scope that compares its own column with one of a joined table,
+    in that order.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :comments
+      has_many :self_commented_posts, -> {
+        joins(:comments).where(Post.arel_table[:author_id].eq(Comment.arel_table[:author_id]))
+      }, class_name: "Post"
+    end
+
+    Author.joins(:self_commented_posts)
+    # Before: no such column: comments.author_id
+    # After:  the authors who commented on their own posts
+    ```
+
+    If the query joined `comments` itself, the scope was compared with that join
+    instead, so `Author.joins(:comments).joins(:self_commented_posts)` also
+    joined posts without a comment by their author. It no longer does. To compare
+    with a table that the query joins, leave `joins` out of the scope.
+
+    *Ryuta Kamizono*
+
+*   Fix using a relation loaded with `load_async` in another query canceling its
+    own query.
+
+    If the query hadn't started yet, reading the relation afterwards raised:
+
+    ```ruby
+    posts = Post.order(:title).load_async
+    first_posts = posts.limit(3).to_a
+
+    posts.to_a
+    # Before: raises ActiveRecord::FutureResult::Canceled
+    # After:  the posts
+    ```
+
+    *Rafael Mendonça França*
+
+*   Don't mark a serialized attribute as changed when its stored value is only
+    encoded differently from what the coder writes.
+
+    Reading a serialized or `store` attribute compared the stored bytes with a
+    fresh encoding of the value, so a value encoded any other way made the record
+    dirty as soon as it was read: JSON written with the HTML escaping
+    `ActiveRecord::Coders::JSON` used before 8.1.4 or by a database's own JSON
+    functions (`{"identified": true}`), and an empty value stored as `{}` instead
+    of `NULL`. Every such record issued a needless UPDATE when saved, and Active
+    Storage didn't save a preview image attached to such a blob, because `attach`
+    defers saving a record that already has changes. When the bytes differ, the
+    loaded values are now compared, and equal ones by what the coder writes.
+
+    *Andrew K. Fader*
+
+*   Fix loading a `has_many` with `autosave: true` losing unsaved changes.
+
+    Loading the association leaves out the saved records it held in memory that
+    the database didn't return, so saving the owner didn't save their changes.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :favorites, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    membership = member.favorites.create!(favorite: false)
+    membership.favorite = true
+    member.favorites.to_a # => []
+    member.save!
+
+    # Before
+    membership.reload.favorite # => false
+
+    # After
+    membership.reload.favorite # => true
+    ```
+
+    *Rafael Mendonça França*
+
+*   Bump the minimum version of the `pg` gem to 1.3.
+
+    Earlier versions cannot be used with Ruby 3.3, the oldest Ruby version
+    that Rails supports.
+
+    *Yasuo Honda*
+
+*   Fix `eager_load` and `joins` of a nested `has_many :through` with a
+    `source_type:` ignoring the scope of the source association.
+
+    ```ruby
+    class Tag < ActiveRecord::Base
+      has_many :featured_taggings, -> { where(featured: true) }, class_name: "Tagging"
+    end
+
+    class Shop < ActiveRecord::Base
+      has_many :tags
+      has_many :featured_taggings, through: :tags
+      has_many :posts, through: :featured_taggings, source: :taggable, source_type: "Post"
+    end
+    ```
+
+    `Shop.eager_load(:posts)` and `Shop.joins(:posts)` also returned the posts
+    of taggings that are not featured. They now return the same posts as
+    `shop.posts` and `Shop.preload(:posts)`.
+
+    *Ryuta Kamizono*
+
+*   Keep an assigned `id` when creating a record fails.
+
+    The `id` was reset with the rest of the record state, even if the record was
+    never inserted, while the other assigned attributes were kept.
+
+    ```ruby
+    post = Post.new
+    post.update(id: 1000, title: nil) # => false
+
+    # Before
+    post.id # => nil
+
+    # After
+    post.id # => 1000
+    ```
+
+    If creating the record failed because the `id` is already taken, saving it
+    again raises `ActiveRecord::RecordNotUnique` again, instead of inserting it
+    with a generated `id`.
+
+    *Ryuta Kamizono*
+
+*   Fix counter caches of namespaced models, and of models defined after the
+    `belongs_to`, being written like other attributes.
+
+    ```ruby
+    module Shop
+      class Category < ActiveRecord::Base
+        has_many :links
+      end
+
+      class Link < ActiveRecord::Base
+        belongs_to :category, counter_cache: true
+      end
+    end
+
+    category.links_count # => 1
+    category.update!(links_count: 7)
+    category.reload.links_count
+    # Before: 7
+    # After:  1
+    ```
+
+    `belongs_to` looked for a top-level `Category`, and only when it was
+    defined, so `Shop::Category` didn't know that `links_count` is a counter
+    cache.
+
+    Fixes #55133.
+
+    *Rafael Mendonça França*
+
+*   Match `NULL` rows when a query value normalizes to `nil` and the attribute
+    is encrypted more than once.
+
+    With `normalizes :name, with: ->(name) { name.presence }` and two
+    deterministic `encrypts :name`, `where(name: "")` found nothing. It now
+    finds records whose name is `NULL`, as it does with one `encrypts`.
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` with `autosave: true` losing unsaved changes.
+
+    When no record in the database matched the association, `size` dropped the
+    saved records it held in memory, so saving the owner didn't save their changes.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :favorites, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    membership = member.favorites.create!(favorite: false)
+    membership.favorite = true
+    member.favorites.size # => 0
+    member.save!
+
+    # Before
+    membership.reload.favorite # => false
+
+    # After
+    membership.reload.favorite # => true
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix merging a `disable_joins` association with an `offset` into another
+    relation.
+
+    The records are sorted in Ruby if the association goes through an ordered
+    one, but the merged query applied the `offset` without that order:
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    Comment.merge(author.comments.offset(1))
+    # Before: skips whichever comment the database returns first
+    # After:  skips the comment of the first post
+    ```
+
+    *Ryuta Kamizono*
+
+*   Return a relation from `limit` on a `disable_joins` association that goes
+    through an ordered one.
+
+    It returned an array, so chaining on it raised, and so did `find`,
+    `find_by`, `take`, and `last`, which use it.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    author.comments.limit(2).where(spam: false)
+    # Before: raises NoMethodError
+    # After:  the first two that aren't spam, in the order of the posts
+    ```
+
+    *Thomas Klemm*
+
+*   Fix `FrozenError` when replacing a `has_one` with a record that can't be saved.
+
+    It was raised if the previous record was destroyed, by `dependent: :destroy`
+    or `dependent: :delete`, or already before the assignment:
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :destroy
+    end
+
+    user.profile = Profile.new(name: nil) # invalid
+    # Before: FrozenError: can't modify frozen attributes
+    # After:  ActiveRecord::RecordNotSaved: Failed to save the new associated profile.
+    ```
+
+    *Andrei Fedoseev*
+
 *   Fix `distinct` subqueries ordered by a column they do not select on
     PostgreSQL.
 
-    The order is left out without a limit, as it doesn't change which values the
-    subquery returns.
+    The order is left out without a limit, as it doesn't change which values of a
+    column the subquery returns. It is kept if the `select` has anything but
+    columns, such as SQL.
 
     ```ruby
     Author.where(id: Post.distinct.select(:author_id).order(:created_at))

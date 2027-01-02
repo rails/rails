@@ -9,7 +9,16 @@ module ActiveRecord
   module Calculations
     COUNT_COLUMN_ALIAS = Arel::Nodes::SqlLiteral.new("count_column", retryable: true, preparable: true).freeze # :nodoc:
     SUBQUERY_FOR_COUNT_ALIAS = Arel.sql("subquery_for_count", retryable: true).freeze # :nodoc:
-    AGGREGATE_FUNCTION = /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|\w+_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE)\s*\(/i # :nodoc:
+    # Without ANY_VALUE and ST_COLLECT, which are plain functions on some databases.
+    AGGREGATE_FUNCTION = /
+      \b(?:
+        COUNT|SUM|TOTAL|AVG|MIN|MAX|MEDIAN|PERCENTILE|PERCENTILE_CONT|PERCENTILE_DISC|WITHIN\s+GROUP|
+        STD|STDDEV\w*|VARIANCE|VAR_POP|VAR_SAMP|COVAR_POP|COVAR_SAMP|CORR|REGR_\w+|
+        BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|
+        GROUP_CONCAT|\w+_AGG(?:_UNIQUE)?(?:_STRICT)?|XMLAGG|JSON_ARRAYAGG|JSON_OBJECTAGG|
+        JSONB?_GROUP_(?:ARRAY|OBJECT)|GEOPOLY_GROUP_BBOX
+      )\s*\(
+    /ix # :nodoc:
     private_constant :AGGREGATE_FUNCTION
 
     class ColumnAliasTracker # :nodoc:
@@ -574,7 +583,7 @@ module ActiveRecord
       # The first joined row belongs to the first record, so there is no need to
       # look for that record before reading the row.
       def first_row_with_includes(column_names)
-        return unless has_include?(column_names.first) && group_values.empty? && distinct_on_values.empty?
+        return unless has_include?(column_names.first)
         return if offset_value && limits_distinct_values?
 
         columns = arel_columns(column_names, references: false)

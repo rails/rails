@@ -1224,6 +1224,25 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
+  def test_destroy_and_delete_ignore_mark_as_destroyed_of_the_model
+    klass = Class.new(Topic) do
+      def self.name; "Topic"; end
+      def mark_as_destroyed; end
+    end
+
+    destroyed = klass.create!
+    assert_same destroyed, destroyed.destroy
+    assert_predicate destroyed, :destroyed?
+    assert_predicate destroyed, :frozen?
+    assert_not Topic.exists?(destroyed.id)
+
+    deleted = klass.create!
+    assert_same deleted, deleted.delete
+    assert_predicate deleted, :destroyed?
+    assert_predicate deleted, :frozen?
+    assert_not Topic.exists?(deleted.id)
+  end
+
   def test_destroy_for_a_failed_to_destroy_cpk_record
     book = cpk_books(:cpk_great_author_first_book)
     book.fail_destroy = true

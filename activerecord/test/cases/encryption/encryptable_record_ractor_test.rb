@@ -116,6 +116,17 @@ if RUBY_VERSION >= "4.0"
       assert_equal ["dynamic", "<untitled>", { "a" => 1 }], result
     end
 
+    test "queries by an attribute serialized before and after encrypts" do
+      model = book_class do
+        serialize :format, coder: JSON
+        encrypts :format, deterministic: true
+        serialize :format, coder: JSON
+      end
+      model.create!(format: { "a" => 1 })
+
+      assert_equal 1, on_shareable(model) { |m| m.where(format: { "a" => 1 }).count }
+    end
+
     test "encrypt and decrypt" do
       ActiveRecord::Encryption.config.support_unencrypted_data = true
       model = book_class { encrypts :name, deterministic: true }

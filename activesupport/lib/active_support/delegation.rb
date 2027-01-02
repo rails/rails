@@ -28,6 +28,11 @@ module ActiveSupport
         @delegate_dc_obj = delegated_obj
       end
 
+      # Delegator can't ask another delegator on a non-main Ractor. Like there, private methods aren't delegated.
+      def respond_to_missing?(name, _include_private)
+        __getobj__.respond_to?(name)
+      end
+
       def __setobj__(obj)
         __raise__ ::ArgumentError, "cannot delegate to self" if equal?(obj)
         @delegate_dc_obj = obj

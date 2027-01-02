@@ -498,7 +498,7 @@ module ActiveModel
     #
     #: (String | Symbol) -> top
     def read_attribute_for_validation(attribute)
-      send(attribute) if respond_to?(attribute, true)
+      __send__(attribute) if respond_to?(attribute, true)
     end
 
     # Returns the context when running validations.

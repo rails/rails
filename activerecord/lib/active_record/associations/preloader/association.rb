@@ -490,6 +490,8 @@ module ActiveRecord
         # The keys of a through association's query are the records in between,
         # so its subquery is correlated to the owners at the end of the chain.
         class OwnerChain # :nodoc:
+          include SourceLimit
+
           attr_reader :model
 
           # The owner each row came back for, where the keys of the records in
@@ -550,7 +552,7 @@ module ActiveRecord
           def correlate(relation, owners_table = nil)
             # The chain takes an alias for a table that it reads twice, as it does for
             # loading the association, or that the scope joins in its own SQL.
-            tracker = relation.alias_tracker(written_joins(relation))
+            tracker = relation.alias_tracker(relation.written_joins)
             tables = chain.each_with_index.map do |link, index|
               next link.klass.arel_table if index.zero?
 
@@ -575,6 +577,9 @@ module ActiveRecord
               unless scope
                 scope = link.join_scope(tables[index], foreign_table, foreign_klass)
                 scope.where_clause -= Relation::WhereClause.new(tie)
+                if next_link = chain[index + 1]
+                  match_source_records(scope, link, tables[index], next_link, foreign_table)
+                end
               end
               ties << tie
               scopes << scope
@@ -613,16 +618,6 @@ module ActiveRecord
               ids = @picked_link_records.map { |record| keys.map { |key| record.read_attr(key) } }.uniq
               keys, ids = keys.first, ids.flatten(1) if keys.one?
               link.build_scope(table).where(keys => ids)
-            end
-
-            # Joins given as SQL or Arel nodes, which keep the names written there.
-            def written_joins(relation)
-              relation.joins_values.filter_map do |join|
-                case join
-                when String then Arel::Nodes::StringJoin.new(Arel.sql(join.strip))
-                when Arel::Nodes::Join then join
-                end
-              end
             end
 
             # Only conditions on other tables need the joins. They are left out

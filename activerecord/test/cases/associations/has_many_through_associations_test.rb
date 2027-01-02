@@ -81,6 +81,24 @@ class NestedJoinCategorization < ActiveRecord::Base
   has_many :author_categorizations, through: :author, source: :general_categorizations
 end
 
+class SourceTypeAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+
+  has_many :general_posts, -> { joins(:categories).where("categories.name": "General") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :general_taggings, through: :general_posts, source: :taggings
+  has_many :posts_of_general_taggings, through: :general_taggings, source: :taggable, source_type: "Post"
+
+  has_many :first_tagged_posts, -> { joins(:taggings).where("taggings.comment": "first") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :first_taggings, through: :first_tagged_posts, source: :taggings
+  has_many :posts_of_first_taggings, through: :first_taggings, source: :taggable, source_type: "Post"
+
+  has_many :posts, foreign_key: :author_id
+  has_many :taggings_commented_first, through: :posts, source: :first_taggings
+  has_many :posts_of_taggings_commented_first, through: :taggings_commented_first, source: :taggable, source_type: "Post"
+end
+
 class CategoryWithThroughCounterCache < Category
   has_many :authors, through: :categorizations, counter_cache: :categorizations_count
 end
@@ -175,6 +193,54 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))}/, sql)
 
     assert_equal [categories(:general)], authors(:david).nested_hash_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_reads_nested_strings_as_names
+    ["posts", ["posts"], [:categorizations, "posts"], [{ posts: "author" }, "categorizations"]].each do |nested|
+      author = Class.new(ActiveRecord::Base) do
+        def self.name = "Author"
+
+        has_many :welcome_categorizations, -> {
+          joins({ category: nested }, "INNER JOIN authors writers ON writers.id = categorizations.author_id")
+            .where("posts.title": "Welcome to the weblog").where("writers.name = 'David'")
+        }, class_name: "Categorization", foreign_key: :author_id
+        has_many :welcome_categories, through: :welcome_categorizations, source: :category
+      end.find(authors(:david).id)
+
+      assert_equal [categories(:general)], author.welcome_categories.uniq, nested.inspect
+    end
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_a_table
+    author = SourceTypeAuthor.find(authors(:david).id)
+    expected = [posts(:welcome), posts(:thinking)]
+
+    assert_equal expected, author.posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal [author] * 2, SourceTypeAuthor.joins(:posts_of_general_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_the_through_table
+    author = SourceTypeAuthor.find(authors(:bob).id)
+    # The scope picks the posts by one of their taggings, and all of them are read.
+    expected = [posts(:misc_by_bob)] * 3 + [posts(:other_by_bob)]
+
+    assert_equal expected, author.posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected.uniq, SourceTypeAuthor.eager_load(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal [author] * 4, SourceTypeAuthor.joins(:posts_of_first_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_applies_the_scope_of_the_source_of_the_through_association
+    author = SourceTypeAuthor.find(authors(:mary).id)
+    # The tagging of `misc_by_mary` has no comment.
+    expected = [posts(:other_by_mary)]
+
+    assert_equal expected, author.posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal [author], SourceTypeAuthor.joins(:posts_of_taggings_commented_first).where(id: author.id)
   end
 
   def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
@@ -1091,6 +1157,141 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     post.skimmers.delete(person)
 
     assert_equal [other_reader], post.readers.reload
+  end
+
+  class LimitedThroughPerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    with_options class_name: "::Reference", foreign_key: :person_id do
+      has_many :references
+      has_many :first_references, -> { order(:id).limit(2) }, limits_per_record: true
+      has_many :second_references, -> { order(:id).offset(1).limit(1) }, limits_per_record: true
+      has_one :last_reference, -> { order(id: :desc) }, limits_per_record: true
+    end
+
+    with_options source: :job do
+      has_many :first_jobs, through: :first_references
+      has_many :first_jobs_destroy, through: :first_references, dependent: :destroy
+      has_many :first_jobs_nullify, through: :first_references, dependent: :nullify
+      has_many :second_jobs, through: :second_references
+      has_many :last_jobs, through: :last_reference
+    end
+  end
+
+  def create_limited_through_person
+    person = LimitedThroughPerson.create!(first_name: "person")
+    person.references.create!([{ job: jobs(:unicyclist) }, { job: jobs(:magician) }, { job: jobs(:unicyclist) }])
+    person
+  end
+
+  def test_delete_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.delete(jobs(:unicyclist))
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify = [jobs(:magician)]
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_through_an_offset_deletes_the_through_record_it_picks
+    person = create_limited_through_person
+
+    person.second_jobs.delete(jobs(:unicyclist))
+    assert_equal 3, person.references.count
+
+    person.second_jobs.delete(jobs(:magician))
+    assert_equal [jobs(:unicyclist).id] * 2, person.references.pluck(:job_id)
+  end
+
+  def test_delete_through_a_has_one_deletes_the_through_record_its_order_picks
+    person = create_limited_through_person
+
+    person.last_jobs.delete(jobs(:magician))
+    assert_equal 3, person.references.count
+
+    person.last_jobs.delete(jobs(:unicyclist))
+    assert_equal [jobs(:unicyclist).id, jobs(:magician).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  class LimitedThroughOrder < Cpk::Order
+    has_many :first_books, -> { order(:id).limit(2) }, class_name: "Cpk::Book", foreign_key: [:shop_id, :order_id],
+      limits_per_record: true
+    has_many :first_authors, through: :first_books, source: :author
+  end
+
+  def test_delete_through_a_limit_on_a_composite_primary_key
+    order = LimitedThroughOrder.create!(id: [1, 2_000])
+    author, other_author = Cpk::Author.create!(name: "a"), Cpk::Author.create!(name: "b")
+    order.books.create!(id: [author.id, 2_001])
+    order.books.create!(id: [other_author.id, 2_002])
+    order.books.create!(id: [author.id, 2_003])
+
+    order.first_authors.delete(author)
+
+    assert_equal [2_002, 2_003], order.books.reload.map(&:id_value).sort
   end
 
   def test_associate_with_create_and_no_options

@@ -633,7 +633,7 @@ module ActiveRecord
       @new_record               = true
       @previously_new_record    = false
       @destroyed                = false
-      @_start_transaction_state = nil
+      @_write_log               = nil
 
       super
     end
@@ -966,7 +966,7 @@ module ActiveRecord
         @destroyed                = false
         @marked_for_destruction   = false
         @destroyed_by_association = nil
-        @_start_transaction_state = nil
+        @_write_log               = nil
 
         klass = self.class
 
