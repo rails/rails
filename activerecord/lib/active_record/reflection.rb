@@ -774,7 +774,7 @@ module ActiveRecord
       # it, as a class that takes precedence may still be defined.
       def find_klass # :nodoc:
         klass = "::#{class_name}".safe_constantize if active_record.name&.demodulize == class_name
-        klass || active_record.find_type(class_name)
+        klass || active_record._find_type(class_name)
       end
 
       attr_reader :type, :foreign_type, :extensions

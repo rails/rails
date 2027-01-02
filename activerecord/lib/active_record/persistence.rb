@@ -675,7 +675,7 @@ module ActiveRecord
       touch = attributes.delete("touch")
       attributes.with_defaults!(self.class.touch_attributes_for_option(touch))
 
-      log_write
+      _log_write
       update_constraints = _query_constraints_hash
 
       log_updated_columns(attributes.keys) do

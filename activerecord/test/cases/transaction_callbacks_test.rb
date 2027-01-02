@@ -229,6 +229,19 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
     assert_equal [:commit_on_create], new_record.history
   end
 
+  def test_call_after_commit_on_create_when_the_model_defines_transaction_actions
+    klass = Class.new(TopicWithCallbacks) do
+      def self.name; "TopicWithCallbacks"; end
+      def transaction_actions; []; end
+    end
+
+    topic = klass.new(title: "New topic", written_on: Date.today)
+    add_transaction_execution_blocks(topic)
+
+    topic.save!
+    assert_equal [:commit_on_create], topic.history
+  end
+
   def test_only_call_after_commit_on_create_after_transaction_commits_for_new_record_if_create_succeeds_creating_through_association
     topic = TopicWithCallbacks.create!(title: "New topic", written_on: Date.today)
     reply = topic.replies.create
