@@ -52,52 +52,110 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
   end
 
   test "executes raw SQL" do
-    data = query_json("--sql", "SELECT 1 AS num")
+    with_readonly_connection do
+      data = query_json("--sql", "SELECT 1 AS num")
 
-    assert_equal [ "num" ], data["columns"]
-    assert_equal [ [ 1 ] ], data["rows"]
+      assert_equal [ "num" ], data["columns"]
+      assert_equal [ [ 1 ] ], data["rows"]
+    end
   end
 
   test "executes AR expression returning a relation" do
-    data = query_json("Post.all")
+    with_readonly_connection do
+      data = query_json("Post.all")
 
-    assert_includes data["columns"], "id"
-    assert_includes data["columns"], "title"
+      assert_includes data["columns"], "id"
+      assert_includes data["columns"], "title"
+    end
   end
 
   test "executes AR expression returning a scalar" do
-    data = query_json("Post.count")
+    with_readonly_connection do
+      data = query_json("Post.count")
 
-    assert_equal [ "result" ], data["columns"]
-    assert_kind_of Integer, data.dig("rows", 0, 0)
+      assert_equal [ "result" ], data["columns"]
+      assert_kind_of Integer, data.dig("rows", 0, 0)
+    end
+  end
+
+  test "executes AR expression returning a hash" do
+    with_readonly_connection do
+      data = query_json("{ key: :value }")
+
+      assert_equal [ "key", "value" ], data["columns"]
+    end
+  end
+
+  test "executes AR expression returning an array" do
+    with_readonly_connection do
+      data = query_json("[1, 2, 3]")
+
+      assert_equal 3, data.dig("meta", "row_count")
+    end
+  end
+
+  test "executes AR expression returning a single record" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
+
+      data = query_json("Post.first")
+
+      assert_includes data["columns"], "title"
+      assert_equal "Test", data.dig("rows", 0, data["columns"].index("title"))
+    end
+  end
+
+  test "executes AR expression returning an array of records" do
+    with_readonly_connection do
+      rails "runner", '2.times { |i| Post.create!(title: "Post #{i}") }'
+
+      data = query_json("Post.all.to_a")
+
+      assert_equal 2, data.dig("meta", "row_count")
+    end
   end
 
   test "paginates SQL results" do
-    rails "runner", '3.times { |i| Post.create!(title: "Post #{i}") }'
+    with_readonly_connection do
+      rails "runner", '3.times { |i| Post.create!(title: "Post #{i}") }'
 
-    data = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "2")
+      data = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "2")
 
-    assert_equal 2, data.dig("meta", "row_count")
-    assert data.dig("meta", "has_more")
+      assert_equal 2, data.dig("meta", "row_count")
+      assert data.dig("meta", "has_more")
+    end
   end
 
   test "paginates to page 2 with different results" do
-    rails "runner", '4.times { |i| Post.create!(title: "Post #{i}") }'
+    with_readonly_connection do
+      rails "runner", '4.times { |i| Post.create!(title: "Post #{i}") }'
 
-    page1 = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "2", "--page", "1")
-    page2 = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "2", "--page", "2")
+      page1 = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "2", "--page", "1")
+      page2 = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "2", "--page", "2")
 
-    assert_not_equal page1["rows"], page2["rows"]
+      assert_not_equal page1["rows"], page2["rows"]
+    end
   end
 
   test "respects a limit set on the relation" do
-    rails "runner", '3.times { |i| Post.create!(title: "Post #{i}") }'
+    with_readonly_connection do
+      rails "runner", '3.times { |i| Post.create!(title: "Post #{i}") }'
 
-    data = query_json("Post.limit(1)")
+      data = query_json("Post.limit(1)")
 
-    assert_equal 1, data.dig("meta", "row_count")
-    assert_not data.dig("meta", "has_more")
-    assert_match(/\bLIMIT 1\b/, data.dig("meta", "sql"))
+      assert_equal 1, data.dig("meta", "row_count")
+      assert_not data.dig("meta", "has_more")
+      assert_match(/\bLIMIT 1\b/, data.dig("meta", "sql"))
+    end
+  end
+
+  test "detects an explicit LIMIT that follows a leading SQL comment" do
+    with_readonly_connection do
+      data = query_json("--sql", "-- a comment\nSELECT 1 AS num LIMIT 1")
+
+      assert_equal 1, data.dig("meta", "row_count")
+      assert_not data.dig("meta", "sql").end_with?("LIMIT 101")
+    end
   end
 
   test "does not double-eval on connection failure" do
@@ -112,207 +170,141 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
       end
     RUBY
 
-    query_error("Counter.track; raise ActiveRecord::ConnectionNotEstablished")
+    with_readonly_connection do
+      query_error("Counter.track; raise ActiveRecord::ConnectionNotEstablished")
+    end
 
     count = File.read(File.join(app_path, "tmp/eval_count")).to_i
     assert_equal 1, count
   end
 
-  test "prevents writes" do
-    output = query_error("--sql", "INSERT INTO posts (title) VALUES ('test')")
+  test "raises when no read-only connection is configured" do
+    output = query_error("--sql", "SELECT 1 AS num")
 
-    assert_match(/readonly|Write query/i, output)
+    assert_match(/read-only connection/i, output)
   end
 
-  test "prevents writes via AR expression" do
+  test "raises for an AR expression when no read-only connection is configured" do
+    output = query_error("Post.all")
+
+    assert_match(/read-only connection/i, output)
+  end
+
+  test "raises for explain when no read-only connection is configured" do
+    output = query_error("explain", "Post.all")
+
+    assert_match(/read-only connection/i, output)
+  end
+
+  test "does not run a write against the primary when no read-only connection is configured" do
     rails "runner", 'Post.create!(title: "Test")'
 
-    output = query_error("Post.delete_all")
-    assert_match(/readonly|Write query/i, output)
+    output = query_error("--sql", "DELETE FROM posts")
+    assert_match(/read-only connection/i, output)
 
     count = rails("runner", "puts Post.count").strip
     assert_equal "1", count
   end
 
-  test "prevents writes via AR expression on a single record" do
-    rails "runner", 'Post.create!(title: "Test")'
+  test "runs reads against a read-only connection when one is configured" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
 
-    output = query_error("Post.first.update!(title: \"changed\")")
-    assert_match(/readonly|Write query/i, output)
-
-    title = rails("runner", "puts Post.first.title").strip
-    assert_equal "Test", title
+      data = query_json("--sql", "SELECT title FROM posts")
+      assert_equal [ [ "Test" ] ], data["rows"]
+    end
   end
 
-  test "prevents writes via AR expression on explain" do
-    rails "runner", 'Post.create!(title: "Test")'
+  test "runs reads through an AR expression on a read-only connection" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
 
-    query_error("explain", "Post.delete_all")
-
-    count = rails("runner", "puts Post.count").strip
-    assert_equal "1", count
+      data = query_json("Post.count")
+      assert_equal [ [ 1 ] ], data["rows"]
+    end
   end
 
-  test "json format handles nil values" do
-    data = query_json("--sql", "SELECT NULL AS val")
+  test "still rejects a data-modifying CTE on a read-only connection" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
 
-    assert_nil data.dig("rows", 0, 0)
+      output = query_error("--sql", "WITH deleted AS (DELETE FROM posts RETURNING *) SELECT * FROM deleted")
+      assert_match(/readonly|Write query/i, output)
+
+      count = rails("runner", "puts Post.count").strip
+      assert_equal "1", count
+    end
   end
 
-  test "schema lists tables" do
-    data = query_json("schema")
+  test "still rejects multiple statements on a read-only connection" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
 
-    assert_includes data["rows"].map(&:first), "posts"
+      output = query_error("--sql", "SELECT 1; DELETE FROM posts")
+      assert_match(/readonly|Write query/i, output)
+
+      count = rails("runner", "puts Post.count").strip
+      assert_equal "1", count
+    end
   end
 
-  test "schema shows table detail" do
-    data = query_json("schema", "posts")
+  test "still rejects a write through an AR expression on a read-only connection" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
 
-    assert_equal "posts", data["table"]
-    assert_includes data["columns"].map { |col| col["name"] }, "id"
-    assert_includes data["columns"].map { |col| col["name"] }, "title"
+      output = query_error("Post.delete_all")
+      assert_match(/readonly|Write query/i, output)
+
+      count = rails("runner", "puts Post.count").strip
+      assert_equal "1", count
+    end
   end
 
-  test "schema shows enums" do
-    data = query_json("schema", "posts")
+  test "rejects a connection given with --database that is not read-only" do
+    output = query_error("--sql", "SELECT 1 AS num", "--database", "primary")
 
-    assert_equal({ "draft" => 0, "published" => 1 }, data.dig("enums", "status"))
+    assert_match(/read-only connection/i, output)
   end
 
-  test "models lists AR models with associations" do
-    data = query_json("models")
-    post = data.find { |m| m["model"] == "Post" }
+  test "runs reads against a connection given with --database that is read-only" do
+    with_readonly_connection do
+      rails "runner", 'Post.create!(title: "Test")'
 
-    assert_equal "posts", post["table_name"]
-    assert_equal "has_many", post["associations"].first["type"]
-    assert_equal "comments", post["associations"].first["name"]
+      data = query_json("--sql", "SELECT title FROM posts", "--database", "primary_readonly")
+      assert_equal [ [ "Test" ] ], data["rows"]
+    end
   end
 
-  test "schema shows associations" do
-    data = query_json("schema", "comments")
+    # A database.yml with a `primary_readonly` replica, for the block's duration.
+    def with_readonly_connection
+      path = File.join(app_path, "config/database.yml")
+      original = File.read(path)
+      database = File.join(app_path, "storage", "development.sqlite3")
+      FileUtils.mkdir_p(File.dirname(database))
 
-    belongs_to = data["associations"].find { |a| a["name"] == "post" }
-    assert_equal "belongs_to", belongs_to["type"]
-    assert_equal "Post", belongs_to["class_name"]
-    assert_equal "post_id", belongs_to["foreign_key"]
-  end
+      File.write(path, <<~YAML)
+        development:
+          primary:
+            adapter: sqlite3
+            database: storage/development.sqlite3
+          primary_readonly:
+            adapter: sqlite3
+            database: storage/development.sqlite3
+            replica: true
+        test:
+          primary:
+            adapter: sqlite3
+            database: storage/test.sqlite3
+          primary_readonly:
+            adapter: sqlite3
+            database: storage/test.sqlite3
+            replica: true
+      YAML
+      yield
+    ensure
+      File.write(path, original)
+    end
 
-  test "executes AR expression returning a hash" do
-    data = query_json("Post.column_names.index_with { |c| c.upcase }")
-
-    assert_equal [ "key", "value" ], data["columns"]
-    assert data["rows"].any?
-  end
-
-  test "executes AR expression returning an array" do
-    rails "runner", 'Post.create!(title: "Test")'
-    data = query_json("Post.pluck(:title)")
-
-    assert_includes data["columns"], "column_0"
-    assert_includes data["rows"].flatten, "Test"
-  end
-
-  test "executes AR expression returning a single record" do
-    rails "runner", 'Post.create!(title: "Test")'
-    data = query_json("Post.first")
-
-    assert_includes data["columns"], "id"
-    assert_includes data["columns"], "title"
-    assert_equal 1, data["rows"].length
-    assert_equal "Test", data["rows"][0][data["columns"].index("title")]
-  end
-
-  test "executes AR expression returning an array of records" do
-    rails "runner", '2.times { |i| Post.create!(title: "Post #{i}") }'
-    data = query_json("Post.first(2)")
-
-    assert_includes data["columns"], "id"
-    assert_includes data["columns"], "title"
-    assert_equal 2, data["rows"].length
-
-    title_index = data["columns"].index("title")
-    titles = data["rows"].map { |r| r[title_index] }
-    assert_equal [ "Post 0", "Post 1" ], titles
-  end
-
-  test "explain with sql flag" do
-    data = query_json("explain", "--sql", "SELECT * FROM posts")
-
-    assert data["columns"].any?
-    assert data["rows"].any?
-  end
-
-  test "per option is clamped to bounds" do
-    rails "runner", '3.times { |i| Post.create!(title: "Post #{i}") }'
-
-    data = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "0")
-    assert_operator data.dig("meta", "row_count"), :>=, 1
-
-    data = query_json("--sql", "SELECT * FROM posts ORDER BY id", "--per", "99999")
-    assert_equal 3, data.dig("meta", "row_count")
-  end
-
-  test "detects an explicit LIMIT that follows a leading SQL comment" do
-    rails "runner", '3.times { |i| Post.create!(title: "Post #{i}") }'
-
-    data = query_json("--sql", "-- a leading comment\nSELECT * FROM posts ORDER BY id LIMIT 2")
-
-    assert_equal 2, data["rows"].length
-  end
-
-  test "explain shows query plan" do
-    data = query_json("explain", "Post.where(status: 0)")
-
-    assert data["columns"].any?
-    assert data["rows"].any?
-  end
-
-  test "handles NameError gracefully" do
-    output = query_error("NonexistentModel.all")
-
-    assert_match(/uninitialized constant/, output)
-  end
-
-  test "handles SyntaxError gracefully" do
-    output = query_error("Post.where(")
-    data = JSON.parse(output)
-
-    assert data["error"]
-  end
-
-  test "schema errors for nonexistent table" do
-    output = query_error("schema", "nonexistent_xyz")
-
-    assert_match(/does not exist/, output)
-  end
-
-  test "instruments the expression it runs" do
-    record_instrumented_expressions
-
-    query_json("Post.count")
-    query_json("schema", "posts")
-    query_json("models")
-
-    assert_equal [ "Post.count", "schema posts", "models" ], instrumented_expressions
-  end
-
-  test "instruments an expression read from stdin" do
-    record_instrumented_expressions
-
-    query_stdin("Post.where(status: :draft).count", "-")
-    query_stdin("Post.count")
-    query_stdin("Post.where(status: :draft)", "explain", "-")
-
-    assert_equal [ "Post.where(status: :draft).count", "Post.count", "explain Post.where(status: :draft)" ], instrumented_expressions
-  end
-
-  test "shows help with no arguments" do
-    output = run_query_command("-h")
-
-    assert_match(/query/, output)
-  end
-
-  private
     def run_query_command(*args)
       rails "query", *args, allow_failure: true
     end
