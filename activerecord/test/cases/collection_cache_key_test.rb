@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/author"
 require "models/computer"
 require "models/developer"
 require "models/mentor"
@@ -13,7 +14,7 @@ require "models/cpk"
 
 module ActiveRecord
   class CollectionCacheKeyTest < ActiveRecord::TestCase
-    fixtures :developers, :projects, :developers_projects, :topics, :comments, :posts
+    fixtures :developers, :projects, :developers_projects, :topics, :comments, :posts, :authors
 
     test "collection_cache_key on model" do
       assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, Developer.collection_cache_key)
@@ -33,39 +34,41 @@ module ActiveRecord
     end
 
     test "cache_key for relation with limit" do
-      developers = Developer.where(salary: 100000).order(updated_at: :desc).limit(5)
+      developers = Developer.where(salary: 100000).order(updated_at: :desc, id: :asc).limit(5)
       last_developer_timestamp = developers.first.updated_at
 
-      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers.cache_key)
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/, developers.cache_key)
 
-      /\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/ =~ developers.cache_key
+      /\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/ =~ developers.cache_key
 
       assert_equal ActiveSupport::Digest.hexdigest(developers.to_sql), $1
       assert_equal developers.count.to_s, $2
       assert_equal last_developer_timestamp.to_fs(ActiveRecord::Base.cache_timestamp_format), $3
+      assert_equal ActiveSupport::Digest.hexdigest(developers.map { |developer| [developer.id.to_s] }.inspect), $4
     end
 
     test "cache_key for relation with custom select and limit" do
-      developers = Developer.where(salary: 100000).order(updated_at: :desc).limit(5)
+      developers = Developer.where(salary: 100000).order(updated_at: :desc, id: :asc).limit(5)
       developers_with_select = developers.select("developers.*")
       last_developer_timestamp = developers.first.updated_at
 
-      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers_with_select.cache_key)
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/, developers_with_select.cache_key)
 
-      /\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/ =~ developers_with_select.cache_key
+      /\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/ =~ developers_with_select.cache_key
 
       assert_equal ActiveSupport::Digest.hexdigest(developers_with_select.to_sql), $1
       assert_equal developers.count.to_s, $2
       assert_equal last_developer_timestamp.to_fs(ActiveRecord::Base.cache_timestamp_format), $3
+      assert_equal ActiveSupport::Digest.hexdigest(developers.map { |developer| [developer.id.to_s] }.inspect), $4
     end
 
     test "cache_key for loaded relation" do
-      developers = Developer.where(salary: 100000).order(updated_at: :desc).limit(5).load
+      developers = Developer.where(salary: 100000).order(updated_at: :desc, id: :asc).limit(5).load
       last_developer_timestamp = developers.first.updated_at
 
-      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers.cache_key)
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/, developers.cache_key)
 
-      /\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/ =~ developers.cache_key
+      /\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/ =~ developers.cache_key
 
       assert_equal ActiveSupport::Digest.hexdigest(developers.to_sql), $1
       assert_equal developers.count.to_s, $2
@@ -331,14 +334,14 @@ module ActiveRecord
     test "cache_key with a relation having distinct and order" do
       developers = Developer.distinct.order(:salary).limit(5)
 
-      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers.cache_key)
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/, developers.cache_key)
       assert_not_predicate developers, :loaded?
     end
 
     test "cache_key with a relation having custom select and order" do
       developers = Developer.select("name AS dev_name").order("dev_name DESC").limit(5)
 
-      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers.cache_key)
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)-(\h+)\z/, developers.cache_key)
     end
 
     test "cache_key with a relation having fallback_order" do
@@ -375,6 +378,118 @@ module ActiveRecord
 
         assert_equal developers.count.to_s, $1
         assert_equal last_developer_timestamp.to_fs(ActiveRecord::Base.cache_timestamp_format), $2
+      end
+    end
+
+    test "cache_version of a page changes when its records change" do
+      with_collection_cache_versioning do
+        page = -> { Developer.order(:salary, :id).limit(3).offset(1) }
+        updated_at = Developer.maximum(:updated_at)
+        Developer.update_all(updated_at: updated_at)
+        Developer.order(:id).each.with_index { |developer, index| developer.update_columns(salary: 100 + index) }
+
+        {
+          "delete" => -> { Developer.order(:salary).first.delete },
+          "insert" => -> { Developer.create!(name: "First", salary: 50_000, updated_at: updated_at).update_columns(salary: 1) },
+          "move" => -> { page.().first.update_columns(salary: page.().last.salary + 1) }
+        }.each do |name, change|
+          before = page.().cache_version
+          assert_equal before, page.().load.cache_version, name
+          assert_equal before, page.().cache_version, name
+
+          change.call
+
+          assert_not_equal before, page.().cache_version, name
+          assert_equal page.().load.cache_version, page.().cache_version, name
+        end
+      end
+    end
+
+    test "cache_version of a relation with only an offset changes when its records change" do
+      with_collection_cache_versioning do
+        relation = -> { Developer.order(:salary, :id).offset(1) }
+        updated_at = Developer.maximum(:updated_at)
+        Developer.update_all(updated_at: updated_at)
+        Developer.order(:id).each.with_index { |developer, index| developer.update_columns(salary: 100 + index) }
+
+        before = relation.().cache_version
+        relation.().first.update_columns(salary: 1, updated_at: updated_at + 1.minute)
+
+        assert_not_equal before, relation.().cache_version
+      end
+    end
+
+    test "cache_version of a page keeps the values of composite ids apart" do
+      with_collection_cache_versioning do
+        composite = Class.new(Developer) do
+          self.table_name = "developers"
+          self.primary_key = [:name, :id]
+        end
+        first, second, third = Developer.order(:id).limit(3).ids
+        Developer.update_all(updated_at: Developer.maximum(:updated_at))
+
+        versions = [
+          { second => "x,#{first},2", third => "y" },
+          { first => "x", third => "2,#{second},y" }
+        ].map do |names|
+          names.each { |id, name| Developer.where(id: id).update_all(name: name) }
+          composite.where(id: names.keys).order(:id).limit(2).cache_version
+        end
+
+        assert_not_equal(*versions)
+      end
+    end
+
+    test "cache_version of a page is the same loaded and unloaded" do
+      with_collection_cache_versioning do
+        composite = Class.new(Developer) do
+          self.table_name = "developers"
+          self.primary_key = [:name, :id]
+        end
+        Developer.first.projects = Project.first(2)
+
+        {
+          Developer.order(:id).limit(3) => 1,
+          Developer.order(:id).limit(3).distinct => 1,
+          Developer.order(:id).limit(3).select(:id, :updated_at) => 1,
+          Developer.joins(:projects).order(:id, "projects.id").limit(3) => 1,
+          Developer.eager_load(:projects).order(:id).limit(3) => 1,
+          Developer.eager_load(:projects).order("projects.name DESC", :id).limit(3) => 2,
+          composite.order(:id).limit(3) => 1,
+        }.each do |relation, queries|
+          version = assert_queries_count(queries) { relation.dup.cache_version }
+
+          assert_match(/\A3-\d+-\h+\z/, version)
+          assert_equal relation.dup.load.cache_version, version, relation.to_sql
+        end
+      end
+    end
+
+    test "cache_version of a disable_joins association with an offset is the same loaded and unloaded" do
+      with_collection_cache_versioning do
+        comments = authors(:david).no_joins_comments_of_posts_ordered_by_default.all
+        version = comments.offset(1).cache_version
+
+        assert_equal comments.offset(1).load.cache_version, version
+        assert_not_equal comments.reorder(:id).offset(1).cache_version, version
+
+        comments.cache_version
+        assert_not_predicate comments, :loaded?
+      end
+    end
+
+    test "cache_version of a page without records to identify" do
+      with_collection_cache_versioning do
+        assert_equal "0", Developer.order(:id).limit(3).offset(1000).cache_version
+        assert_equal "0", Developer.none.limit(3).cache_version
+        assert_match(/\A2-\d+\z/, Developer.select(:salary).distinct.order(:salary).limit(2).cache_version)
+        assert_match(/\A2-\d+\z/, Developer.select(:salary, :updated_at).group(:salary, :updated_at).order(:salary).limit(2).cache_version)
+
+        without_primary_key = Class.new(Developer) do
+          self.table_name = "developers"
+          self.primary_key = nil
+        end
+        assert_match(/\A2-\d+\z/, without_primary_key.order(:name).limit(2).cache_version)
       end
     end
 

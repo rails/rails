@@ -1,3 +1,14 @@
+*   Include the ids of the records in the `cache_version` of relations with a
+    limit or an offset.
+
+    The number of records and the latest timestamp of a page can stay the same
+    when other records move onto it, for example after a record on a previous
+    page is deleted. `cache @posts` then kept serving the old page.
+
+    Fixes #37555.
+
+    *Vikash Agarwal*
+
 *   Fix the counter cache of the source association when deleting several records
     from a `has_many :through`, or a record that is in it more than once.
 
