@@ -533,7 +533,7 @@ module ActiveRecord
       # ActiveRecord::Base after the AutosaveAssociation module, which it does by default.
       def save_has_one_association(reflection)
         association = association_instance_get(reflection.name)
-        return unless association && association.loaded?
+        return unless association && association.loaded? && association.target
 
         record = association.load_target
         return unless record && !record.destroyed?
