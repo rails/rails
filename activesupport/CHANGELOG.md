@@ -1,3 +1,10 @@
+*   Parallel test runs with processes end up to 0.2 seconds sooner.
+
+    A worker without tests left now runs its `parallelize_teardown` hooks at
+    once, while other workers may still be running tests.
+
+    *Rafael Mendonça França*
+
 *   Freeze the inflection rules once the application has booted.
 
     Adding or clearing rules after that raises a `FrozenError`. This includes
