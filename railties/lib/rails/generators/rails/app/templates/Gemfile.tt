@@ -76,7 +76,7 @@ group :development do
   gem "kamal", require: false
 <% end -%>
 <%- unless options.api? -%>
-
+<%= "\n" unless options.skip_kamal? -%>
   # Use console on exceptions pages [https://github.com/rails/web-console]
   gem "web-console"
 <%- end -%>
