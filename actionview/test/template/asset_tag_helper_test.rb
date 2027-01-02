@@ -676,7 +676,7 @@ class AssetTagHelperTest < ActionView::TestCase
     with_preload_links_header do
       stylesheet_link_tag("http://example.com/style.css")
       javascript_include_tag("http://example.com/all.js")
-      expected = "<http://example.com/style.css>; rel=preload; as=style; nopush,<http://example.com/all.js>; rel=preload; as=script; nopush"
+      expected = "<http://example.com/style.css>; rel=preload; as=style,<http://example.com/all.js>; rel=preload; as=script"
       assert_equal expected, @response.headers["link"]
     end
   end
@@ -701,7 +701,7 @@ class AssetTagHelperTest < ActionView::TestCase
     with_preload_links_header(false) do
       stylesheet_link_tag("http://example.com/style.css", preload_links_header: true)
       javascript_include_tag("http://example.com/all.js", preload_links_header: true)
-      expected = "<http://example.com/style.css>; rel=preload; as=style; nopush,<http://example.com/all.js>; rel=preload; as=script; nopush"
+      expected = "<http://example.com/style.css>; rel=preload; as=style,<http://example.com/all.js>; rel=preload; as=script"
       assert_equal expected, @response.headers["link"]
     end
   end
@@ -713,7 +713,7 @@ class AssetTagHelperTest < ActionView::TestCase
         javascript_include_tag("http://example.com/all.js?#{i}")
       end
       links = @response.headers["link"].count(",")
-      assert_equal 14, links
+      assert_equal 17, links
     end
   end
 
@@ -724,7 +724,15 @@ class AssetTagHelperTest < ActionView::TestCase
     end
   end
 
-  def test_should_allow_caller_to_remove_nopush
+  def test_should_allow_caller_to_add_nopush
+    with_preload_links_header do
+      stylesheet_link_tag("/app.css", nopush: true)
+      javascript_include_tag("/app.js", nopush: true)
+      assert_equal "</app.css>; rel=preload; as=style; nopush,</app.js>; rel=preload; as=script; nopush", @response.headers["link"]
+    end
+  end
+
+  def test_should_allow_caller_to_disable_nopush
     with_preload_links_header do
       stylesheet_link_tag("http://example.com/style.css", nopush: false)
       javascript_include_tag("http://example.com/all.js", nopush: false)
@@ -737,7 +745,7 @@ class AssetTagHelperTest < ActionView::TestCase
     with_preload_links_header do
       stylesheet_link_tag("http://example.com/style.css", crossorigin: "use-credentials")
       javascript_include_tag("http://example.com/all.js", crossorigin: true)
-      expected = "<http://example.com/style.css>; rel=preload; as=style; crossorigin=use-credentials; nopush,<http://example.com/all.js>; rel=preload; as=script; crossorigin=anonymous; nopush"
+      expected = "<http://example.com/style.css>; rel=preload; as=style; crossorigin=use-credentials,<http://example.com/all.js>; rel=preload; as=script; crossorigin=anonymous"
       assert_equal expected, @response.headers["link"]
     end
   end
@@ -754,7 +762,7 @@ class AssetTagHelperTest < ActionView::TestCase
   def test_should_set_preload_links_with_rel_modulepreload
     with_preload_links_header do
       javascript_include_tag("http://example.com/all.js", type: "module")
-      expected = "<http://example.com/all.js>; rel=modulepreload; as=script; nopush"
+      expected = "<http://example.com/all.js>; rel=modulepreload; as=script"
       assert_equal expected, @response.headers["link"]
     end
   end
@@ -771,7 +779,7 @@ class AssetTagHelperTest < ActionView::TestCase
     with_preload_links_header do
       stylesheet_link_tag("http://example.com/style.css", integrity: "sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs")
       javascript_include_tag("http://example.com/all.js", integrity: "sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs")
-      expected = "<http://example.com/style.css>; rel=preload; as=style; integrity=sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs; nopush,<http://example.com/all.js>; rel=preload; as=script; integrity=sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs; nopush"
+      expected = "<http://example.com/style.css>; rel=preload; as=style; integrity=sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs,<http://example.com/all.js>; rel=preload; as=script; integrity=sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs"
       assert_equal expected, @response.headers["link"]
     end
   end
@@ -782,7 +790,7 @@ class AssetTagHelperTest < ActionView::TestCase
       preload_link_tag("http://example.com/preload.js")
       stylesheet_link_tag("http://example.com/style.css", nonce: true)
       javascript_include_tag("http://example.com/all.js", nonce: true)
-      expected = "<http://example.com/preload.js>; rel=preload; as=script; type=text/javascript; nonce=iyhD0Yc0W+c=,<http://example.com/style.css>; rel=preload; as=style; nonce=iyhD0Yc0W+c=; nopush,<http://example.com/all.js>; rel=preload; as=script; nonce=iyhD0Yc0W+c=; nopush"
+      expected = "<http://example.com/preload.js>; rel=preload; as=script; type=text/javascript; nonce=iyhD0Yc0W+c=,<http://example.com/style.css>; rel=preload; as=style; nonce=iyhD0Yc0W+c=,<http://example.com/all.js>; rel=preload; as=script; nonce=iyhD0Yc0W+c="
       assert_equal expected, @response.headers["link"]
     end
   end
@@ -833,7 +841,7 @@ class AssetTagHelperTest < ActionView::TestCase
       preload_link_tag(source, as: "image")
       stylesheet_link_tag(source)
       javascript_include_tag(source)
-      expected = "<#{href}>; rel=preload; as=image,<#{href}>; rel=preload; as=style; nopush,<#{href}>; rel=preload; as=script; nopush"
+      expected = "<#{href}>; rel=preload; as=image,<#{href}>; rel=preload; as=style,<#{href}>; rel=preload; as=script"
       assert_equal expected, @response.headers["link"]
     end
   end
