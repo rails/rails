@@ -15,18 +15,18 @@ module Rails
 
     def initialize
       super
-      add_filter(&ActiveSupport::Ractors.shareable_proc do |line|
+      add_builtin_filter do |line|
         # We may be called before Rails.root is assigned.
         # When that happens we fallback to not truncating.
         BacktraceCleaner.root && line.start_with?(BacktraceCleaner.root) ? line.from(BacktraceCleaner.root.size) : line
-      end)
-      add_filter(&ActiveSupport::Ractors.shareable_proc do |line|
+      end
+      add_builtin_filter do |line|
         if RENDER_TEMPLATE_PATTERN.match?(line)
           line.sub(RENDER_TEMPLATE_PATTERN, "")
         else
           line
         end
-      end)
+      end
 
       add_silencer(&ActiveSupport::Ractors.shareable_proc do |line|
         line.start_with?(File::SEPARATOR, "vendor/", "bin/")

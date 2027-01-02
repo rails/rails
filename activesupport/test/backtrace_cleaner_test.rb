@@ -128,6 +128,31 @@ class BacktraceCleanerDefaultFilterAndSilencerTest < ActiveSupport::TestCase
     assert_empty result
   end
 
+  test "clean_frame respects the kind and configured filters and silencers for gem locations" do
+    path = "#{Gem.default_dir}/gems/nosuchgem-1.2.3/lib/foo.rb"
+    location = eval("caller_locations(0, 1).first", binding, path)
+    formatted = location.to_s.sub(path, "nosuchgem (1.2.3) lib/foo.rb")
+
+    assert_nil @bc.clean_frame(location)
+    assert_equal formatted, @bc.clean_frame(location, :noise)
+    assert_equal formatted, @bc.clean_frame(location, :all)
+
+    unfiltered = @bc.dup
+    unfiltered.remove_filters!
+    assert_equal location.to_s, unfiltered.clean_frame(location)
+
+    @bc.remove_silencers!
+    assert_equal formatted, @bc.clean_frame(location)
+  end
+
+  test "a custom filter can make a gem location visible" do
+    path = "#{Gem.default_dir}/gems/nosuchgem-1.2.3/lib/foo.rb"
+    location = eval("caller_locations(0, 1).first", binding, path)
+    @bc.add_filter { |line| line.delete_prefix("nosuchgem (1.2.3) ") }
+
+    assert_equal location.to_s.delete_prefix("#{Gem.default_dir}/gems/nosuchgem-1.2.3/"), @bc.clean_frame(location)
+  end
+
   test "should silence stdlib" do
     backtrace = ["#{RbConfig::CONFIG["rubylibdir"]}/lib/foo.rb"]
     result = @bc.clean(backtrace)
