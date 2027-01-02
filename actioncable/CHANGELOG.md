@@ -13,6 +13,15 @@
     was mounted at `/subdir/cable`. An explicit `config.action_cable.url` is
     left unchanged.
 
+    An application that sets `relative_url_root` and was connecting through the
+    old URL may no longer reach Action Cable, for example when `mount_path`
+    already includes the subdirectory. To keep the old URL, set it explicitly:
+
+    ```ruby
+    config.action_cable.mount_path = "/subdir/cable"
+    config.action_cable.url = "/subdir/cable"
+    ```
+
     *Daniil Malai*
 
 *   Fix a race when a connection opens that could lose a client's command.
