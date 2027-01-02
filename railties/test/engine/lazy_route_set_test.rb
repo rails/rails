@@ -187,6 +187,21 @@ module Rails
         assert_not_operator(:plugin_posts_path, :in?, engine_url_helpers.methods)
       end
 
+      test "computing action methods does not load routes" do
+        app_file "app/mailers/user_mailer.rb", <<~RUBY
+          class UserMailer < ActionMailer::Base
+            def welcome
+            end
+          end
+        RUBY
+
+        require "#{app_path}/config/environment"
+
+        assert_equal(Set["index"], Class.new(ActionController::Base) { def index; end }.action_methods)
+        assert_operator(UserMailer, :respond_to?, :welcome)
+        assert_not_operator(:root_path, :in?, app_url_helpers.methods)
+      end
+
       test "railties can access lazy routes" do
         app_file("config/application.rb", <<~RUBY, "a+")
 
