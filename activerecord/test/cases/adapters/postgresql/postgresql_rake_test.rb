@@ -6,7 +6,12 @@ require "active_record/tasks/database_tasks"
 module ActiveRecord
   class PostgreSQLDBCreateTest < ActiveRecord::TestCase
     def setup
-      @connection    = Class.new { def create_database(*); end }.new
+      @connection    = Class.new do
+        def create_database(*); end
+        def drop_database(*); end
+        def select_value(*); end
+        def quote(value) = "'#{value}'"
+      end.new
       @configuration = {
         "adapter"  => "postgresql",
         "database" => "my-app-db"
@@ -159,6 +164,48 @@ module ActiveRecord
           assert_equal "Database 'my-app-db' already exists\n", $stderr.string
         end
       end
+    end
+
+    def test_create_when_database_exists_establishes_connection_to_it
+      db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new("default_env", "primary", @configuration)
+
+      mock = Minitest::Mock.new
+      mock.expect(:call, nil, [{ adapter: "postgresql", database: "postgres", schema_search_path: "public" }])
+      mock.expect(:call, nil, [db_config])
+
+      ActiveRecord::Base.stub(:lease_connection, @connection) do
+        ActiveRecord::Base.stub(:establish_connection, mock) do
+          @connection.stub(:create_database, proc { raise ActiveRecord::DatabaseAlreadyExists }) do
+            assert_not_called(@connection, :drop_database) do
+              ActiveRecord::Tasks::DatabaseTasks.create(db_config)
+            end
+          end
+        end
+      end
+
+      assert_mock(mock)
+    end
+
+    def test_create_when_database_is_invalid_drops_and_recreates_it
+      calls = []
+      create_database = ->(name, *) do
+        calls << [:create, name]
+        raise ActiveRecord::DatabaseAlreadyExists if calls.one?
+      end
+
+      with_stubbed_connection_establish_connection do
+        @connection.stub(:select_value, 1) do
+          @connection.stub(:create_database, create_database) do
+            @connection.stub(:drop_database, ->(name) { calls << [:drop, name] }) do
+              ActiveRecord::Tasks::DatabaseTasks.create @configuration
+            end
+          end
+        end
+      end
+
+      assert_equal [[:create, "my-app-db"], [:drop, "my-app-db"], [:create, "my-app-db"]], calls
+      assert_equal "Created database 'my-app-db'\n", $stdout.string
+      assert_empty $stderr.string
     end
 
     private
