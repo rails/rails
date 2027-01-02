@@ -274,7 +274,7 @@ module DateAndTime
     # Returns a new date/time representing the next weekday.
     def next_weekday
       if next_day.on_weekend?
-        next_week(:monday, same_time: true)
+        next_occurring(:monday)
       else
         next_day
       end
