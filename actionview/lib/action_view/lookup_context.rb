@@ -305,7 +305,7 @@ module ActionView
     # acting as proxy, which we need to skip.
     def locale=(value)
       if copy_locales
-        I18n.locale = value || I18n.locale
+        I18n.locale = value
         return
       end
 

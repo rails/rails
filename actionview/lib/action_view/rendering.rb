@@ -31,7 +31,7 @@ module ActionView
 
     def locale=(value)
       if @locales
-        @original_config.locale = value
+        @original_config.locale = value if value
         @locales = LookupContext.locales_for(@original_config.locale)
       else
         @lookup_context.locale = value
