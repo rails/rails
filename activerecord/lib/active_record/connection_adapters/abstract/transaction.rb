@@ -879,8 +879,8 @@ module ActiveRecord
       def within_new_transaction(isolation: nil, joinable: true)
         raise_if_aborted
 
-        isolation ||= @connection.pool.pool_transaction_isolation_level
         @connection.lock.synchronize do
+          isolation ||= @connection.pool.pool_transaction_isolation_level if @stack.empty?
           transaction = begin_transaction(isolation: isolation, joinable: joinable)
           begin
             yield transaction.user_transaction
