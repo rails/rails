@@ -488,6 +488,15 @@ Defines the verbosity of the Rails logger. This option defaults to `:debug` for 
 
 Accepts a list of methods that the `request` object responds to, a `Proc` that accepts the `request` object, or something that responds to `to_s`. This makes it easy to tag log lines with debug information like subdomain and request id - both very helpful in debugging multi-user production applications.
 
+Methods of the `request` object given as Symbols are also added to the context of the structured events reported during the request with [`Rails.event`](https://api.rubyonrails.org/classes/ActiveSupport/EventReporter.html):
+
+```ruby
+config.log_tags = [ :request_id ]
+
+Rails.event.notify("user.signup", user_id: 123)
+# Emits an event with context: { request_id: "2c0f3b6e-..." }
+```
+
 #### `config.logger`
 
 Is the logger that will be used for `Rails.logger` and any related Rails logging such as `ActiveRecord::Base.logger`. It defaults to an instance of `ActiveSupport::TaggedLogging` that wraps an instance of `ActiveSupport::Logger` which outputs a log to the `log/` directory. You can supply a custom logger, to get full compatibility you must follow these guidelines:

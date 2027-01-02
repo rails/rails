@@ -68,6 +68,18 @@ module Rails
         end
       end
 
+      def test_symbol_taggers_are_added_to_the_event_context
+        context = nil
+        taggers = [:request_method, "web", ->(request) { request.path }, :path]
+        logger = TestLogger.new(taggers: taggers) { context = ActiveSupport.event_reporter.context }
+
+        logger.call("REQUEST_METHOD" => "GET", "PATH_INFO" => "/posts").last.close
+
+        assert_equal({ request_method: "GET", path: "/posts" }, context)
+      ensure
+        ActiveSupport.event_reporter.clear_context
+      end
+
       def test_notification_on_raise
         logger = TestLogger.new do
           # using an exception class that is not a StandardError subclass on purpose

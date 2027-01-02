@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/enumerable"
 require "active_support/core_ext/time/conversions"
 require "active_support/log_subscriber"
 require "rack/body_proxy"
@@ -19,6 +20,8 @@ module Rails
 
       def call(env)
         request = ActionDispatch::Request.new(env)
+
+        set_event_context(request)
 
         env["rails.rack_logger_tag_count"] = if logger.respond_to?(:push_tags)
           logger.push_tags(*compute_tags(request)).size
@@ -72,6 +75,12 @@ module Rails
               tag
             end
           end
+        end
+
+        # Only Symbol tags have a name to use as the key.
+        def set_event_context(request)
+          context = @taggers.grep(Symbol).index_with { |tag| request.send(tag) }
+          ActiveSupport.event_reporter.set_context(context)
         end
 
         def logger
