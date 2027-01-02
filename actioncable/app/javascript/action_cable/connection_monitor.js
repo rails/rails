@@ -28,6 +28,7 @@ class ConnectionMonitor {
     if (this.isRunning()) {
       this.stoppedAt = now()
       this.stopPolling()
+      clearTimeout(this.visibilityTimeout)
       removeEventListener("visibilitychange", this.visibilityDidChange)
       logger.log("ConnectionMonitor stopped")
     }
@@ -106,7 +107,8 @@ class ConnectionMonitor {
 
   visibilityDidChange() {
     if (document.visibilityState === "visible") {
-      setTimeout(() => {
+      clearTimeout(this.visibilityTimeout)
+      this.visibilityTimeout = setTimeout(() => {
         if (this.connectionIsStale() || !this.connection.isOpen()) {
           logger.log(`ConnectionMonitor reopening stale connection on visibilitychange. visibilityState = ${document.visibilityState}`)
           this.connection.reopen()
