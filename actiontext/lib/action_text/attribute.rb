@@ -69,6 +69,7 @@ module ActionText
           class_eval <<-CODE, __FILE__, __LINE__ + 1
             def #{name}=(body)
               if body.present?
+                build_rich_text_#{name} if rich_text_#{name}&.destroyed? && !destroyed?
                 self.#{name}.body = body
               else
                 if #{name}?
