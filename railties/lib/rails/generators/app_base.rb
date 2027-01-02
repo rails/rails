@@ -205,6 +205,7 @@ module Rails
         skip_active_job:     [:skip_action_mailer, :skip_active_storage],
         skip_active_record:  [:skip_active_storage, :skip_solid],
         skip_active_storage: [:skip_action_mailbox, :skip_action_text],
+        skip_dev_gems:       [:skip_kamal],
         skip_javascript:     [:skip_hotwire],
       }
 

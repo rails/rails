@@ -1,3 +1,10 @@
+*   Skip Kamal in `rails new --skip-dev-gems`.
+
+    The option used to leave out only `web-console`. It now implies
+    `--skip-kamal`, as `kamal` is a development gem of new applications.
+
+    *Rafael Mendonça França*
+
 *   Put the `kamal` gem in the `development` group of the `Gemfile` of new applications.
 
     Kamal is deploy tooling, so it doesn't need to be in the production bundle. Since
