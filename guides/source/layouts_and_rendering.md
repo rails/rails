@@ -401,8 +401,8 @@ details on Mime keys.
 class Greeting
   include ActionView::Helpers::TagHelper
 
-  def render_in(view_context, **options)
-    name = options[:locals][:name] || "world"
+  def render_in(view_context, locals: {}, **)
+    name = locals[:name] || "world"
     view_context.render html: tag.h1("Hello, #{name}")
   end
 
@@ -430,7 +430,7 @@ This calls `render_in` on the provided object with the current [view context][].
 You can specify the `renderable:` option to be more explicit:
 
 ```ruby
-render renderable: Greeting.new, name: "Rails"
+render renderable: Greeting.new, locals: { name: "Rails" }
 # => <h1>Hello, Rails</h1>
 ```
 
