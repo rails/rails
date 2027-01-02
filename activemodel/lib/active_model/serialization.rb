@@ -184,7 +184,7 @@ module ActiveModel
     #
     #: (String | Symbol) -> top
     def read_attribute_for_serialization(key)
-      send(key)
+      __send__(key)
     end
 
     private
