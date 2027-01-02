@@ -646,6 +646,60 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     enum :last_read, { unread: 0, reading: 2, read: 3, forgotten: nil }
   end
 
+  class TopicWithDependentReplies < ActiveRecord::Base
+    self.table_name = "topics"
+    has_many :replies, class_name: "TopicWithDependentReplies", foreign_key: :parent_id, dependent: :nullify
+  end
+
+  class TopicWithIndependentReplies < TopicWithDependentReplies
+    has_many :replies, class_name: "TopicWithDependentReplies", foreign_key: :parent_id
+  end
+
+  class TopicWithParentReplies < TopicWithDependentReplies
+    belongs_to :parent, class_name: "TopicWithDependentReplies"
+    has_many :replies, through: :parent
+  end
+
+  def test_overriding_has_many_without_dependent_leaves_associated_records_alone
+    topic = TopicWithIndependentReplies.create!
+    reply = topic.replies.create!
+
+    topic.destroy!
+
+    assert_equal topic.id, reply.reload.parent_id
+  end
+
+  def test_overriding_dependent_has_many_with_through_leaves_parent_association_alone
+    parent = TopicWithDependentReplies.create!
+    reply = parent.replies.create!
+    topic = TopicWithParentReplies.create!(parent: parent)
+
+    topic.destroy!
+
+    assert_equal [reply], parent.replies.reload
+  end
+
+  class TopicWithProtectedReplies < ActiveRecord::Base
+    self.table_name = "topics"
+    has_many :approved_replies, -> { where(approved: true) }, class_name: "TopicWithProtectedReplies",
+      foreign_key: :parent_id, dependent: :restrict_with_exception
+    has_many :replies, class_name: "TopicWithProtectedReplies", foreign_key: :parent_id, dependent: :destroy
+  end
+
+  class TopicWithRestrictedReplies < TopicWithProtectedReplies
+    has_many :approved_replies, -> { where(approved: true) }, class_name: "TopicWithProtectedReplies",
+      foreign_key: :parent_id, dependent: :restrict_with_error
+  end
+
+  def test_redefining_a_dependency_preserves_its_position_before_other_dependencies
+    topic = TopicWithRestrictedReplies.create!
+    reply = topic.replies.create!(approved: true)
+
+    assert_not topic.destroy
+    assert_predicate topic.errors, :any?
+    assert_equal topic.id, reply.reload.parent_id
+  end
+
   def test_association_enum_works_properly
     author = SpecialAuthor.create!(name: "Test")
     book = SpecialBook.create!(last_read: "reading")
@@ -3976,6 +4030,16 @@ class DeprecatedHasManyAssociationsTest < ActiveRecord::TestCase
       @car.destroy
     end
     assert_predicate @car, :destroyed?
+  end
+
+  class CarWithRedefinedTires < DATS::Car
+    has_many :deprecated_tires, class_name: "DATS::Tire", foreign_key: :car_id
+  end
+
+  test "destroy does not report a deprecated association redefined without dependent" do
+    assert_not_deprecated_association(:deprecated_tires) do
+      CarWithRedefinedTires.find(@car.id).destroy!
+    end
   end
 
   test "destroy (deprecated)" do
