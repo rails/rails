@@ -6,6 +6,22 @@ module ActiveRecord
   module CounterCache
     extend ActiveSupport::Concern
 
+    # `belongs_to` reflections with a counter cache whose class wasn't defined yet.
+    UNREGISTERED_REFLECTIONS = Concurrent::Map.new # :nodoc:
+
+    class << self
+      def register_column(reflection) # :nodoc:
+        if klass = reflection.find_klass
+          if klass.respond_to?(:_counter_cache_columns)
+            klass._counter_cache_columns = (klass._counter_cache_columns | [reflection.counter_cache_column]).freeze
+          end
+          UNREGISTERED_REFLECTIONS.delete(reflection)
+        elsif !reflection.polymorphic?
+          UNREGISTERED_REFLECTIONS[reflection] = true
+        end
+      end
+    end
+
     included do
       class_attribute :_counter_cache_columns, instance_accessor: false, default: [].freeze
       class_attribute :counter_cached_association_names, instance_writer: false, default: [].freeze
@@ -220,6 +236,12 @@ module ActiveRecord
 
         self.counter_cached_association_names = (counter_cached_association_names | association_names).freeze
       end
+
+      private
+        def inherited(child_class)
+          super
+          UNREGISTERED_REFLECTIONS.each_key { |reflection| CounterCache.register_column(reflection) }
+        end
     end
 
     def initialize_dup(other) # :nodoc:
@@ -229,6 +251,31 @@ module ActiveRecord
       self.class._counter_cache_columns.each do |name|
         @attributes[name] = self.class._default_attributes[name].deep_dup if @attributes.key?(name)
       end
+    end
+
+    def _destroy_replaced # :nodoc:
+      # Callbacks see `destroyed_by_association`, but the record's owner isn't
+      # destroyed with it, so the owner's counter still has to be updated.
+      @_destroying_replaced = true
+      destroy
+    ensure
+      @_destroying_replaced = false
+    end
+
+    def _delete_replaced(foreign_key) # :nodoc:
+      # `delete` updates no counters, but the owner's would stay too high, as the
+      # owner isn't deleted with the record.
+      @_counters_to_decrement = counter_cached_association_names.select do |association_name|
+        association(association_name).foreign_key == foreign_key
+      end
+
+      if @_counters_to_decrement.any?
+        transaction { delete }
+      else
+        delete
+      end
+    ensure
+      @_counters_to_decrement = nil
     end
 
     private
@@ -243,15 +290,29 @@ module ActiveRecord
       end
 
       def destroy_row
+        # A model's `delete` may call `destroy`, which updates the counters below.
+        @_counters_to_decrement = nil
         affected_rows = super
 
         if affected_rows > 0
           counter_cached_association_names.each do |association_name|
             association = association(association_name)
 
-            unless destroyed_by_association && destroyed_by_association.foreign_key == association.reflection.foreign_key
+            if @_destroying_replaced || destroyed_by_association&.foreign_key != association.reflection.foreign_key
               association.decrement_counters
             end
+          end
+        end
+
+        affected_rows
+      end
+
+      def _delete_row
+        affected_rows = super
+
+        if affected_rows > 0
+          @_counters_to_decrement&.each do |association_name|
+            association(association_name).decrement_counters
           end
         end
 

@@ -526,6 +526,22 @@ module ActiveRecord
       end
     end
 
+    test "immutable_strings_by_default does not freeze assigned strings" do
+      with_immutable_strings do
+        OverloadedType.reset_column_information
+        string = +"foo"
+        model = OverloadedType.create!(inferred_string: string)
+
+        assert_predicate model.inferred_string, :frozen?
+        assert_not_predicate string, :frozen?
+
+        string << "bar"
+        assert_equal "foo", model.inferred_string
+        assert_not_predicate model, :changed?
+        assert_equal "foo", model.reload.inferred_string
+      end
+    end
+
     test "immutable_strings_by_default retains limit information" do
       with_immutable_strings do
         OverloadedType.reset_column_information
@@ -561,6 +577,18 @@ module ActiveRecord
       end
 
       assert_same type, model.send(:type_for_column, column)
+    end
+
+    test "immutable_strings_by_default keeps the default attributes shareable" do
+      skip unless defined?(Ractor)
+
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        self.immutable_strings_by_default = true
+      end
+
+      assert_instance_of Type.lookup(:immutable_string).class, model.type_for_attribute("title")
+      assert Ractor.shareable?(model._default_attributes)
     end
 
     test "immutable_strings_by_default leaves types without an immutable counterpart alone" do

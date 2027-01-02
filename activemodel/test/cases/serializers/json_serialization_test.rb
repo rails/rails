@@ -276,6 +276,36 @@ class JsonSerializationTest < ActiveModel::TestCase
     assert_equal result.preferences, @contact.preferences
   end
 
+  test "from_json supports models that include ActiveModel::AttributeAssignment and override attributes=" do
+    contact_class = Class.new(Contact) do
+      include ActiveModel::AttributeAssignment
+
+      def attributes=(attributes)
+        super(attributes.slice("name"))
+      end
+    end
+    result = contact_class.new.from_json({ name: "Bob", unknown: 1 }.to_json)
+
+    assert_equal "Bob", result.name
+  end
+
+  test "from_json calls attributes= when a model overrides both attributes= and assign_attributes" do
+    contact_class = Class.new(Contact) do
+      include ActiveModel::AttributeAssignment
+
+      def attributes=(attributes)
+        assign_attributes(attributes.slice("name"))
+      end
+
+      def assign_attributes(attributes)
+        super(attributes.transform_values(&:upcase))
+      end
+    end
+    result = contact_class.new.from_json({ name: "Bob", unknown: "x" }.to_json)
+
+    assert_equal "BOB", result.name
+  end
+
   test "custom as_json should be honored when generating json" do
     def @contact.as_json(options = nil); { name: name, created_at: created_at }; end
     json = @contact.to_json

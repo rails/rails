@@ -207,6 +207,10 @@ module ActiveModel
             ActiveModel::Type::SerializeCastValue.serialize(cast_type, value)
           end
 
+          def normalized?
+            true
+          end
+
           def ==(other)
             self.class == other.class &&
               normalize_nil? == other.normalize_nil? &&

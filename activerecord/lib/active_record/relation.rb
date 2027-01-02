@@ -100,6 +100,8 @@ module ActiveRecord
 
     def initialize_copy(other)
       @values = @values.dup
+      # #reset cancels the query, but the other relation still has to read it.
+      @future_result = nil
       reset
     end
 
@@ -1507,6 +1509,16 @@ module ActiveRecord
         limits_per_record: !skip_limits_per_record_value)
     end
 
+    # Joins given as SQL or Arel nodes, which keep the names written there.
+    def written_joins # :nodoc:
+      joins_values.filter_map do |join|
+        case join
+        when String then Arel::Nodes::StringJoin.new(Arel.sql(join.strip))
+        when Arel::Nodes::Join then join
+        end
+      end
+    end
+
     class StrictLoadingScope # :nodoc:
       def self.empty_scope?
         true
@@ -1808,8 +1820,7 @@ module ActiveRecord
       end
 
       def limited_count
-        # `limit` returns an array if the records are sorted in memory.
-        result = limit_value ? count(:all) : limit(2).size
+        result = limit_value ? count(:all) : limit(2).count(:all)
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result

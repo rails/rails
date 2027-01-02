@@ -68,11 +68,10 @@ module ActiveSupport
           pid = worker.start
 
           # Register the worker from its fork, not only once it calls
-          # start_worker itself: a worker that dies before that call would
-          # otherwise be unknown to the server, which then waits forever for
-          # the tests in its queue. The worker may have called start_worker,
-          # or died, by now, so this registration is idempotent, and a dead
-          # pid is reaped while the server waits.
+          # start_worker itself: the server would otherwise not wait for a
+          # worker that is slow to start. The worker may have called
+          # start_worker, or died, by now, so this registration is idempotent,
+          # and a dead pid is reaped while the server waits.
           @queue_server.start_worker(worker.id, pid)
           pid
         end
@@ -87,33 +86,26 @@ module ActiveSupport
       end
 
       def shutdown
-        dead_worker_pids = @worker_pool.select do |pid|
-          @queue_server.reap_worker(pid, Process::WNOHANG)
+        @queue_server.shutdown
+        @worker_pool.each do |pid|
+          @queue_server.reap_worker(pid)
         end
-        @queue_server.remove_dead_workers(dead_worker_pids)
 
-        begin
-          @queue_server.shutdown
-          @worker_pool.each do |pid|
-            @queue_server.reap_worker(pid)
-          end
-
-          # A worker that exits with a non-zero status failed after its
-          # last result was recorded, without reporting why: an exception
-          # that is not a StandardError in its parallelize_teardown hooks,
-          # exit!, or a crash. Fail the run instead of passing silently.
-          @worker_pool.each_with_index do |pid, number|
-            report_failed_exit(number, @queue_server.worker_exit_status(pid))
-          end
-
-          # All workers have exited by now, so every cleanup failure has
-          # been reported. Record them before the run is reported.
-          @queue_server.record_worker_errors
-        ensure
-          DRb.stop_service
-
-          Parallelization.shutdown_hooks.each(&:call)
+        # A worker that exits with a non-zero status failed after its
+        # last result was recorded, without reporting why: an exception
+        # that is not a StandardError in its parallelize_teardown hooks,
+        # exit!, or a crash. Fail the run instead of passing silently.
+        @worker_pool.each_with_index do |pid, number|
+          report_failed_exit(number, @queue_server.worker_exit_status(pid))
         end
+
+        # All workers have exited by now, so every cleanup failure has
+        # been reported. Record them before the run is reported.
+        @queue_server.record_worker_errors
+      ensure
+        DRb.stop_service
+
+        Parallelization.shutdown_hooks.each(&:call)
       end
 
       private

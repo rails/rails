@@ -844,8 +844,8 @@ use connection pooling. This means that if you're using Puma, or another
 threaded server, you can have multiple threads performing queries to the cache
 store at the same time.
 
-If you want to disable connection pooling, set the `:pool` option to `false`
-when configuring the cache store:
+If you want to disable connection pooling for `:mem_cache_store`, set the `:pool`
+option to `false` when configuring the cache store:
 
 ```ruby
 config.cache_store = :mem_cache_store, "cache.example.com", { pool: false }
@@ -1000,8 +1000,8 @@ often faster than waiting more than a second to retrieve it. Both read and write
 timeouts default to 1 second, but may be set lower if your network is
 consistently low-latency.
 
-By default, the cache store will attempt to reconnect to Redis once if the
-connection fails during a request.
+By default, the cache store does not retry a command if the connection to Redis
+fails.
 
 Cache reads and writes never raise exceptions; they just return `nil` instead,
 behaving as if there was nothing in the cache. To gauge whether your cache is
@@ -1011,10 +1011,10 @@ store method that was originally called; `returning`, the value that was
 returned to the user, typically `nil`; and `exception`, the exception that was
 rescued.
 
-To get started, add the redis gem to your Gemfile:
+To get started, add the redis-client gem to your Gemfile:
 
 ```ruby
-gem "redis"
+gem "redis-client"
 ```
 
 Finally, add the configuration in the relevant `config/environments/*.rb` file:
@@ -1032,7 +1032,7 @@ config.cache_store = :redis_cache_store, { url: cache_servers,
   connect_timeout:    30,  # Defaults to 1 second
   read_timeout:       0.2, # Defaults to 1 second
   write_timeout:      0.2, # Defaults to 1 second
-  reconnect_attempts: 2,   # Defaults to 1
+  reconnect_attempts: 2,   # Defaults to 0
 
   error_handler: -> (method:, returning:, exception:) {
     # Report errors to Sentry as warnings

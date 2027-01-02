@@ -5,6 +5,7 @@ class Minivan < ActiveRecord::Base
 
   belongs_to :speedometer
   has_one :dashboard, through: :speedometer
+  has_one :named_dashboard, -> { where.not(name: nil) }, through: :speedometer, source: :dashboard
 
   attr_readonly :color
 end

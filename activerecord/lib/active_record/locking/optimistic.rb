@@ -100,11 +100,6 @@ module ActiveRecord
       end
 
       private
-        def initialize_copy(other)
-          super
-          @_lock_history = nil if @_lock_history
-        end
-
         def _create_record(attribute_names = self.attribute_names)
           if locking_enabled?
             # We always want to persist the locking version, even if we don't detect
@@ -124,20 +119,10 @@ module ActiveRecord
             lock_attribute_was = @attributes[locking_column]
             self[locking_column] += 1
             clear_attribute_change(locking_column)
-            remember_lock_attribute(lock_attribute_was)
+            _log_write.replace_lock_attribute(locking_column, lock_attribute_was)
           end
 
           affected_rows
-        end
-
-        def remember_lock_attribute(attribute)
-          self.class.with_connection do |connection|
-            transaction = connection.current_transaction
-            if transaction.open?
-              @_lock_history ||= LockHistory.new(self)
-              @_lock_history.remember(transaction, attribute)
-            end
-          end
         end
 
         def _touch_row(attribute_names, time)
@@ -174,7 +159,7 @@ module ActiveRecord
               raise ActiveRecord::StaleObjectError.new(self, attempted_action)
             end
 
-            remember_lock_attribute(lock_attribute_was)
+            _log_write.replace_lock_attribute(locking_column, lock_attribute_was)
 
             affected_rows
 
@@ -305,52 +290,6 @@ module ActiveRecord
       def encode_with(coder)
         coder["subtype"] = __getobj__
       end
-    end
-
-    # Added to the transaction instead of the record, which would also run its
-    # callbacks and restore the rest of its state.
-    class LockHistory # :nodoc:
-      def initialize(record)
-        @record = record
-        @lock_attributes = []
-      end
-
-      def remember(transaction, attribute)
-        return if @lock_attributes.last&.first.equal?(transaction.state)
-
-        @lock_attributes << [transaction.state, attribute]
-        transaction.add_record(self, false)
-      end
-
-      def restore(attributes)
-        locking_column = @record.class.locking_column
-
-        if index = @lock_attributes.index { |transaction_state, _| transaction_state.rolledback? }
-          attributes[locking_column] = @lock_attributes.slice!(index..).first.last
-        else
-          attributes[locking_column] = record_attributes[locking_column]
-        end
-      end
-
-      def before_committed!; end
-
-      def committed!(**)
-        @lock_attributes.clear
-      end
-
-      def rolledback!(**)
-        # A record destroyed inside a savepoint is still frozen and has no next save.
-        restore(record_attributes) unless @record.frozen?
-      end
-
-      def trigger_transactional_callbacks?
-        false
-      end
-
-      private
-        def record_attributes
-          @record.instance_variable_get(:@attributes)
-        end
     end
   end
 end

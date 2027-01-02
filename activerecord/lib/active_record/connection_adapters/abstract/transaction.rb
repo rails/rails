@@ -10,11 +10,18 @@ module ActiveRecord
       def initialize(state = nil)
         @state = state
         @children = nil
+        @parent = nil
       end
 
       def add_child(state)
         @children ||= []
         @children << state
+        state.parent = self
+      end
+
+      # A released savepoint is part of its parent from then on.
+      def unreleased
+        committed? && @parent ? @parent.unreleased : self
       end
 
       def finalized?
@@ -85,6 +92,9 @@ module ActiveRecord
 
       deprecate :fully_committed?, :fully_rolledback?, :nullify!,
         fully_completed?: :completed?, deprecator: ActiveRecord.deprecator
+
+      protected
+        attr_writer :parent
     end
 
     class TransactionInstrumenter
@@ -869,8 +879,8 @@ module ActiveRecord
       def within_new_transaction(isolation: nil, joinable: true)
         raise_if_aborted
 
-        isolation ||= @connection.pool.pool_transaction_isolation_level
         @connection.lock.synchronize do
+          isolation ||= @connection.pool.pool_transaction_isolation_level if @stack.empty?
           transaction = begin_transaction(isolation: isolation, joinable: joinable)
           begin
             yield transaction.user_transaction

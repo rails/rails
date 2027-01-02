@@ -122,6 +122,20 @@ class TransactionIsolationTest < ActiveRecord::TestCase
       assert_begin_isolation_level_event(events, isolation: "REPEATABLE READ")
     end
 
+    test "pool_transaction_isolation_level applies only to the outermost transaction" do
+      events = capture_notifications("sql.active_record") do
+        Tag.with_pool_transaction_isolation_level(:read_committed) do
+          Tag.transaction do
+            Tag.transaction(requires_new: true) { Tag.create!(name: "jon") }
+            Tag.transaction(requires_new: true) { Tag.create!(name: "emily") }
+          end
+        end
+      end.map { |e| e.payload[:sql] }
+
+      assert_equal ["emily", "jon"], Tag.pluck(:name).sort
+      assert_begin_isolation_level_event(events)
+    end
+
     test "with_transaction_isolation_level explicit transaction" do
       assert_nil ActiveRecord.default_transaction_isolation_level
 
@@ -159,6 +173,20 @@ class TransactionIsolationTest < ActiveRecord::TestCase
       end.map { |e| e.payload[:sql] }
 
       assert_begin_isolation_level_event(events, count: 2)
+    end
+
+    test "with_transaction_isolation_level applies only to the outermost transaction" do
+      events = capture_notifications("sql.active_record") do
+        ActiveRecord.with_transaction_isolation_level(:read_committed) do
+          Tag.transaction do
+            Tag.create!(name: "jon")
+            Tag.create_or_find_by!(name: "emily")
+          end
+        end
+      end.map { |e| e.payload[:sql] }
+
+      assert_equal ["emily", "jon"], Tag.pluck(:name).sort
+      assert_begin_isolation_level_event(events)
     end
 
     test "with_transaction_isolation_level cannot be set within open transaction" do
@@ -348,6 +376,16 @@ class TransactionIsolationWithTransactionalTestsTest < ActiveRecord::TestCase
         assert_equal :read_committed, Tag.lease_connection.current_transaction.isolation
       end
       assert_nil Tag.lease_connection.current_transaction.isolation
+    end
+
+    test "starting a transaction with a pool isolation level does not raise an error" do
+      assert_nothing_raised do
+        Tag.with_pool_transaction_isolation_level(:read_committed) do
+          Tag.transaction do
+            Tag.create!
+          end
+        end
+      end
     end
 
     test "starting a transaction with a different isolation level raises an error" do

@@ -2589,7 +2589,11 @@ module ActiveRecord
           join_dependency = construct_join_dependency(buckets.named_joins, buckets.join_type)
           join_sources.concat(join_dependency.join_constraints(buckets.stashed_joins, alias_tracker, references_values))
           orders&.concat(alias_tracker.orders)
-          tables&.merge!(alias_tracker.tables)
+          if tables
+            # A name that a join written in the relation has is read from that join.
+            written_names = alias_tracker(leading_joins + join_nodes).aliases
+            tables.merge!(alias_tracker.tables.reject { |name, _| written_names[name] > 0 })
+          end
         end
 
         join_sources.concat(join_nodes) unless join_nodes.empty?

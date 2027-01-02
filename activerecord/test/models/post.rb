@@ -131,6 +131,8 @@ class Post < ActiveRecord::Base
   has_many :special_comments_except_sub_ratings, through: :special_comments_except_sub, source: :ratings
   has_many :comment_ratings, through: :comments, source: :ratings
   has_many :plain_comment_ratings, -> { where(comments: { type: "Comment" }) }, through: :comments, source: :ratings
+  has_many :polymorphic_comments
+  has_many :authors_of_plain_comments, -> { where(comments: { body: "plain" }) }, through: :polymorphic_comments, source: :person, source_type: "Author"
   has_many :special_comments_ratings_taggings, through: :special_comments_ratings, source: :taggings
 
   has_many :category_posts, class_name: "CategoryPost"

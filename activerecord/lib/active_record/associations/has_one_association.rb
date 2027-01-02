@@ -99,7 +99,7 @@ module ActiveRecord
 
                 if save && !record.save
                   nullify_owner_attributes(record)
-                  set_owner_attributes(target) if target
+                  set_owner_attributes(target) if target && !target.destroyed?
                   raise RecordNotSaved.new("Failed to save the new associated #{reflection.name}.", record)
                 end
               end
@@ -120,9 +120,10 @@ module ActiveRecord
         def remove_target!(method)
           case method
           when :delete
-            target.delete
+            route = reflection.association_route(origin_class: owner.class, destination_class: target.class)
+            target._delete_replaced(route._reference_destination_key)
           when :destroy
-            with_destroyed_by_association([target]) { target.destroy } if target.persisted?
+            with_destroyed_by_association([target]) { target._destroy_replaced } if target.persisted?
           else
             nullify_owner_attributes(target)
             remove_inverse_instance(target)

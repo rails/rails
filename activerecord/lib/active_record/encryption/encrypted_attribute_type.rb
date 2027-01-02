@@ -13,7 +13,7 @@ module ActiveRecord
       attr_reader :scheme, :cast_type
 
       delegate :key_provider, :downcase?, :deterministic?, :previous_schemes, :with_context, :fixed?, to: :scheme
-      delegate :accessor, :type, :freezable?, :assert_valid_value, to: :cast_type
+      delegate :accessor, :type, :freezable?, :serialized?, :normalized?, :assert_valid_value, to: :cast_type
 
       # #### Options
       #
@@ -42,6 +42,11 @@ module ActiveRecord
         cast_type.serialize(attribute.value)
       end
 
+      def force_equality?(value) # :nodoc:
+        # Only a serializer declared after +encrypts+ makes a query compare an array as one value.
+        serialized? && cast_type.force_equality?(value)
+      end
+
       def deserialize(value)
         cast_type.deserialize decrypt(value)
       end
@@ -60,9 +65,10 @@ module ActiveRecord
 
       #: (top, top) -> bool
       def changed_in_place?(raw_old_value, new_value)
-        if raw_old_value.nil?
-          # NULL isn't encrypted, so let the cast type compare it. It may read NULL as a default.
-          cast_type.changed_in_place?(nil, new_value)
+        if raw_old_value.nil? || serialized?
+          # The cast type may read NULL, which isn't encrypted, as a default. A serializer compares the text it writes,
+          # as equal values can differ there, like 1 and 1.0.
+          cast_type.changed_in_place?(decrypt(raw_old_value), new_value)
         else
           deserialize(raw_old_value) != new_value
         end
@@ -153,7 +159,16 @@ module ActiveRecord
         end
 
         def serialize_with_oldest(value)
-          previous_types.first.serialize(cast_type.serialize(value))
+          previous_types.first.serialize(type_encrypted_with_oldest.serialize(value))
+        end
+
+        # Up to Rails 8.1 the oldest scheme skipped the encryption of an earlier +encrypts+, which reads the value as
+        # unencrypted data. Skip it to find those rows, but not for binary data: deterministic encryption alone replaces
+        # the bytes that aren't UTF-8.
+        def type_encrypted_with_oldest
+          type = cast_type
+          type = type.cast_type while type.is_a?(EncryptedAttributeType) && type.support_unencrypted_data? && !type.cast_type.binary?
+          type
         end
 
         def serialize_with_current(value)

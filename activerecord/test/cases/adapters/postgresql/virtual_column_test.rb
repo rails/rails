@@ -105,6 +105,18 @@ if ActiveRecord::Base.lease_connection.supports_virtual_columns?
       end
     end
 
+    def test_restore_virtual_column_after_rollback
+      column = VirtualColumn.create!(name: "Rails")
+      VirtualColumn.transaction do
+        column.update!(name: "Ruby")
+        assert_equal "RUBY", column.upper_name
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal "RAILS", column.attribute_in_database(:upper_name)
+      assert_equal ["Rails", "Ruby"], column.name_change_to_be_saved
+    end
+
     def test_schema_dumping
       output = dump_table_schema("virtual_columns")
       assert_match(/t\.virtual\s+"upper_name",\s+type: :string,\s+as: "upper\(\(name\)::text\)", stored: true$/i, output)

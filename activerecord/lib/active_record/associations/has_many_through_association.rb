@@ -174,14 +174,23 @@ module ActiveRecord
           # In a self-join, the conditions are on the target.
           return Relation::WhereClause.empty if through_klass.table_name == klass.table_name
 
-          # A condition applied before the through association picks its own records for
-          # each owner could make it pick a different one.
-          if through_records.has_limit_or_offset? &&
-              !through_reflection.belongs_to? && through_reflection.limits_per_record?
-            return Relation::WhereClause.empty
-          end
-
           (through_scope || scope).where_clause.only_on(through_klass.arel_table) - through_records.where_clause
+        end
+
+        # The through association picks its records before they are filtered, or
+        # the filter could make it pick others.
+        def pick_through_records(through_records)
+          return unless through_reflection.limits_per_record? && through_records.has_limit_or_offset?
+          # Without an order, a `has_one` reads whichever record the join reaches.
+          return unless through_reflection.collection? || through_records.effective_order_values.any?
+
+          keys = through_reflection.key_columns
+          return if keys.empty?
+
+          table = through_records.table
+          picked = through_records.reselect(keys.map { |key| table[key] })
+          through_records.unscope!(:limit, :offset)
+          through_records.where!(through_reflection.key_value(table).in(picked.arel))
         end
 
         def save_through_record(record)
@@ -252,10 +261,16 @@ module ActiveRecord
           if records.empty?
             scope.none!
           else
+            pick_through_records(scope)
             scope.where! construct_join_attributes(*records, query: true)
           end
           scope = scope.where(through_scope_attributes)
           scope.where_clause += through_scope_conditions(scope)
+
+          if method != :destroy && source_reflection.options[:counter_cache]
+            counter = source_reflection.counter_cache_column
+            source_counts = through_record_counts(scope) if records.uniq.many?
+          end
 
           case method
           when :destroy
@@ -273,9 +288,16 @@ module ActiveRecord
 
           delete_through_records(records)
 
-          if count > 0 && source_reflection.options[:counter_cache] && method != :destroy
-            counter = source_reflection.counter_cache_column
-            klass.decrement_counter counter, records.map(&:id)
+          if count > 0 && counter
+            if source_counts
+              sources = klass.all_queries_scope.where(klass.primary_key => records.map(&:id))
+              source_key = reflection.source_association_route.destination_key.to_a
+              source_counts.group_by(&:last).each do |difference, group|
+                sources.where(source_key => group.map(&:first)).update_counters(counter => -difference)
+              end
+            else
+              klass.decrement_counter(counter, records.first.id, by: count)
+            end
           end
 
           if through_reflection.collection? && update_through_counter?(method)
@@ -285,6 +307,17 @@ module ActiveRecord
           end
 
           count
+        end
+
+        # The number of through records in the scope for each source key.
+        def through_record_counts(scope)
+          primary_key = Array(scope.model.primary_key)
+          foreign_key = reflection.source_association_route.origin_key.to_a
+
+          rows = scope.pluck(*primary_key, *foreign_key)
+          # A join in the scope can repeat a through record.
+          rows.uniq! if primary_key.any?
+          rows.map { |row| Array(row).last(foreign_key.size) }.tally
         end
 
         def difference(a, b)

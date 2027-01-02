@@ -81,6 +81,24 @@ class NestedJoinCategorization < ActiveRecord::Base
   has_many :author_categorizations, through: :author, source: :general_categorizations
 end
 
+class SourceTypeAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+
+  has_many :general_posts, -> { joins(:categories).where("categories.name": "General") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :general_taggings, through: :general_posts, source: :taggings
+  has_many :posts_of_general_taggings, through: :general_taggings, source: :taggable, source_type: "Post"
+
+  has_many :first_tagged_posts, -> { joins(:taggings).where("taggings.comment": "first") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :first_taggings, through: :first_tagged_posts, source: :taggings
+  has_many :posts_of_first_taggings, through: :first_taggings, source: :taggable, source_type: "Post"
+
+  has_many :posts, foreign_key: :author_id
+  has_many :taggings_commented_first, through: :posts, source: :first_taggings
+  has_many :posts_of_taggings_commented_first, through: :taggings_commented_first, source: :taggable, source_type: "Post"
+end
+
 class CategoryWithThroughCounterCache < Category
   has_many :authors, through: :categorizations, counter_cache: :categorizations_count
 end
@@ -175,6 +193,54 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))}/, sql)
 
     assert_equal [categories(:general)], authors(:david).nested_hash_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_reads_nested_strings_as_names
+    ["posts", ["posts"], [:categorizations, "posts"], [{ posts: "author" }, "categorizations"]].each do |nested|
+      author = Class.new(ActiveRecord::Base) do
+        def self.name = "Author"
+
+        has_many :welcome_categorizations, -> {
+          joins({ category: nested }, "INNER JOIN authors writers ON writers.id = categorizations.author_id")
+            .where("posts.title": "Welcome to the weblog").where("writers.name = 'David'")
+        }, class_name: "Categorization", foreign_key: :author_id
+        has_many :welcome_categories, through: :welcome_categorizations, source: :category
+      end.find(authors(:david).id)
+
+      assert_equal [categories(:general)], author.welcome_categories.uniq, nested.inspect
+    end
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_a_table
+    author = SourceTypeAuthor.find(authors(:david).id)
+    expected = [posts(:welcome), posts(:thinking)]
+
+    assert_equal expected, author.posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal [author] * 2, SourceTypeAuthor.joins(:posts_of_general_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_the_through_table
+    author = SourceTypeAuthor.find(authors(:bob).id)
+    # The scope picks the posts by one of their taggings, and all of them are read.
+    expected = [posts(:misc_by_bob)] * 3 + [posts(:other_by_bob)]
+
+    assert_equal expected, author.posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected.uniq, SourceTypeAuthor.eager_load(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal [author] * 4, SourceTypeAuthor.joins(:posts_of_first_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_applies_the_scope_of_the_source_of_the_through_association
+    author = SourceTypeAuthor.find(authors(:mary).id)
+    # The tagging of `misc_by_mary` has no comment.
+    expected = [posts(:other_by_mary)]
+
+    assert_equal expected, author.posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal [author], SourceTypeAuthor.joins(:posts_of_taggings_commented_first).where(id: author.id)
   end
 
   def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
@@ -870,6 +936,148 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def create_author_with_general_twice_and_technology
+    author = Author.create!(name: "Author")
+    author.categories << categories(:general) << categories(:general) << categories(:technology)
+    author
+  end
+
+  def test_delete_updates_source_counter_cache_for_each_through_record_of_a_record
+    general = categories(:general)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference [-> { Categorization.count }, -> { general.reload.categorizations_count }], -2 do
+      author.categories.delete(general)
+    end
+  end
+
+  def test_delete_several_updates_source_counter_cache_for_each_through_record
+    general, technology, cooking = categories(:general, :technology, :cooking)
+    Category.reset_counters(cooking.id, :categorizations)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference(
+      -> { Categorization.count } => -3,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1,
+      -> { cooking.reload.categorizations_count } => 0
+    ) do
+      author.categories.delete(general, technology, cooking)
+    end
+  end
+
+  def test_clear_updates_source_counter_cache_for_each_through_record
+    general, technology = categories(:general, :technology)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference(
+      -> { Categorization.count } => -3,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1
+    ) do
+      author.categories.clear
+    end
+  end
+
+  def test_replace_updates_source_counter_cache_for_each_through_record
+    general, technology = categories(:general, :technology)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference(
+      -> { Categorization.count } => -2,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => 0
+    ) do
+      author.categories = [technology]
+    end
+  end
+
+  def test_nullify_updates_source_counter_cache_for_each_through_record
+    author_class = Class.new(Author) do
+      def self.name; "Author"; end
+      has_many :nullified_categories, through: :categorizations, source: :category, dependent: :nullify
+    end
+    general, technology = categories(:general, :technology)
+    author = author_class.find(create_author_with_general_twice_and_technology.id)
+
+    assert_difference(
+      -> { Categorization.count } => 0,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1
+    ) do
+      author.nullified_categories.clear
+    end
+  end
+
+  def test_delete_updates_source_counter_cache_once_for_a_through_record_repeated_by_a_join
+    general, technology = categories(:general, :technology)
+    Category.reset_counters(technology.id, :categorizations)
+    author = Author.create!(name: "Author")
+    author.categories << general
+
+    assert_difference(
+      -> { Categorization.count } => -1,
+      -> { general.reload.categorizations_count } => -1,
+      -> { technology.reload.categorizations_count } => 0
+    ) do
+      author.hash_categories.delete(general, technology)
+    end
+  end
+
+  class NamedCategorization < ActiveRecord::Base
+    self.table_name = "categorizations"
+    belongs_to :category, foreign_key: :named_category_name, primary_key: :name, counter_cache: :categorizations_count
+  end
+
+  class NamedCategorizationAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+    has_many :categorizations, class_name: "NamedCategorization", foreign_key: :author_id
+    has_many :categories, through: :categorizations
+  end
+
+  def test_delete_updates_source_counter_cache_found_by_another_key
+    general, technology = categories(:general, :technology)
+    author = NamedCategorizationAuthor.create!(name: "Author")
+    author.categories << general << general << technology
+
+    assert_difference(
+      -> { NamedCategorization.count } => -3,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1
+    ) do
+      author.categories.delete(general, technology)
+    end
+  end
+
+  def test_delete_does_not_update_source_counter_cache_of_another_record_with_the_same_key
+    general, technology = categories(:general, :technology)
+    author = NamedCategorizationAuthor.create!(name: "Author")
+    author.categories << general << technology
+    other_general = Category.create!(name: "General")
+    Category.reset_counters(other_general.id, :categorizations)
+
+    assert_difference(
+      -> { general.reload.categorizations_count } => -1,
+      -> { technology.reload.categorizations_count } => -1,
+      -> { other_general.reload.categorizations_count } => 0
+    ) do
+      author.categories.delete(general, technology)
+    end
+  end
+
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_delete_updates_source_counter_cache_found_by_a_case_insensitive_key
+      general, technology = categories(:general, :technology)
+      author = NamedCategorizationAuthor.create!(name: "Author")
+      author.categories << general << technology
+      author.categorizations.find_by!(named_category_name: "General").update!(named_category_name: "general")
+
+      assert_difference [-> { general.reload.categorizations_count }, -> { technology.reload.categorizations_count }], -1 do
+        author.categories.delete(general, technology)
+      end
+    end
+  end
+
   def test_updates_source_counter_cache_on_delete_from_new_owner_with_id
     category = categories(:general)
     Category.reset_counters(category.id, :categorizations)
@@ -1091,6 +1299,141 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     post.skimmers.delete(person)
 
     assert_equal [other_reader], post.readers.reload
+  end
+
+  class LimitedThroughPerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    with_options class_name: "::Reference", foreign_key: :person_id do
+      has_many :references
+      has_many :first_references, -> { order(:id).limit(2) }, limits_per_record: true
+      has_many :second_references, -> { order(:id).offset(1).limit(1) }, limits_per_record: true
+      has_one :last_reference, -> { order(id: :desc) }, limits_per_record: true
+    end
+
+    with_options source: :job do
+      has_many :first_jobs, through: :first_references
+      has_many :first_jobs_destroy, through: :first_references, dependent: :destroy
+      has_many :first_jobs_nullify, through: :first_references, dependent: :nullify
+      has_many :second_jobs, through: :second_references
+      has_many :last_jobs, through: :last_reference
+    end
+  end
+
+  def create_limited_through_person
+    person = LimitedThroughPerson.create!(first_name: "person")
+    person.references.create!([{ job: jobs(:unicyclist) }, { job: jobs(:magician) }, { job: jobs(:unicyclist) }])
+    person
+  end
+
+  def test_delete_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.delete(jobs(:unicyclist))
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify = [jobs(:magician)]
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_through_an_offset_deletes_the_through_record_it_picks
+    person = create_limited_through_person
+
+    person.second_jobs.delete(jobs(:unicyclist))
+    assert_equal 3, person.references.count
+
+    person.second_jobs.delete(jobs(:magician))
+    assert_equal [jobs(:unicyclist).id] * 2, person.references.pluck(:job_id)
+  end
+
+  def test_delete_through_a_has_one_deletes_the_through_record_its_order_picks
+    person = create_limited_through_person
+
+    person.last_jobs.delete(jobs(:magician))
+    assert_equal 3, person.references.count
+
+    person.last_jobs.delete(jobs(:unicyclist))
+    assert_equal [jobs(:unicyclist).id, jobs(:magician).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  class LimitedThroughOrder < Cpk::Order
+    has_many :first_books, -> { order(:id).limit(2) }, class_name: "Cpk::Book", foreign_key: [:shop_id, :order_id],
+      limits_per_record: true
+    has_many :first_authors, through: :first_books, source: :author
+  end
+
+  def test_delete_through_a_limit_on_a_composite_primary_key
+    order = LimitedThroughOrder.create!(id: [1, 2_000])
+    author, other_author = Cpk::Author.create!(name: "a"), Cpk::Author.create!(name: "b")
+    order.books.create!(id: [author.id, 2_001])
+    order.books.create!(id: [other_author.id, 2_002])
+    order.books.create!(id: [author.id, 2_003])
+
+    order.first_authors.delete(author)
+
+    assert_equal [2_002, 2_003], order.books.reload.map(&:id_value).sort
   end
 
   def test_associate_with_create_and_no_options

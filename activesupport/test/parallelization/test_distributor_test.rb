@@ -32,10 +32,10 @@ class TestDistributorTest < ActiveSupport::TestCase
 
     distributor.add_test(["FooTest", "test_a", nil])
     distributor.add_test(["BarTest", "test_b", nil])
-    assert distributor.pending?
 
     distributor.interrupt
-    assert_not distributor.pending?
+    assert_nil distributor.take(worker_id: 0)
+    assert_nil distributor.take(worker_id: 1)
   end
 
   test "close stops accepting tests and closes queues" do
@@ -125,17 +125,5 @@ class TestDistributorTest < ActiveSupport::TestCase
     assert_not_nil test1
     assert_not_nil test2
     assert_not_equal test1[0], test2[0]
-  end
-
-  test "SharedQueueDistributor pending? reflects queue state" do
-    distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
-
-    assert_false distributor.pending?
-
-    distributor.add_test(["Test1", "test_a", nil])
-    assert_true distributor.pending?
-
-    distributor.take(worker_id: 0)
-    assert_false distributor.pending?
   end
 end

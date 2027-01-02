@@ -42,6 +42,8 @@ module ActiveRecord
       autoload :DisableJoinsAssociationScope
       autoload :AliasTracker
       autoload :RowNumbering
+      autoload :SourcePicking
+      autoload :SourceLimit
 
       autoload :Deprecation
     end

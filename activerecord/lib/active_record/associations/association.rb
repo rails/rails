@@ -62,6 +62,12 @@ module ActiveRecord
         @target
       end
 
+      # The records autosave looks at, which may include some that aren't in the
+      # target.
+      def autosave_target
+        target
+      end
+
       # Resets the \loaded flag to `false` and sets the \target to `nil`.
       def reset
         @loaded = false
@@ -69,7 +75,10 @@ module ActiveRecord
       end
 
       def reset_negative_cache # :nodoc:
-        reset if loaded? && target.nil?
+        return unless loaded? && target.nil?
+
+        reset
+        reset_scope
       end
 
       # Reloads the \target and returns `self` on success.

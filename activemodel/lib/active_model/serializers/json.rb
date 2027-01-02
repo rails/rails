@@ -168,7 +168,7 @@ module ActiveModel
         hash = ActiveSupport::JSON.decode(json)
         hash = hash.values.first if include_root
 
-        if respond_to?(:assign_attributes)
+        if !respond_to?(:attributes=) || public_method(:attributes=).owner == ActiveModel::AttributeAssignment
           assign_attributes(hash)
         else
           self.attributes = hash

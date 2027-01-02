@@ -25,6 +25,12 @@ module ActiveRecord
           end
         end
 
+        # Without a limit, the order doesn't change which values a column has.
+        # SQL can select `ON (...)` though, which keeps the first row in that order.
+        if value.distinct_value && !value.has_limit_or_offset? && value.selected_columns
+          value = value.except(:order, :fallback_order)
+        end
+
         query = value.arel
         if attribute.is_a?(ComparisonAttribute)
           query = query.clone

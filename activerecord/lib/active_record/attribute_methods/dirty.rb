@@ -267,6 +267,7 @@ module ActiveRecord
             end
           end
 
+          _log_write.replace_attributes(attribute_names)
           changes_applied
           changes.each { |attr_name, value| @attributes.write_from_user(attr_name, value) }
 
@@ -275,12 +276,14 @@ module ActiveRecord
 
         def _update_record(attribute_names = attribute_names_for_partial_updates)
           affected_rows = super
+          _log_write.replace_attributes(attribute_names)
           changes_applied
           affected_rows
         end
 
         def _create_record(attribute_names = attribute_names_for_partial_inserts)
           id = super
+          _log_write.replace_attributes(self.attribute_names)
           changes_applied
           id
         end

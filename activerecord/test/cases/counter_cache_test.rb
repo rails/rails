@@ -6,6 +6,7 @@ require "models/bulb"
 require "models/person"
 require "models/car"
 require "models/aircraft"
+require "models/author"
 require "models/wheel"
 require "models/engine"
 require "models/tire"
@@ -40,6 +41,33 @@ class CounterCacheTest < ActiveRecord::TestCase
 
   class ::SpecialReply < ::Reply
     belongs_to :special_topic, foreign_key: "parent_id", counter_cache: "replies_count"
+  end
+
+  module Namespaced
+    class Category < ActiveRecord::Base
+      self.table_name = "categories"
+
+      has_many :categorizations
+      has_many :authors, through: :categorizations, counter_cache: :categorizations_count
+    end
+
+    class Categorization < ActiveRecord::Base
+      self.table_name = "categorizations"
+
+      belongs_to :category, counter_cache: true
+      belongs_to :author
+      belongs_to :post, counter_cache: :tags_count
+      belongs_to :top_level_category, class_name: "::Category", counter_cache: :top_level_count
+      belongs_to :category_defined_later, class_name: "CategoryDefinedLater", counter_cache: true
+    end
+
+    class Post < ActiveRecord::Base
+      self.table_name = "posts"
+    end
+  end
+
+  class ::CategoryDefinedLater < ActiveRecord::Base
+    self.table_name = "categories"
   end
 
   setup do
@@ -329,6 +357,201 @@ class CounterCacheTest < ActiveRecord::TestCase
     assert_difference "joanna.reload.dogs_count", -1 do
       david.destroy
     end
+  end
+
+  class CarWithOneEngine < ActiveRecord::Base
+    self.table_name = "cars"
+
+    has_one :engine, class_name: "ReplaceableEngine", foreign_key: :car_id, inverse_of: :car, dependent: :destroy
+  end
+
+  class ReplaceableEngine < ActiveRecord::Base
+    self.table_name = "engines"
+
+    belongs_to :car, class_name: "CarWithOneEngine", counter_cache: :engines_count
+
+    attr_reader :destroyed_by
+    before_destroy { @destroyed_by = destroyed_by_association&.name }
+  end
+
+  test "assigning another dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    engine = car.create_engine!
+
+    car.engine = ReplaceableEngine.new
+
+    assert_predicate engine, :destroyed?
+    assert_equal :engine, engine.destroyed_by
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "building another dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    car.create_engine!
+
+    car.build_engine
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "creating another dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    car.create_engine!
+
+    car.create_engine!
+
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "removing a dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    car.create_engine!
+
+    car.engine = nil
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "destroying the owner of a dependent has_one record does not update the counter cache" do
+    car = CarWithOneEngine.create!
+    engine = car.create_engine!
+
+    assert_no_queries_match(/UPDATE/) { car.destroy! }
+
+    assert_predicate engine, :destroyed?
+    assert_equal 1, car.engines_count
+  end
+
+  class CarWithDeletedEngine < ActiveRecord::Base
+    self.table_name = "cars"
+
+    with_options foreign_key: :car_id, dependent: :delete do
+      has_one :engine, class_name: "DeletedEngine", inverse_of: :car
+      has_one :engine_with_aliased_key, class_name: "DeletedEngine", foreign_key: :vehicle_id, inverse_of: :car
+      has_one :engine_deleted_by_destroy, inverse_of: :car
+      has_one :uncounted_engine
+    end
+  end
+
+  class DeletedEngine < ActiveRecord::Base
+    self.table_name = "engines"
+
+    alias_attribute :vehicle_id, :car_id
+    belongs_to :car, class_name: "CarWithDeletedEngine", counter_cache: :engines_count
+  end
+
+  class EngineDeletedByDestroy < DeletedEngine
+    def delete
+      destroy
+    end
+  end
+
+  class UncountedEngine < ActiveRecord::Base
+    self.table_name = "engines"
+  end
+
+  test "assigning another has_one record with dependent delete decrements the counter cache" do
+    car = CarWithDeletedEngine.create!
+    engine = car.create_engine!
+
+    car.engine = DeletedEngine.new
+
+    assert_predicate engine, :destroyed?
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "building another has_one record with dependent delete decrements the counter cache" do
+    car = CarWithDeletedEngine.create!
+    car.create_engine!
+
+    car.build_engine
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "creating another has_one record with dependent delete decrements the counter cache" do
+    car = CarWithDeletedEngine.create!
+    car.create_engine!
+
+    car.create_engine!
+
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "removing a has_one record with dependent delete decrements the counter cache" do
+    car = CarWithDeletedEngine.create!
+    car.create_engine!
+
+    car.engine = nil
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "removing a has_one record whose row is already gone does not decrement the counter cache" do
+    car = CarWithDeletedEngine.create!
+    engine = car.create_engine!
+    DeletedEngine.where(id: engine.id).delete_all
+
+    car.engine = nil
+
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "removing a has_one record with an aliased foreign key decrements the counter cache" do
+    car = CarWithDeletedEngine.create!
+    car.create_engine_with_aliased_key!
+
+    car.engine_with_aliased_key = nil
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "removing a has_one record whose delete calls destroy decrements the counter cache once" do
+    car = CarWithDeletedEngine.create!
+    car.create_engine_deleted_by_destroy!
+
+    car.engine_deleted_by_destroy = nil
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "building another has_one record keeps the old one when its counter cache can't be decremented" do
+    car = CarWithDeletedEngine.create!
+    engine = car.create_engine!
+    car.delete
+
+    assert_raises(ActiveRecord::ActiveRecordError) { car.build_engine }
+
+    assert_predicate engine, :persisted?
+    assert DeletedEngine.exists?(engine.id)
+  end
+
+  test "building another has_one record with dependent delete and no counter cache only deletes the old one" do
+    car = CarWithDeletedEngine.create!
+    car.create_uncounted_engine!
+
+    assert_queries_count(1) { car.build_uncounted_engine }
+  end
+
+  test "destroying the owner of a has_one record with dependent delete does not update the counter cache" do
+    car = CarWithDeletedEngine.create!
+    engine = car.create_engine!
+
+    assert_no_queries_match(/UPDATE/) { car.destroy! }
+
+    assert_predicate engine, :destroyed?
+    assert_equal 1, car.engines_count
   end
 
   test "counter cache after a rolled back dependent destroy" do
@@ -729,6 +952,36 @@ class CounterCacheTest < ActiveRecord::TestCase
   test "counter_cache_column?" do
     assert Person.counter_cache_column?("cars_count")
     assert_not Car.counter_cache_column?("cars_count")
+  end
+
+  test "counter_cache_column? with a namespaced association" do
+    assert Namespaced::Category.counter_cache_column?("categorizations_count")
+    assert_not Namespaced::Categorization.counter_cache_column?("categorizations_count")
+    assert ::Category.counter_cache_column?("top_level_count")
+  end
+
+  test "counter_cache_column? with a class defined after the association" do
+    assert CategoryDefinedLater.counter_cache_column?("categorizations_count")
+  end
+
+  test "counter cache does not keep an association from finding a class defined later" do
+    assert_equal Namespaced::Post, Namespaced::Categorization.reflect_on_association(:post).klass
+  end
+
+  test "namespaced counter cache is not written like other attributes" do
+    [true, false].each do |partial_inserts|
+      Namespaced::Category.with(partial_inserts: partial_inserts) do
+        category = Namespaced::Category.create!(name: "New", authors: [Author.create!(name: "David")])
+        assert_equal 1, category.reload.categorizations_count
+
+        category.update!(categorizations_count: 7)
+        assert_equal 1, category.reload.categorizations_count
+
+        copy = category.dup
+        copy.save!
+        assert_equal 0, copy.reload.categorizations_count.to_i
+      end
+    end
   end
 
   test "counter_cache_column? with a polymorphic association" do
