@@ -726,6 +726,12 @@ step will be executed on each job run. If a job is interrupted, previously
 completed steps will be skipped. If a step is in progress, it will be restarted
 or resumed with the last recorded cursor if using cursors.
 
+NOTE: Progress is saved when the job is enqueued again, not at the end of each
+step. If the worker process is killed or crashes, the progress made in that
+execution is lost. When the job is run again, steps that had already completed
+may run again. Make steps with external side effects, such as charging a card or
+creating a record in another service, safe to repeat.
+
 ### Using a Cursor
 
 Steps can also use an optional
