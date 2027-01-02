@@ -2703,6 +2703,9 @@ class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
     has_many :tags, through: :taggings, source: :tag
     has_many :last_taggings, -> { order(id: :desc).limit(1) }, limits_per_record: true,
       class_name: "AssociationScopeLimitPreloadThroughTest::Tagging", foreign_key: :taggable_id
+    has_many :selected_taggings, -> { select(:id, :tag_id) },
+      class_name: "AssociationScopeLimitPreloadThroughTest::Tagging", foreign_key: :taggable_id
+    has_many :first_tags, -> { order("tags.id").limit(1) }, through: :taggings, source: :tag, limits_per_record: true
   end
 
   class Post < ActiveRecord::Base
@@ -2732,6 +2735,8 @@ class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
     has_many :good_origins_of_last_comments, -> { where("comments.body": "Good") }, through: :last_comments,
       source: :origin, source_type: "AssociationScopeLimitPreloadThroughTest::Tag"
     has_many :good_last_taggings, -> { where("comments.body": "Good") }, through: :comments, source: :last_taggings
+    has_many :good_selected_taggings_of_last_comments, -> { where("comments.body": "Good") },
+      through: :last_comments, source: :selected_taggings
   end
 
   class Author < ActiveRecord::Base
@@ -2875,6 +2880,26 @@ class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
       end
     end
 
+    def test_conditions_on_a_limited_link_apply_along_with_a_select_on_the_source
+      assert_reads(:good_selected_taggings_of_last_comments, Post.where(author_id: @authors).order(:id)) do |post|
+        taggings(good_comments(Comment.where(post_id: post.id).order(:id).last(2)))
+      end
+    end
+
+    def test_preload_conditions_on_a_link_reads_nothing_where_no_record_matches
+      Tagging.delete_all
+      posts = Post.where(author_id: @authors)
+
+      assert_preloads_nothing(:good_taggings_of_last_comments, posts)
+      assert_preloads_nothing(:good_selected_taggings_of_last_comments, posts)
+      assert_preloads_nothing(:good_last_taggings, posts)
+    end
+
+    def test_preload_a_limit_through_a_belongs_to_source_reads_nothing_where_no_record_matches
+      Tag.delete_all
+      assert_preloads_nothing(:first_tags, Comment.where(post_id: Post.where(author_id: @authors)))
+    end
+
     def test_preload_orders_by_a_limited_link
       posts = Post.where(author_id: @authors).order(:id)
       expected = posts.map do |post|
@@ -2929,19 +2954,34 @@ class AssociationScopeLimitPreloadThroughTest < ActiveRecord::TestCase
       Tagging.where(taggable_id: comments).pluck(:tag_id).sort
     end
 
+    def assert_preloads_nothing(name, owners)
+      assert_predicate owners, :any?
+
+      with_and_without_lateral do |lateral|
+        owners.preload(name).each do |owner|
+          assert_predicate owner.association(name), :loaded?
+          assert_empty owner.public_send(name), "#{name} preload, lateral: #{lateral}"
+        end
+      end
+    end
+
     def assert_reads(name, owners = Author.where(id: @authors).order(:id), &block)
-      connection = ActiveRecord::Base.lease_connection
       expected = owners.map(&block)
       assert_predicate expected.flatten, :any?
 
       read = -> relation { relation.map { |owner| owner.public_send(name).map(&:id).sort } }
+      with_and_without_lateral do |lateral|
+        assert_equal expected, read.(owners), "#{name} reader, lateral: #{lateral}"
+        assert_equal expected, read.(owners.preload(name)), "#{name} preload, lateral: #{lateral}"
+      end
+    end
+
+    def with_and_without_lateral
+      connection = ActiveRecord::Base.lease_connection
       laterals = [connection.supports_lateral_joins?]
       laterals |= [false] if connection.supports_window_functions?
       laterals.each do |lateral|
-        connection.stub(:supports_lateral_joins?, lateral) do
-          assert_equal expected, read.(owners), "#{name} reader, lateral: #{lateral}"
-          assert_equal expected, read.(owners.preload(name)), "#{name} preload, lateral: #{lateral}"
-        end
+        connection.stub(:supports_lateral_joins?, lateral) { yield lateral }
       end
     end
 end

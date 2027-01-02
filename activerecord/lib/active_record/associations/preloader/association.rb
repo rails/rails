@@ -102,7 +102,8 @@ module ActiveRecord
             # records it built, so pair them up.
             def pair_with_owners(relation, &block)
               records = relation.load(&block).records
-              values = relation.extracted_values
+              # Nothing is extracted where the query returns no rows.
+              values = relation.extracted_values || []
               owner_chain.pairs = owner_values(values, owner_chain.key_names.size).zip(records)
               capture_keys(values, records)
               records
