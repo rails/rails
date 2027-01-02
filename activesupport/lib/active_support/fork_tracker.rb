@@ -19,7 +19,7 @@ module ActiveSupport
       def after_fork_callback
         new_pid = Process.pid
         if @pid != new_pid
-          @callbacks.each(&:call)
+          @callbacks.dup.each { |callback| callback.call if @callbacks.include?(callback) }
           @pid = new_pid
         end
       end
