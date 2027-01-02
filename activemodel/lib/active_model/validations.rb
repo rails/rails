@@ -437,7 +437,7 @@ module ActiveModel
     #     end
     #   end
     def read_attribute_for_validation(key)
-      send(key)
+      __send__(key)
     end
 
     # Returns the context when running validations.

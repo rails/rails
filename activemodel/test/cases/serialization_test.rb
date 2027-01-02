@@ -91,6 +91,14 @@ class SerializationTest < ActiveModel::TestCase
     assert_raise(NoMethodError) { @user.serializable_hash(methods: [:nada]) }
   end
 
+  def test_serializes_attributes_when_the_model_defines_send
+    def @user.send
+      :delivered
+    end
+
+    assert_equal({ "name" => "David" }, @user.serializable_hash(only: :name))
+  end
+
   def test_should_use_read_attribute_for_serialization
     def @user.read_attribute_for_serialization(n)
       "Jon"
