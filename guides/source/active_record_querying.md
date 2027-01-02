@@ -1019,7 +1019,11 @@ order of operations and atomicity:
 
 IMPORTANT: For `create_or_find_by` to work correctly, you must have a unique
 constraint on the attribute or attributes being queried. Without that
-constraint, the method can raise duplicate key violations. This method is most
+constraint, the insert never raises `ActiveRecord::RecordNotUnique`, so the
+method never falls back to finding the existing record. If the model has a
+uniqueness validation, you get back an unsaved record with errors instead.
+Without one, or when concurrent requests both pass the validation before either
+inserts, a duplicate record is created. This method is most
 appropriate in situations where you expect the record to be created most of the
 time, where a unique constraint already exists on the relevant attributes, and
 where you want to avoid race conditions that might otherwise result in duplicate
