@@ -297,7 +297,9 @@ module ActiveRecord
                   else
                     # Otherwise they go on the last of the scope's joins, the only one
                     # that has every table the scope joins in scope, or on this link's.
-                    append_constraints(join_sources.last || constrained_join, [others.ast])
+                    # That join may be one the scope was given and reuses, so copy it.
+                    constrained_join = joins[-1] = joins.last.clone if join_sources.any?
+                    append_constraints(constrained_join, [others.ast])
                   end
                 end
               end
@@ -418,7 +420,8 @@ module ActiveRecord
           # for its inner joins to keep the owners without a record.
           def nest_joins?(join_type, scope, join_sources, outer_tables)
             return false if join_sources.empty?
-            return false unless join_type == Arel::Nodes::OuterJoin || join_sources.any? { |join| outer_join?(join) }
+            return false unless join_type == Arel::Nodes::OuterJoin ||
+              join_sources.any? { |join| outer_join?(join) } || !takes_constraints?(join_sources.last)
 
             # Only the tables nested along are in reach there. The joins built for
             # associations read no other, but the ones given as is may.
@@ -462,6 +465,15 @@ module ActiveRecord
             when Arel::Nodes::StringJoin
               /\b(?:LEFT|RIGHT|FULL)\b/i.match?(join.string)
             end
+          end
+
+          # Whether predicates can be added to the `ON` of the join with an `AND`. SQL
+          # may hold several joins, and an `OR` anywhere in it counts as one in an `ON`.
+          def takes_constraints?(join)
+            return join.right unless join.is_a?(Arel::Nodes::StringJoin)
+
+            join.string.scan(/\bJOIN\b/i).size == join.string.scan(/\bON\b/i).size &&
+              !join.string.match?(/\bX?OR\b|\|\|/i)
           end
 
           def may_reference_tables?(join, names)
@@ -615,7 +627,7 @@ module ActiveRecord
               join.left = join_string
             else
               right = join.right
-              right.expr = Arel::Nodes::And.new(constraints.unshift right.expr)
+              right.expr = Relation::WhereClause.new([right.expr, *constraints]).ast
             end
           end
       end
