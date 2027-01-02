@@ -19,7 +19,7 @@ require "models/item"
 require "models/user"
 
 class InnerJoinAssociationTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :essays, :posts, :comments, :categories, :categories_posts, :categorizations,
+  fixtures :authors, :author_addresses, :author_favorites, :essays, :posts, :comments, :categories, :categories_posts, :categorizations,
            :taggings, :tags, :people, :sharded_comments, :sharded_blog_posts, :items
 
   def test_construct_finder_sql_applies_aliases_tables_on_association_conditions
@@ -422,7 +422,82 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.follower_id"))}), sql
   end
 
+  def test_joins_filters_by_a_scope_that_ends_in_a_sql_join_with_or
+    author = author_with_categorizations(-> {
+      joins("INNER JOIN categories ON categories.id = categorizations.category_id OR categories.id = 0")
+        .where("categories.name": "General")
+    })
+
+    assert_joins_read_scoped_categorizations author, categorizations(:david_welcome_general), categorizations(:mary_thinking_general)
+  end
+
+  def test_joins_filters_by_a_scope_that_ends_in_a_sql_join_without_on
+    author = author_with_categorizations(-> {
+      joins(:category, "INNER JOIN author_favorites USING (author_id)").where("categories.name": "General")
+    })
+
+    assert_joins_read_scoped_categorizations author, categorizations(:david_welcome_general)
+  end
+
+  def test_joins_filters_by_a_scope_that_ends_in_several_sql_joins
+    author = author_with_categorizations(-> {
+      joins("INNER JOIN categories ON categories.id = categorizations.category_id CROSS JOIN (SELECT 1 AS one) ones")
+        .where("categories.name": "General")
+    })
+
+    assert_joins_read_scoped_categorizations author, categorizations(:david_welcome_general), categorizations(:mary_thinking_general)
+  end
+
+  def test_joins_filters_by_a_scope_that_ends_in_an_arel_join_on_sql_with_or
+    on = Arel::Nodes::On.new(Arel.sql("categories.id = categorizations.category_id OR categories.id = 0"))
+    join = Arel::Nodes::InnerJoin.new(Category.arel_table, on)
+    author = author_with_categorizations(-> { joins(join).where("categories.name": "General") })
+
+    assert_joins_read_scoped_categorizations author, categorizations(:david_welcome_general), categorizations(:mary_thinking_general)
+  end
+
+  def test_joins_filters_by_a_scope_that_ends_in_an_arel_join_without_on
+    tag = tags(:general)
+    join = Arel::Nodes::CrossJoin.new(Tag.arel_table)
+    author = author_with_categorizations(-> {
+      joins(:category, join).where("categories.name": "General", "tags.id": tag.id)
+    })
+
+    assert_joins_read_scoped_categorizations author, categorizations(:david_welcome_general), categorizations(:mary_thinking_general)
+  end
+
+  def test_joins_does_not_change_the_arel_join_that_a_scope_ends_in
+    categories = Category.arel_table
+    on = Arel::Nodes::On.new(categories[:id].eq(Categorization.arel_table[:category_id]))
+    join = Arel::Nodes::InnerJoin.new(categories, on)
+    author = author_with_categorizations(-> { joins(join).where("categories.name": "General") })
+
+    assert_joins_read_scoped_categorizations author, categorizations(:david_welcome_general), categorizations(:mary_thinking_general)
+    assert_equal Categorization.count, Categorization.joins(join).count
+  end
+
   private
+    def author_with_categorizations(scope)
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "authors"
+
+        def self.name
+          "Author"
+        end
+
+        has_many :scoped_categorizations, scope, class_name: "Categorization", foreign_key: :author_id
+      end
+    end
+
+    def assert_joins_read_scoped_categorizations(author, *expected)
+      ids = expected.map(&:id)
+
+      assert_equal ids, author.joins(:scoped_categorizations).order("categorizations.id").pluck("categorizations.id")
+      assert_equal ids, author.left_joins(:scoped_categorizations).pluck("categorizations.id").compact.sort
+      assert_equal ids, author.eager_load(:scoped_categorizations).flat_map(&:scoped_categorizations).map(&:id).sort
+      assert_equal ids, author.preload(:scoped_categorizations).flat_map(&:scoped_categorizations).map(&:id).sort
+    end
+
     def posts_joined_with_function(name)
       function = Arel::Nodes::NamedFunction.new("json_each", [Arel.sql(%q('{"a": 1}'))])
       on = Arel::Nodes::On.new(Arel.sql("1 = 1"))

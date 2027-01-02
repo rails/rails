@@ -9,6 +9,27 @@
 
     *Vikash Agarwal*
 
+*   Fix `joins` of an association whose scope ends in a SQL join and has a
+    condition on a joined table.
+
+    The condition was added to the end of the SQL. After an `OR` it didn't apply
+    to every record, and after a join without an `ON` the query was invalid.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :featured_books, -> {
+        joins("INNER JOIN shelves ON shelves.id = books.shelf_id OR shelves.id = books.old_shelf_id")
+          .where(shelves: { featured: true })
+      }, class_name: "Book"
+    end
+
+    Author.joins(:featured_books)
+    # Before: also authors whose books are only on shelves that aren't featured
+    # After:  only authors with a book on a featured shelf
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `joins`, `left_joins` and `eager_load` leaving out the joins of an
     association scope that compares its own column with one of a joined table,
     in that order.
