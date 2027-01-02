@@ -268,7 +268,8 @@ module ActiveRecord
           scope.where_clause += through_scope_conditions(scope)
 
           if method != :destroy && source_reflection.options[:counter_cache]
-            source_counts = through_record_counts(scope, records)
+            counter = source_reflection.counter_cache_column
+            source_counts = through_record_counts(scope) if records.uniq.many?
           end
 
           case method
@@ -287,10 +288,15 @@ module ActiveRecord
 
           delete_through_records(records)
 
-          if count > 0 && source_counts
-            counter = source_reflection.counter_cache_column
-            source_counts.group_by { |_, record_count| record_count || count }.each do |difference, group|
-              klass.decrement_counter(counter, group.map { |record, _| record.id }, by: difference)
+          if count > 0 && counter
+            if source_counts
+              sources = klass.all_queries_scope.where(klass.primary_key => records.map(&:id))
+              source_key = reflection.source_association_route.destination_key.to_a
+              source_counts.group_by(&:last).each do |difference, group|
+                sources.where(source_key => group.map(&:first)).update_counters(counter => -difference)
+              end
+            else
+              klass.decrement_counter(counter, records.first.id, by: count)
             end
           end
 
@@ -303,24 +309,15 @@ module ActiveRecord
           count
         end
 
-        # A record can have several through records in the scope, or none. Returns nil
-        # for a single record, whose count is the number of deleted rows.
-        def through_record_counts(scope, records)
-          records = records.uniq
-          return { records.first => nil } if records.one?
-
-          route = reflection.source_association_route
-          types = route.origin_key.map { |column| scope.model.type_for_attribute(column) }
+        # The number of through records in the scope for each source key.
+        def through_record_counts(scope)
           primary_key = Array(scope.model.primary_key)
-          rows = scope.pluck(*primary_key, *route.origin_key).map { |row| Array(row) }
+          foreign_key = reflection.source_association_route.origin_key.to_a
+
+          rows = scope.pluck(*primary_key, *foreign_key)
           # A join in the scope can repeat a through record.
           rows.uniq! if primary_key.any?
-          counts = rows.map { |row| row.drop(primary_key.size) }.tally
-
-          records.index_with do |record|
-            key = route.destination_key.map.with_index { |column, index| types[index].cast(record.read_attr(column)) }
-            counts[key]
-          end.compact
+          rows.map { |row| Array(row).last(foreign_key.size) }.tally
         end
 
         def difference(a, b)
