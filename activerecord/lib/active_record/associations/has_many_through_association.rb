@@ -267,6 +267,11 @@ module ActiveRecord
           scope = scope.where(through_scope_attributes)
           scope.where_clause += through_scope_conditions(scope)
 
+          if method != :destroy && source_reflection.options[:counter_cache]
+            counter = source_reflection.counter_cache_column
+            source_counts = through_record_counts(scope) if records.uniq.many?
+          end
+
           case method
           when :destroy
             if scope.model.primary_key
@@ -283,9 +288,16 @@ module ActiveRecord
 
           delete_through_records(records)
 
-          if count > 0 && source_reflection.options[:counter_cache] && method != :destroy
-            counter = source_reflection.counter_cache_column
-            klass.decrement_counter counter, records.map(&:id)
+          if count > 0 && counter
+            if source_counts
+              sources = klass.all_queries_scope.where(klass.primary_key => records.map(&:id))
+              source_key = reflection.source_association_route.destination_key.to_a
+              source_counts.group_by(&:last).each do |difference, group|
+                sources.where(source_key => group.map(&:first)).update_counters(counter => -difference)
+              end
+            else
+              klass.decrement_counter(counter, records.first.id, by: count)
+            end
           end
 
           if through_reflection.collection? && update_through_counter?(method)
@@ -295,6 +307,17 @@ module ActiveRecord
           end
 
           count
+        end
+
+        # The number of through records in the scope for each source key.
+        def through_record_counts(scope)
+          primary_key = Array(scope.model.primary_key)
+          foreign_key = reflection.source_association_route.origin_key.to_a
+
+          rows = scope.pluck(*primary_key, *foreign_key)
+          # A join in the scope can repeat a through record.
+          rows.uniq! if primary_key.any?
+          rows.map { |row| Array(row).last(foreign_key.size) }.tally
         end
 
         def difference(a, b)

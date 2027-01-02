@@ -515,6 +515,85 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_preloading_through_scopes_that_both_have_joins
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+    Categorization.create!(post: posts(:thinking), category_id: 2, author: authors(:mary))
+
+    sources = {
+      unscoped: -> { },
+      unqualified: -> { where("category_id = 2") },
+      qualified: -> { where("categorizations.category_id = 2") },
+    }
+    links = {
+      joined: -> { joins(:categorizations).distinct },
+      included: -> { includes(:categorizations).where(categorizations: { category_id: 1 }) },
+    }
+    title = posts(:welcome).title
+    own_scopes = {
+      hash: -> { joins(:post).where(posts: { title: title }) },
+      bind: -> { joins(:post).where("posts.title = ?", title) },
+      other_table: -> { joins(:category).where(posts: { title: title }, categories: { name: "Technology" }) },
+      ordered: -> { joins(:post).where("posts.title = ?", title).order("posts.title, categorizations.id") },
+      limited: -> { joins(:post).where("posts.title = ?", title).limit(50) },
+    }
+    post_class = Class.new(ScopeJoinsPost) do
+      def self.name = "Post"
+
+      sources.each { |name, scope| has_many name, scope, class_name: "Categorization", foreign_key: :post_id }
+    end
+    names = links.keys.product(sources.keys, own_scopes.keys).index_by { |key| key.join("_").to_sym }
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      links.each { |name, scope| has_many name, scope, anonymous_class: post_class, foreign_key: :author_id }
+      names.each { |name, (link, source, own)| has_many name, own_scopes[own], through: link, source: source }
+    end
+
+    names.each do |name, (link, source, own)|
+      expected = author_class.order(:id).map do |author|
+        posts = author.public_send(link).select { |post| post.title == title }
+        records = posts.flat_map { |post| post_class.find(post.id).public_send(source).to_a }
+        records.select! { |record| record.category_id == 2 } if own == :other_table
+        records.map(&:id).sort
+      end
+      authors = author_class.order(:id).preload(name)
+
+      assert_not_empty expected.flatten, name
+      assert_equal expected, authors.map { |author| author.public_send(name).map(&:id).uniq.sort }, name
+    end
+  end
+
+  def test_loading_an_association_with_unqualified_sql_through_a_scope_that_joins_the_source_table
+    categorization = Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+
+    sources = {
+      condition: -> { where("category_id = 2") },
+      bind: -> { where("category_id = ?", 2) },
+      ordered: -> { where(category_id: 2).order("category_id") },
+    }
+    post_class = Class.new(ScopeJoinsPost) do
+      def self.name = "Post"
+
+      sources.each { |name, scope| has_many name, scope, class_name: "Categorization", foreign_key: :post_id }
+    end
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :joined_posts, -> { joins(:categorizations).where(categorizations: { category_id: 1 }) },
+        anonymous_class: post_class, foreign_key: :author_id
+      sources.each_key { |name| has_many name, through: :joined_posts }
+    end
+    david = author_class.where(id: authors(:david).id)
+
+    sources.each_key do |name|
+      assert_equal [categorization.id], david.sole.public_send(name).map(&:id), name
+      assert_equal [categorization.id], david.joins(name).pluck("categorizations.id"), name
+      [david.preload(name), david.eager_load(name)].each do |authors|
+        assert_equal [categorization.id], authors.sole.public_send(name).map(&:id), name
+      end
+    end
+  end
+
   def test_preloading_an_ordered_association_through_a_scope_that_joins_the_source_table
     Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
     read = ->(relation) { relation.find(authors(:david).id).categorized_post_ordered_categorizations.map(&:id) }

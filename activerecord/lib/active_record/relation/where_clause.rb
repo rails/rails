@@ -130,6 +130,12 @@ module ActiveRecord
         WhereClause.new(conjuncts(predicates).select { |node| predicate_references_only?(node, table) })
       end
 
+      # The conditions that read other tables and nothing of this one. Left out if
+      # in doubt, as for `references_only?`.
+      def only_on_others(table)
+        WhereClause.new(predicates.select { |node| predicate_references_only_others?(node, table) })
+      end
+
       # A subquery is not looked into, so it counts as one that may.
       def may_reference_tables?(names)
         predicates.any? do |node|
@@ -157,6 +163,32 @@ module ActiveRecord
 
         others, own = predicates.partition { |node| predicate_references_other_table?(node, table, outer_tables) }
         [WhereClause.new(own), WhereClause.new(others)]
+      end
+
+      # Whether an SQL string names one of the columns without a table. False if in
+      # doubt, as for SQL that has a query of its own.
+      def names_bare_columns?(columns)
+        pattern = nil
+        predicates.any? do |node|
+          operands(node).any? do |operand|
+            next unless operand.is_a?(String) && !operand.match?(/\bselect\b/i)
+
+            pattern ||= /(?<![\w.:"`])(["`]?)(?:#{Regexp.union(columns).source})\1(?![\w"`]|\s*[.(])/i
+            pattern.match?(operand.gsub(/'(?:[^']|'')*'/, "''"))
+          end
+        end
+      end
+
+      # Splits into the predicates on the tables in `names` and the ones on those in
+      # `other_names`. Returns nil if one may be on both, or on neither.
+      def split_by_tables(names, other_names)
+        parts = predicates.partition do |node|
+          clause = WhereClause.new([node])
+          on_names = clause.may_reference_tables?(names)
+          return if on_names == clause.may_reference_tables?(other_names)
+          on_names
+        end
+        parts.map { |nodes| WhereClause.new(nodes) }
       end
 
       # Reads the columns of the tables named by the keys from the values instead.
@@ -193,6 +225,12 @@ module ActiveRecord
           end
         end
 
+        def predicate_references_only_others?(node, table)
+          attributes, others = operands(node).partition { |operand| operand.is_a?(Arel::Attributes::Attribute) }
+          attributes.any? && attributes.none? { |attribute| attribute.relation == table } &&
+            others.all? { |operand| plain_value?(operand) }
+        end
+
         def predicate_references_other_table?(node, table, outer_tables)
           return false if node.eql?("")
           return true unless Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
@@ -223,6 +261,9 @@ module ActiveRecord
             operands(node.expressions)
           when Array
             node.flat_map { |child| operands(child) }
+          when Arel::Nodes::BoundSqlLiteral
+            binds = [*node.positional_binds, *node.named_binds&.values].flatten
+            [node.sql_with_placeholders, *binds.select { |bind| Arel.arel_node?(bind) || bind.is_a?(Relation) }]
           else
             [node]
           end

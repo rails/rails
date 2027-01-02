@@ -213,7 +213,7 @@ module ActiveRecord
             # A `LATERAL` subquery keeps only the records its `LIMIT` picks, and
             # takes the links of its chain in, so another association neither
             # reads through its tables nor lends it any.
-            shared = !lateral_join?(child.reflection)
+            shared = !lateral_join?(child.reflection) && !child.reflection.limits_per_record?
             table, terminated = @joined_tables[joined_table_key] if shared
 
             if table && (!root || !terminated)

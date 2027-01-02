@@ -7,6 +7,7 @@ module ActiveRecord
     class JoinDependency # :nodoc:
       class JoinAssociation < JoinPart # :nodoc:
         include RowNumbering
+        include SourcePicking
 
         attr_reader :reflection, :tables
         attr_accessor :table
@@ -131,6 +132,15 @@ module ActiveRecord
             # the joins of the scope, are appended to the last of those joins.
             # A `LATERAL` subquery takes the scope whole, so they stay in it.
             scope.where_clause, others = scope.where_clause.partition_by_table(table, outer_tables) unless partition
+
+            if index > 0 && !partition && !others.empty? && picks_records?(scope, others, chain, index)
+              inner = reflection.merged_join_scope(klass.arel_table, foreign_klass, klass.predicate_builder)
+              picked = reflection.key_value(table).in(picked_keys(inner, reflection.key_columns))
+              scope = scope.except(:joins, :left_outer_joins)
+              scope.where_clause += Relation::WhereClause.new([picked])
+              others = Relation::WhereClause.empty
+              aliases = alias_tracker.aliases
+            end
 
             # A join reads every column of the table it stands in for, so a
             # subquery in its place projects those, leaving a `select` that
@@ -331,6 +341,23 @@ module ActiveRecord
         end
 
         private
+          def picks_records?(scope, others, chain, index)
+            reflection, _ = chain[index]
+            return false if reflection.key_columns.empty? || reflection.limits_per_record?
+            return false if reusable_table(scope, others, reflection.klass, chain[index - 1])
+
+            names = AliasTracker.joined_names(scope.spawn.arel.join_sources)
+            klasses = chain.map { |link, _| link.klass }
+            return false unless klasses.any? { |klass| names.include?(klass.table_name) }
+
+            # The links that are joined after this one, whose conditions read both tables.
+            clauses = chain.first(index).each_with_index.map do |(link, _), i|
+              link_scope = link.merged_join_scope(link.klass.arel_table, klasses[i + 1], link.klass.predicate_builder)
+              link_scope.where_clause + Relation::WhereClause.new(link_scope.effective_order_values)
+            end
+            ambiguous_columns?(names, klasses, clauses) && !orders_by_joins?(scope, names)
+          end
+
           # The table allocated for the link the chain is about to join next, when
           # the scope joins the very association that link joins. Claiming it joins
           # the table once, under its own name, instead of twice under an alias.

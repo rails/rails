@@ -564,6 +564,12 @@ module ActiveRecord
         through_reflection? ? source_limits_own_records? : limits_own_records?
       end
 
+      # Same as #limits_records_of_next_link?, and for a `has_one`, which reads
+      # one record for each record of the link after it.
+      def picks_records_of_next_link? # :nodoc:
+        limits_records_of_next_link? || limits_per_record? && reads_one_record?
+      end
+
       def strict_loading_violation_message(owner)
         message = +"`#{owner}` is marked for strict_loading."
         message << " The #{polymorphic? ? "polymorphic association" : "#{klass} association"}"
@@ -774,7 +780,7 @@ module ActiveRecord
       # it, as a class that takes precedence may still be defined.
       def find_klass # :nodoc:
         klass = "::#{class_name}".safe_constantize if active_record.name&.demodulize == class_name
-        klass || active_record.find_type(class_name)
+        klass || active_record._find_type(class_name)
       end
 
       attr_reader :type, :foreign_type, :extensions
@@ -1753,8 +1759,8 @@ module ActiveRecord
     class PolymorphicReflection < AbstractReflection # :nodoc:
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
                :association_route, :association_route_for_join, :has_one?, :reads_one_record?,
-               :source_limits_own_records?, :limits_records_of_next_link?, :innermost_source_reflection,
-               to: :@reflection
+               :source_limits_own_records?, :limits_records_of_next_link?, :picks_records_of_next_link?,
+               :innermost_source_reflection, to: :@reflection
 
       def initialize(reflection, previous_reflection, source_type: true)
         super()

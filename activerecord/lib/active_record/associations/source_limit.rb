@@ -24,10 +24,14 @@ module ActiveRecord
           inner.reselect(keys.map { |key| table[key] }).drop_global_optimizer_hints!
         end
 
+        def picks_records_of_next_link?(reflection)
+          reflection.limits_records_of_next_link?
+        end
+
         # The records the source association reads for each record in between,
         # read by a query of its own: the join around it reads every one of them.
         def match_source_records(scope, reflection, outer, next_reflection, foreign_table, owner = nil)
-          return unless reflection.limits_records_of_next_link?
+          return unless picks_records_of_next_link?(reflection)
 
           keys = reflection.key_columns
           return if keys.empty?
@@ -74,6 +78,11 @@ module ActiveRecord
             # Keep the scope's joins from hiding the outer table.
             query = inner.arel(aliases_without([foreign_table.name]))
           else
+            # Conditions on the tables outside hold for all the records of a
+            # record in between or for none, and the query around applies them.
+            # Not every database reads those tables from inside a derived table.
+            inner.where_clause -= inner.where_clause.only_on_others(table) unless inner.joins_tables?
+
             # The numbers stand in for the `LIMIT`, which the rows of every
             # record in between are read under rather than the one row's.
             partitions = reflection.association_route_for_join(next_reflection.klass).each_match.map { |_origin_column, destination_column| table[destination_column] }

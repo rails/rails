@@ -936,6 +936,148 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def create_author_with_general_twice_and_technology
+    author = Author.create!(name: "Author")
+    author.categories << categories(:general) << categories(:general) << categories(:technology)
+    author
+  end
+
+  def test_delete_updates_source_counter_cache_for_each_through_record_of_a_record
+    general = categories(:general)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference [-> { Categorization.count }, -> { general.reload.categorizations_count }], -2 do
+      author.categories.delete(general)
+    end
+  end
+
+  def test_delete_several_updates_source_counter_cache_for_each_through_record
+    general, technology, cooking = categories(:general, :technology, :cooking)
+    Category.reset_counters(cooking.id, :categorizations)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference(
+      -> { Categorization.count } => -3,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1,
+      -> { cooking.reload.categorizations_count } => 0
+    ) do
+      author.categories.delete(general, technology, cooking)
+    end
+  end
+
+  def test_clear_updates_source_counter_cache_for_each_through_record
+    general, technology = categories(:general, :technology)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference(
+      -> { Categorization.count } => -3,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1
+    ) do
+      author.categories.clear
+    end
+  end
+
+  def test_replace_updates_source_counter_cache_for_each_through_record
+    general, technology = categories(:general, :technology)
+    author = create_author_with_general_twice_and_technology
+
+    assert_difference(
+      -> { Categorization.count } => -2,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => 0
+    ) do
+      author.categories = [technology]
+    end
+  end
+
+  def test_nullify_updates_source_counter_cache_for_each_through_record
+    author_class = Class.new(Author) do
+      def self.name; "Author"; end
+      has_many :nullified_categories, through: :categorizations, source: :category, dependent: :nullify
+    end
+    general, technology = categories(:general, :technology)
+    author = author_class.find(create_author_with_general_twice_and_technology.id)
+
+    assert_difference(
+      -> { Categorization.count } => 0,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1
+    ) do
+      author.nullified_categories.clear
+    end
+  end
+
+  def test_delete_updates_source_counter_cache_once_for_a_through_record_repeated_by_a_join
+    general, technology = categories(:general, :technology)
+    Category.reset_counters(technology.id, :categorizations)
+    author = Author.create!(name: "Author")
+    author.categories << general
+
+    assert_difference(
+      -> { Categorization.count } => -1,
+      -> { general.reload.categorizations_count } => -1,
+      -> { technology.reload.categorizations_count } => 0
+    ) do
+      author.hash_categories.delete(general, technology)
+    end
+  end
+
+  class NamedCategorization < ActiveRecord::Base
+    self.table_name = "categorizations"
+    belongs_to :category, foreign_key: :named_category_name, primary_key: :name, counter_cache: :categorizations_count
+  end
+
+  class NamedCategorizationAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+    has_many :categorizations, class_name: "NamedCategorization", foreign_key: :author_id
+    has_many :categories, through: :categorizations
+  end
+
+  def test_delete_updates_source_counter_cache_found_by_another_key
+    general, technology = categories(:general, :technology)
+    author = NamedCategorizationAuthor.create!(name: "Author")
+    author.categories << general << general << technology
+
+    assert_difference(
+      -> { NamedCategorization.count } => -3,
+      -> { general.reload.categorizations_count } => -2,
+      -> { technology.reload.categorizations_count } => -1
+    ) do
+      author.categories.delete(general, technology)
+    end
+  end
+
+  def test_delete_does_not_update_source_counter_cache_of_another_record_with_the_same_key
+    general, technology = categories(:general, :technology)
+    author = NamedCategorizationAuthor.create!(name: "Author")
+    author.categories << general << technology
+    other_general = Category.create!(name: "General")
+    Category.reset_counters(other_general.id, :categorizations)
+
+    assert_difference(
+      -> { general.reload.categorizations_count } => -1,
+      -> { technology.reload.categorizations_count } => -1,
+      -> { other_general.reload.categorizations_count } => 0
+    ) do
+      author.categories.delete(general, technology)
+    end
+  end
+
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_delete_updates_source_counter_cache_found_by_a_case_insensitive_key
+      general, technology = categories(:general, :technology)
+      author = NamedCategorizationAuthor.create!(name: "Author")
+      author.categories << general << technology
+      author.categorizations.find_by!(named_category_name: "General").update!(named_category_name: "general")
+
+      assert_difference [-> { general.reload.categorizations_count }, -> { technology.reload.categorizations_count }], -1 do
+        author.categories.delete(general, technology)
+      end
+    end
+  end
+
   def test_updates_source_counter_cache_on_delete_from_new_owner_with_id
     category = categories(:general)
     Category.reset_counters(category.id, :categorizations)

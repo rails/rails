@@ -475,7 +475,7 @@ module ActiveRecord
           implicit_persistence_transaction(connection) do
             transaction = connection.current_transaction
             add_to_transaction(ensure_finalize || has_transactional_callbacks?)
-            log_write(enrolled: true)
+            _log_write(enrolled: true)
 
             status = yield
             raise ActiveRecord::Rollback unless status
@@ -490,6 +490,19 @@ module ActiveRecord
     def trigger_transactional_callbacks? # :nodoc:
       (@_new_record_before_last_commit || _trigger_update_callback) && persisted? ||
         _trigger_destroy_callback && destroyed?
+    end
+
+    def _transaction_actions # :nodoc:
+      ACTIONS.select do |action|
+        case action
+        when :create
+          persisted? && @_new_record_before_last_commit
+        when :update
+          !(@_new_record_before_last_commit || destroyed?) && _trigger_update_callback
+        when :destroy
+          _trigger_destroy_callback
+        end
+      end
     end
 
     private
@@ -507,22 +520,22 @@ module ActiveRecord
       end
 
       def _mark_as_destroyed
-        log_write.destroyed unless destroyed?
+        _log_write.destroyed unless destroyed?
         super
       end
 
       def _delete_row
-        log_write
+        _log_write
         super
       end
 
       def _increment_row(*)
-        log_write
+        _log_write
         super
       end
 
       # Returns the entry for what the current transaction writes to the record.
-      def log_write(enrolled: false)
+      def _log_write(enrolled: false)
         @_write_log ||= WriteLog.new(self)
         self.class.with_connection do |connection|
           @_write_log.write(connection.current_transaction, enrolled: enrolled)
@@ -531,7 +544,7 @@ module ActiveRecord
 
       # Called before the attributes are written.
       def log_written_attributes(names)
-        log_write
+        _log_write
         @_write_log.replace_attributes(names)
       end
 
@@ -560,25 +573,12 @@ module ActiveRecord
 
       # Determine if a transaction included an action for :create, :update, or :destroy. Used in filtering callbacks.
       def transaction_include_any_action?(actions)
-        actions.intersect?(transaction_actions)
+        actions.intersect?(_transaction_actions)
       end
 
       # The record may have been saved since the transaction rolled back.
       def rolledback_transaction_include_any_action?(actions)
-        actions.intersect?(@_write_log&.rolledback_actions || transaction_actions)
-      end
-
-      def transaction_actions
-        ACTIONS.select do |action|
-          case action
-          when :create
-            persisted? && @_new_record_before_last_commit
-          when :update
-            !(@_new_record_before_last_commit || destroyed?) && _trigger_update_callback
-          when :destroy
-            _trigger_destroy_callback
-          end
-        end
+        actions.intersect?(@_write_log&.rolledback_actions || _transaction_actions)
       end
 
       # Add the record to the current transaction so that the #after_rollback and #after_commit
@@ -907,7 +907,7 @@ module ActiveRecord
       def suspend(write)
         return if write.rolledback_actions
 
-        write.rolledback_actions = @record.send(:transaction_actions)
+        write.rolledback_actions = @record._transaction_actions
         undo(write, write.early_keys)
       end
 

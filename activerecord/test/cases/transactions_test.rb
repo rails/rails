@@ -693,6 +693,17 @@ class TransactionTest < ActiveRecord::TestCase
     end
   end
 
+  def test_save_ignores_log_write_of_the_model
+    klass = Class.new(Topic) do
+      def self.name; "Topic"; end
+      def log_write(message); end
+    end
+
+    topic = klass.create!(title: "New topic")
+    topic.update!(title: "Updated topic")
+    assert_equal "Updated topic", Topic.find(topic.id).title
+  end
+
   def test_add_to_null_transaction
     topic = Topic.new
     assert_nothing_raised do

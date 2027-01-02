@@ -9,6 +9,87 @@
 
     *Vikash Agarwal*
 
+*   Fix the counter cache of the source association when deleting several records
+    from a `has_many :through`, or a record that is in it more than once.
+
+    ```ruby
+    class Categorization < ActiveRecord::Base
+      belongs_to :author
+      belongs_to :category, counter_cache: true
+    end
+
+    author.categories << general << general
+    author.categories.delete(general)
+
+    general.reload.categorizations_count
+    # Before: 1
+    # After:  0
+    ```
+
+    The counter of a record that isn't in the association was also decremented, if
+    another record was deleted in the same call.
+
+    *Naman Singh*
+
+*   Fix the counter cache not being decremented when a `has_one` record with
+    `dependent: :delete` is replaced or removed.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :delete
+    end
+
+    class Profile < ActiveRecord::Base
+      belongs_to :user, counter_cache: true
+    end
+
+    user.create_profile!
+    user.profile = Profile.new
+    user.profiles_count
+    # Before: 2
+    # After:  1
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix nested transactions raising `ActiveRecord::TransactionIsolationError` inside
+    `ActiveRecord.with_transaction_isolation_level` and
+    `with_pool_transaction_isolation_level`.
+
+    The isolation level now applies only to the outermost transaction.
+
+    ```ruby
+    ActiveRecord.with_transaction_isolation_level(:read_committed) do
+      Tag.transaction do
+        # Before: cannot set transaction isolation in a nested transaction
+        Tag.create_or_find_by!(name: "rails")
+      end
+    end
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix the counter cache not being decremented when a `has_one` record with
+    `dependent: :destroy` is replaced or removed.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :destroy
+    end
+
+    class Profile < ActiveRecord::Base
+      belongs_to :user, counter_cache: true
+    end
+
+    user.create_profile!
+    user.profile = Profile.new
+    user.profiles_count
+    # Before: 2
+    # After:  1
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `joins` of an association whose scope ends in a SQL join and has a
     condition on a joined table.
 
