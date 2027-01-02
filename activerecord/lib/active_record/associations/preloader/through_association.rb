@@ -56,6 +56,14 @@ module ActiveRecord
           end
         end
 
+        def run
+          return self if run?
+
+          super
+          reset_filtered_sources
+          self
+        end
+
         # The query that loads the source applies the limit, so where the source
         # reads through links of its own, it is the one at the end of those.
         def correlate_to_owners!(*)
@@ -320,6 +328,32 @@ module ActiveRecord
               # A nested source has more links to join, which only the query that
               # applies the limit does.
               (!source_reflection.through_reflection? || source_query_limits_owners? && source_query_joins_chain?)
+          end
+
+          # The query of the records in between eager loaded only the source
+          # records that meet our conditions, which is not what the source
+          # association means on them. The source records can reach them by
+          # their inverse, so leave none to reuse. A `belongs_to` source is the
+          # record its key names, whatever the conditions are.
+          def reset_filtered_sources
+            return if source_reflection.belongs_to?
+            return if !through_scope_filters_source? || through_scope_skipped?
+            return unless own_scope_filters_source?
+            # The owners had the association loaded already.
+            return unless through_preloaders.all?(&:run?)
+
+            through_preloaders.flat_map(&:preloaded_records).each do |record|
+              record.association(source_reflection.name).reset
+            end
+          end
+
+          # Conditions only on the records in between leave all of the source
+          # records on the ones that meet them.
+          def own_scope_filters_source?
+            return false if !reflection.scope || source_scope_applies_separately?
+
+            own_scope.joins_values.any? ||
+              !own_scope.where_clause.references_only?(through_reflection.klass.arel_table)
           end
 
           def middle_records
