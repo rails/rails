@@ -119,7 +119,7 @@ module ActiveRecord
             lock_attribute_was = @attributes[locking_column]
             self[locking_column] += 1
             clear_attribute_change(locking_column)
-            log_write.replace_lock_attribute(locking_column, lock_attribute_was)
+            _log_write.replace_lock_attribute(locking_column, lock_attribute_was)
           end
 
           affected_rows
@@ -159,7 +159,7 @@ module ActiveRecord
               raise ActiveRecord::StaleObjectError.new(self, attempted_action)
             end
 
-            log_write.replace_lock_attribute(locking_column, lock_attribute_was)
+            _log_write.replace_lock_attribute(locking_column, lock_attribute_was)
 
             affected_rows
 

@@ -270,7 +270,7 @@ module ActiveRecord
 
       # Looks a class up like #compute_type, but returns nil if there is none, and
       # doesn't remember what it found.
-      def find_type(type_name) # :nodoc:
+      def _find_type(type_name) # :nodoc:
         return type_name.safe_constantize if type_name.start_with?("::")
 
         candidates = []
@@ -326,7 +326,7 @@ module ActiveRecord
               return type_constant
             end
 
-            if type_constant = find_type(type_name)
+            if type_constant = _find_type(type_name)
               @_type_candidates_cache[type_name] = type_constant.to_s
               return type_constant
             end
