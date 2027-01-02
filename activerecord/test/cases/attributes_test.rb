@@ -245,6 +245,17 @@ module ActiveRecord
       assert_equal 3, klass.new.counter
     end
 
+    test "column_defaults evaluates procs for default values each time" do
+      counter = 0
+      klass = Class.new(OverloadedType) do
+        attribute :counter, :integer, default: -> { counter += 1 }
+      end
+
+      assert_equal 1, klass.column_defaults["counter"]
+      assert_equal 2, klass.column_defaults["counter"]
+      assert_equal 3, klass.new.counter
+    end
+
     test "procs are memoized before type casting" do
       klass = Class.new(OverloadedType) do
         @@counter = 0

@@ -30,6 +30,10 @@ module ActiveModel
         false
       end
 
+      def callable_default? # :nodoc:
+        user_provided_value.is_a?(Proc)
+      end
+
       def dup_or_share # :nodoc:
         # Can't elide dup when the default is a Proc
         # See Attribute#dup_or_share
