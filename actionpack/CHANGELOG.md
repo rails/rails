@@ -1,3 +1,13 @@
+*   Generate URLs for routes with an array path constraint.
+
+    Routes with a path constraint such as
+    `constraints: { platform: %w[windows linux macos] }` matched requests, but
+    URL generation treated the array as one regexp and raised
+    `ActionController::UrlGenerationError` for valid values. Array requirements
+    are now combined into an anchored regexp when checking path parameters.
+
+    *Tong-bit-art*
+
 *   Report a `SyntaxError` raised during a request as itself.
 
     Previously, the error reporter raised an `ArgumentError` for it, which hid

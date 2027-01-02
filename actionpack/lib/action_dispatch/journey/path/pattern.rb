@@ -190,8 +190,8 @@ module ActionDispatch
           @requirements_for_missing_keys_check ||= if requirements.empty?
             EMPTY_HASH
           else
-            requirements.transform_values do |regex|
-              Pattern.dedup_regexp(/\A#{regex}\Z/)
+            requirements.transform_values do |requirement|
+              Pattern.dedup_regexp(/\A#{Regexp.union(requirement)}\Z/)
             end
           end
         end

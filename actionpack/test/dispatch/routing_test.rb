@@ -5188,6 +5188,26 @@ class TestPortConstraints < ActionDispatch::IntegrationTest
   end
 end
 
+class TestArrayPathConstraints < ActionDispatch::IntegrationTest
+  Routes = ActionDispatch::Routing::RouteSet.new.tap do |app|
+    app.draw do
+      ok = lambda { |env| [200, { "Content-Type" => "text/plain" }, []] }
+
+      get "/download/:platform", to: ok, constraints: { platform: %w[windows linux macos] }, as: :download_platform
+    end
+  end
+
+  include Routes.url_helpers
+  APP = build_app Routes
+  def app; APP end
+
+  def test_array_path_constraints_url_generation
+    assert_equal "/download/windows", download_platform_path("windows")
+    assert_equal "/download/linux", download_platform_path(platform: "linux")
+    assert_raises(ActionController::UrlGenerationError) { download_platform_path("android") }
+  end
+end
+
 class TestFormatConstraints < ActionDispatch::IntegrationTest
   Routes = ActionDispatch::Routing::RouteSet.new.tap do |app|
     app.draw do
