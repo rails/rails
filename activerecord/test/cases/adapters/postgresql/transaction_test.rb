@@ -123,6 +123,23 @@ module ActiveRecord
       assert connections.all?(&:active?)
     end
 
+    test "does not issue ROLLBACK when PostgreSQL rejects COMMIT for a deferred constraint" do
+      Sample.lease_connection.add_unique_constraint :samples, :value, deferrable: :deferred
+
+      queries = capture_sql(include_schema: true) do
+        assert_raises(ActiveRecord::RecordNotUnique) do
+          Sample.transaction do
+            Sample.create!(value: 1)
+            Sample.create!(value: 1)
+          end
+        end
+      end
+
+      assert_includes queries, "COMMIT"
+      assert_not_includes queries, "ROLLBACK"
+      assert_equal 0, Sample.count
+    end
+
     test "rolls back when a before_commit callback raises a rollback error" do
       assert_raises(ActiveRecord::Deadlocked) do
         DeadlockingSample.transaction { DeadlockingSample.create!(value: 1) }
