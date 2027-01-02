@@ -463,6 +463,7 @@ module ActiveSupport
       else
         month = parts.fetch(:mon)
         day = parts.fetch(:mday)
+        raise ArgumentError, "invalid date" unless Date.valid_date?(year, month, day, Date::GREGORIAN)
       end
 
       time = Time.new(
@@ -543,10 +544,15 @@ module ActiveSupport
 
       raise ArgumentError, "invalid date" if parts.empty?
 
+      year = parts.fetch(:year)
+      month = parts.fetch(:mon)
+      day = parts.fetch(:mday)
+      raise ArgumentError, "invalid date" unless Date.valid_date?(year, month, day, Date::GREGORIAN)
+
       time = Time.new(
-        parts.fetch(:year),
-        parts.fetch(:mon),
-        parts.fetch(:mday),
+        year,
+        month,
+        day,
         parts.fetch(:hour),
         parts.fetch(:min),
         parts.fetch(:sec) + parts.fetch(:sec_fraction, 0),
