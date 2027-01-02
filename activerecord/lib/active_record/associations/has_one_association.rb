@@ -122,7 +122,7 @@ module ActiveRecord
           when :delete
             target.delete
           when :destroy
-            with_destroyed_by_association([target]) { target.destroy } if target.persisted?
+            with_destroyed_by_association([target]) { target._destroy_replaced } if target.persisted?
           else
             nullify_owner_attributes(target)
             remove_inverse_instance(target)

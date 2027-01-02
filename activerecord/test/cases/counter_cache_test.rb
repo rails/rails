@@ -359,6 +359,73 @@ class CounterCacheTest < ActiveRecord::TestCase
     end
   end
 
+  class CarWithOneEngine < ActiveRecord::Base
+    self.table_name = "cars"
+
+    has_one :engine, class_name: "ReplaceableEngine", foreign_key: :car_id, inverse_of: :car, dependent: :destroy
+  end
+
+  class ReplaceableEngine < ActiveRecord::Base
+    self.table_name = "engines"
+
+    belongs_to :car, class_name: "CarWithOneEngine", counter_cache: :engines_count
+
+    attr_reader :destroyed_by
+    before_destroy { @destroyed_by = destroyed_by_association&.name }
+  end
+
+  test "assigning another dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    engine = car.create_engine!
+
+    car.engine = ReplaceableEngine.new
+
+    assert_predicate engine, :destroyed?
+    assert_equal :engine, engine.destroyed_by
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "building another dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    car.create_engine!
+
+    car.build_engine
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "creating another dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    car.create_engine!
+
+    car.create_engine!
+
+    assert_equal 1, car.engines_count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "removing a dependent has_one record decrements the counter cache" do
+    car = CarWithOneEngine.create!
+    car.create_engine!
+
+    car.engine = nil
+
+    assert_equal 0, car.engines_count
+    assert_equal 0, car.reload.engines_count
+  end
+
+  test "destroying the owner of a dependent has_one record does not update the counter cache" do
+    car = CarWithOneEngine.create!
+    engine = car.create_engine!
+
+    assert_no_queries_match(/UPDATE/) { car.destroy! }
+
+    assert_predicate engine, :destroyed?
+    assert_equal 1, car.engines_count
+  end
+
   test "counter cache after a rolled back dependent destroy" do
     car = cars(:honda)
     car.engines.create!
