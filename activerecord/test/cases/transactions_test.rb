@@ -1608,6 +1608,38 @@ class TransactionTest < ActiveRecord::TestCase
     Cpk::Book.delete_all
   end
 
+  def test_update_columns_of_a_column_that_was_not_loaded_is_unsaved_after_rollback
+    id = Topic.create!(title: "original").id
+    topic = Topic.select(:id, :title).find(id)
+
+    Topic.transaction do
+      topic.update!(title: "attempt")
+      topic.update_columns(author_name: "David")
+      raise ActiveRecord::Rollback
+    end
+
+    assert_includes topic.changed, "author_name"
+    topic.save!
+    assert_equal "David", Topic.find(id).author_name
+  end
+
+  def test_update_columns_of_an_ignored_column_that_was_selected_is_unsaved_after_rollback
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = nil
+      self.ignored_columns = ["author_name"]
+    end
+    topic = klass.select("topics.*").find(topics(:fifth).id)
+
+    klass.transaction do
+      topic.update!(title: "attempt")
+      topic.update_columns(author_name: "David")
+      raise ActiveRecord::Rollback
+    end
+
+    assert_includes topic.changed, "author_name"
+  end
+
   def test_restore_record_after_update_columns_with_unknown_attribute
     topic = topics(:fifth)
     title = topic.title

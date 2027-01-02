@@ -542,9 +542,11 @@ module ActiveRecord
 
       # Called with a block that writes the attributes, and returns whether the row was updated.
       def log_updated_columns(names)
-        attributes_were = names.filter_map { |name| @attributes[name] if _has_attribute?(name) }
+        attributes_were = names.map { |name| @attributes[name] }
         updated = yield
       ensure
+        # A column that wasn't loaded has a value now, and an unknown one doesn't.
+        attributes_were.select! { |attribute| _has_attribute?(attribute.name) }
         @_write_log.updated_columns(attributes_were, updated)
       end
 
