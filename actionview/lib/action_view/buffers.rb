@@ -125,6 +125,7 @@ module ActionView
       @block.call(value.to_s)
     end
     alias :safe_append= :safe_concat
+    alias :safe_expr_append= :safe_concat
 
     def capture
       buffer = +""
