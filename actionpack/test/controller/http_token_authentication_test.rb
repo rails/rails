@@ -10,6 +10,7 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
     before_action :authenticate_dpop, only: :dpop
     before_action :authenticate_bearer_or_dpop, only: :bearer_or_dpop
     before_action :authenticate_private_token, only: :private_token
+    before_action :authenticate_with_method, only: :method_token
 
     def index
       render plain: "Hello Secret"
@@ -25,6 +26,10 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
 
     def private_token
       render plain: "Hello #{@authentication_scheme}"
+    end
+
+    def method_token
+      render plain: "Hello Method"
     end
 
     def display
@@ -75,6 +80,14 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
           @authentication_scheme = scheme
           token == "lifo"
         end
+      end
+
+      def authenticate_with_method
+        authenticate_or_request_with_http_token(&method(:valid_token?))
+      end
+
+      def valid_token?(token, options)
+        token == "lifo"
       end
   end
 
@@ -235,6 +248,46 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
     result = ActionController::HttpAuthentication::Token.authenticate(controller) { |token, options| token }
 
     assert_equal "token", result
+  end
+
+  test "authenticate passes only the token and options to a two-parameter lambda" do
+    controller = Struct.new(:request).new(sample_request("token"))
+    login_procedure = ->(token, options) { [token, options] }
+
+    result = ActionController::HttpAuthentication::Token.authenticate(controller, &login_procedure)
+
+    assert_equal ["token", { "nonce" => "def" }], result
+  end
+
+  test "authenticate passes only the token and options to a lambda with optional options" do
+    controller = Struct.new(:request).new(sample_request("token"))
+    login_procedure = ->(token, options = {}) { [token, options] }
+
+    result = ActionController::HttpAuthentication::Token.authenticate(controller, &login_procedure)
+
+    assert_equal ["token", { "nonce" => "def" }], result
+  end
+
+  test "authenticate passes the scheme to a lambda that accepts a third argument" do
+    controller = Struct.new(:request).new(sample_request("token"))
+
+    assert_equal :token, ActionController::HttpAuthentication::Token.authenticate(controller, &->(token, options, scheme) { scheme })
+    assert_equal :token, ActionController::HttpAuthentication::Token.authenticate(controller, &->(*args) { args.last })
+  end
+
+  test "successful authentication with a two-parameter method" do
+    @request.env["HTTP_AUTHORIZATION"] = "Bearer lifo"
+    get :method_token
+
+    assert_response :success
+    assert_equal "Hello Method", @response.body
+  end
+
+  test "unsuccessful authentication with a two-parameter method" do
+    @request.env["HTTP_AUTHORIZATION"] = "Bearer wrong"
+    get :method_token
+
+    assert_response :unauthorized
   end
 
   test "authentication rejects unknown schemes by default" do
