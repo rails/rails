@@ -7,6 +7,17 @@ module ActiveRecord
       # link, and how strongly that link ordered them.
       Lookup = Data.define(:ids, :order_rank) # :nodoc:
 
+      # The position of an id in a lookup. `first` is that of the first of the same
+      # ids, which is one per record, for `DISTINCT` to keep.
+      class Position < Arel::Nodes::Grouping # :nodoc:
+        attr_reader :first
+
+        def initialize(expr, first = expr)
+          super(expr)
+          @first = first
+        end
+      end
+
       def scope(association, routes = nil)
         source_reflection = association.reflection
         owner = association.owner
@@ -67,14 +78,74 @@ module ActiveRecord
           reflection.keep_owner_conditions(scope, key_clause, type_clause)
           reflection.keep_sti_type_condition(scope, scope.model, scope.table)
 
-          ordered = order_rank(scope) < lookup.order_rank
-          return scope unless ordered || lookup.ids.uniq.size < lookup.ids.size
+          # The join leaves the same records as the `IN` of the ids.
+          scope.where_clause -= key_clause if join_lookup(scope, Array(key), lookup)
+          scope
+        end
 
-          split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids, ordered: ordered)
-          split_scope.where_clause += scope.where_clause
-          # `unscope` is already applied to the where clause.
-          split_scope.merge!(scope.except(:where, :unscope, *([:order, :fallback_order, :reordering] if ordered)))
-          split_scope
+        # Joins the ids with their positions if the records depend on them, to return
+        # a record once for each time it was looked up, and to sort by the positions.
+        # Returns whether it did.
+        def join_lookup(scope, key, lookup)
+          ordered = order_rank(scope) < lookup.order_rank
+          scope.order_values = scope.fallback_order_values = [] if ordered
+
+          ids = lookup.ids.compact
+          repeated = ids.uniq.size != ids.size
+          return false if ids.size < 2 || !ordered && !repeated
+
+          joined = scope.model.with_connection(&:supports_values_table?)
+          if joined
+            table = Arel::Table.new(name: "__lookup")
+            positions = [table["__position"], (table["__first_position"] if repeated)].compact
+            position = Position.new(positions.first, positions.last)
+
+            values = Arel::Nodes::ValuesTable.new(table.name, [*key, *positions.map(&:name)], lookup_rows(scope, key, ids, repeated))
+            on = key.map { |column| scope.table[column].eq(table[column]) }.inject(:and)
+            scope.joins!(Arel::Nodes::InnerJoin.new(values, Arel::Nodes::On.new(on)))
+          elsif ordered
+            position = Position.new(position_case(scope, key, ids.uniq))
+          end
+
+          if ordered
+            lookup.order_rank == 2 ? scope.order!(position.asc) : scope.fallback_order!(position.asc)
+          end
+          joined
+        end
+
+        # Sorts as `in_order_of` does, which doesn't take a composite key, for the
+        # databases that can't join the ids. These return a repeated record once.
+        def position_case(scope, key, ids)
+          ids.each_with_index.inject(Arel::Nodes::Case.new) do |node, (id, position)|
+            values = key.one? ? [id] : id
+            node.when(key.zip(values).map { |column, value| scope.table[column].eq(value) }.inject(:and)).then(position)
+          end
+        end
+
+        # There can be many ids, so all rows but the first, which names and types the
+        # columns, are written as one literal each.
+        def lookup_rows(scope, key, ids, repeated)
+          types = key.map { |column| scope.table.type_for_attribute(column) }
+          first_positions = {}
+
+          scope.model.with_connection do |connection|
+            rows = ids.each_with_index.map do |id, position|
+              row = key.one? ? [types.first.serialize(id)] : types.zip(id).map { |type, value| type.serialize(value) }
+              row.map! { |value| connection.quote(value) }
+              row << position
+              row << (first_positions[id] ||= position) if repeated
+              row
+            end
+
+            first_row = rows.shift
+            key.each_with_index do |column, i|
+              type = connection.values_table_cast_type(scope.model.columns_hash[column.to_s].sql_type)
+              first_row[i] = "CAST(#{first_row[i]} AS #{type})" if type
+            end
+
+            rows.map! { |row| [Arel.sql(row.join(", "), retryable: true)] }
+            rows.unshift(first_row.map { |value| Arel.sql(value.to_s, retryable: true) })
+          end
         end
 
         # How strongly a link is ordered: not at all, only by a fallback order, or by

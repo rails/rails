@@ -1384,8 +1384,8 @@ module ActiveRecord
         #
         # [+:disable_joins+]
         #   Specifies whether joins should be skipped for an association. If set to true, two or more queries
-        #   will be generated. Note that in some cases, if order or limit is applied, it will be done in-memory
-        #   due to database limitations. This option is only applicable on <tt>has_many :through</tt> associations as
+        #   will be generated. Note that if the order comes from an earlier association, the keys read from it are
+        #   sent back to the database with their positions to sort by. This option is only applicable on <tt>has_many :through</tt> associations as
         #   +has_many+ alone do not perform a join.
         # [+:source+]
         #   Specifies the source association name used by #has_many <tt>:through</tt> queries.
@@ -1619,8 +1619,8 @@ module ActiveRecord
         #   more detail.
         # [+:disable_joins+]
         #   Specifies whether joins should be skipped for an association. If set to true, two or more queries
-        #   will be generated. Note that in some cases, if order or limit is applied, it will be done in-memory
-        #   due to database limitations. This option is only applicable on <tt>has_one :through</tt> associations as
+        #   will be generated. Note that if the order comes from an earlier association, the keys read from it are
+        #   sent back to the database with their positions to sort by. This option is only applicable on <tt>has_one :through</tt> associations as
         #   +has_one+ alone does not perform a join.
         # [+:source+]
         #   Specifies the source association name used by #has_one <tt>:through</tt> queries.
