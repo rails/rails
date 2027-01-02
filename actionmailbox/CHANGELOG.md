@@ -1,3 +1,11 @@
+*   Extract the inbound email's `Message-ID` only when the header parses as a
+    `Mail::MessageIdField`, and generate one otherwise.
+
+    Previously, a `Message-ID` header that could not be parsed was stored as the
+    header's RFC 2047 decoded text rather than falling back to a generated id.
+
+    *Gannon McGibbon*
+
 *   Only draw the conductor routes in the development and test environments,
     and hide them from `bin/rails routes`.
 
