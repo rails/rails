@@ -545,7 +545,11 @@ module ActiveRecord
           if ids.size == 1
             id = ids.first
             record = load_target.detect { |r| id == r.id.to_s }
-            expects_array ? [ record ] : record
+            if expects_array
+              record ? [ record ] : []
+            else
+              record
+            end
           else
             load_target.select { |r| ids.include?(r.id.to_s) }
           end

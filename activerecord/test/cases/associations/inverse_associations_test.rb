@@ -649,6 +649,24 @@ class InverseHasManyTests < ActiveRecord::TestCase
     assert_raise(ActiveRecord::RecordNotFound) { human.interests.find(invalid_ids) }
   end
 
+  def test_raise_record_not_found_error_when_invalid_ids_are_passed_to_loaded_association
+    Interest.delete_all
+
+    human = Human.create!
+    interest = Interest.create!(human: human)
+    human.interests.load
+
+    invalid_id = interest.id + 1
+
+    assert_no_queries do
+      assert_equal interest, human.interests.find(interest.id)
+      assert_equal [interest], human.interests.find([interest.id])
+      assert_raise(ActiveRecord::RecordNotFound) { human.interests.find(invalid_id) }
+      assert_raise(ActiveRecord::RecordNotFound) { human.interests.find([invalid_id]) }
+      assert_raise(ActiveRecord::RecordNotFound) { human.interests.find([invalid_id, invalid_id + 1]) }
+    end
+  end
+
   def test_raise_record_not_found_error_when_no_ids_are_passed
     human = Human.create!
 
