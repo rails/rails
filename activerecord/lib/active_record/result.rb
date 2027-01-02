@@ -349,7 +349,12 @@ module ActiveRecord
         return row unless @shuffle_lut
 
         shuffled = ActiveModel::IndexedRow.unset_row(@width)
-        @shuffle_lut.each_with_index { |slot, i| shuffled[slot] = row[i] }
+        lut = @shuffle_lut
+        i = 0
+        while i < lut.size
+          shuffled[lut[i]] = row[i]
+          i += 1
+        end
         shuffled.freeze
       end
     end
