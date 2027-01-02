@@ -7,6 +7,18 @@ class Markdown::RendererTest < ActiveSupport::TestCase
     RailsGuides::Markdown::Renderer.new
   end
 
+  test "copy button keeps commands from Rails console prompts with a hyphenated app name" do
+    code = <<~IRB
+      my-app(dev)> app.root_path
+      => "/"
+      my-app(dev)> app.edit_user_path
+      => "profile/edit"
+    IRB
+
+    html = renderer.block_code(code, "irb")
+    assert_includes html, %(data-clipboard-text="app.root_path\napp.edit_user_path\n")
+  end
+
   test "link returns an anchor tag" do
     assert_equal "<a href=\"http://example.com\">example</a>", renderer.link("http://example.com", nil, "example")
     assert_equal "<a href=\"http://example.com\" title=\"title\">example</a>", renderer.link("http://example.com", "title", "example")
