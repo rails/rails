@@ -23,6 +23,15 @@ class ShareLockTest < ActiveSupport::TestCase
     end
   end
 
+  def test_sharing_does_not_wait_when_uncontended
+    assert_not_called(@lock, :wait_for) do
+      @lock.sharing { @lock.sharing { } }
+      @lock.exclusive { @lock.sharing { } }
+      @lock.sharing { @lock.exclusive { } }
+      @lock.sharing { }
+    end
+  end
+
   def test_sharing_blocks_exclusive
     with_thread_waiting_in_lock_section(:sharing) do |sharing_thread_release_latch|
       @lock.exclusive(no_wait: true) { flunk } # polling should fail
@@ -238,6 +247,41 @@ class ShareLockTest < ActiveSupport::TestCase
 
       release_exclusive.count_down
       assert_threads_not_stuck late_share_attempt
+    end
+  end
+
+  def test_new_share_attempts_only_block_on_yielded_shares_that_block_shares
+    [true, false].each do |block_share|
+      yielding = Concurrent::CountDownLatch.new
+      release_yield = Concurrent::CountDownLatch.new
+      sharing_thread = nil
+
+      yielding_thread = Thread.new do
+        @lock.sharing do
+          @lock.yield_shares(block_share: block_share) do
+            yielding.count_down
+            release_yield.wait
+          end
+        end
+      end
+
+      begin
+        yielding.wait
+
+        sharing_thread = Thread.new { @lock.sharing { } }
+
+        if block_share
+          assert_threads_stuck_but_releasable_by_latch sharing_thread, release_yield
+        else
+          assert_threads_not_stuck sharing_thread
+          release_yield.count_down
+        end
+        assert_threads_not_stuck yielding_thread
+      ensure
+        release_yield.count_down
+        yielding_thread.join
+        sharing_thread&.join
+      end
     end
   end
 
