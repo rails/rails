@@ -23,8 +23,22 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal 2, @user.highlights_blobs.count
   end
 
+  test "attaching blobs from the signed IDs in their URLs is refused when attachable signed IDs are required" do
+    with_require_attachable_signed_id(true) do
+      funky, town = create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg")
+
+      assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) do
+        @user.highlights.attach funky.attachable_signed_id, town.signed_id
+      end
+      assert_empty @user.reload.highlights
+
+      @user.highlights.attach funky.attachable_signed_id, town.attachable_signed_id
+      assert_equal [ funky, town ], @user.reload.highlights.map(&:blob)
+    end
+  end
+
   test "attaching existing blobs from signed IDs to an existing record" do
-    @user.highlights.attach create_blob(filename: "funky.jpg").signed_id, create_blob(filename: "town.jpg").signed_id
+    @user.highlights.attach create_blob(filename: "funky.jpg").attachable_signed_id, create_blob(filename: "town.jpg").attachable_signed_id
     assert_equal "funky.jpg", @user.highlights.first.filename.to_s
     assert_equal "town.jpg", @user.highlights.second.filename.to_s
   end
@@ -64,7 +78,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user.name = "Tina"
     assert_predicate @user, :changed?
 
-    @user.highlights.attach create_blob(filename: "funky.jpg").signed_id, create_blob(filename: "town.jpg").signed_id
+    @user.highlights.attach create_blob(filename: "funky.jpg").attachable_signed_id, create_blob(filename: "town.jpg").attachable_signed_id
     assert_equal "funky.jpg", @user.highlights.first.filename.to_s
     assert_equal "town.jpg", @user.highlights.second.filename.to_s
     assert_not @user.highlights.first.persisted?
@@ -227,7 +241,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   end
 
   test "updating an existing record to attach existing blobs from signed IDs" do
-    @user.update! highlights: [ create_blob(filename: "funky.jpg").signed_id, create_blob(filename: "town.jpg").signed_id ]
+    @user.update! highlights: [ create_blob(filename: "funky.jpg").attachable_signed_id, create_blob(filename: "town.jpg").attachable_signed_id ]
     assert_equal "funky.jpg", @user.highlights.first.filename.to_s
     assert_equal "town.jpg", @user.highlights.second.filename.to_s
   end
@@ -436,7 +450,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
   test "attaching an existing blob from a signed ID to a new record" do
     User.new(name: "Jason").tap do |user|
-      user.highlights.attach create_blob(filename: "funky.jpg").signed_id
+      user.highlights.attach create_blob(filename: "funky.jpg").attachable_signed_id
       assert_predicate user, :new_record?
       assert_equal "funky.jpg", user.highlights.first.filename.to_s
 
@@ -506,7 +520,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
   test "creating a record with an existing blob from signed IDs attached" do
     user = User.create!(name: "Jason", highlights: [
-      create_blob(filename: "funky.jpg").signed_id, create_blob(filename: "town.jpg").signed_id ])
+      create_blob(filename: "funky.jpg").attachable_signed_id, create_blob(filename: "town.jpg").attachable_signed_id ])
     assert_equal "funky.jpg", user.reload.highlights.first.filename.to_s
     assert_equal "town.jpg", user.reload.highlights.second.filename.to_s
   end

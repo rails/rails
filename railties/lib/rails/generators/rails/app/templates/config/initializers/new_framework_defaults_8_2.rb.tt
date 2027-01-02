@@ -191,6 +191,20 @@
 #++
 # Rails.application.config.active_storage.s3_public_uploads_via_acl = false
 
+###
+# Require signed IDs to be generated with `attachable_signed_id` to attach blobs.
+#
+# The `signed_id` of a blob is part of its URLs, so everyone who can view a file could
+# also attach it to their own records. When enabled, attaching a `signed_id` raises
+# `ActiveSupport::MessageVerifier::InvalidSignature`.
+#
+# Before enabling, replace `signed_id` with `attachable_signed_id` in forms and JavaScript which
+# submit it back to attach a blob, and upgrade the `@rails/activestorage` and
+# `@rails/actiontext` npm packages if you use them. Custom direct upload endpoints have to return
+# `attachable_signed_id`, and `ActiveStorage::Blob.find_signed` needs `purpose: :attachable` to accept it.
+#++
+# Rails.application.config.active_storage.require_attachable_signed_id = true
+
 # Controls whether the `rescue_from_handled.action_controller` notification payload includes the full backtrace.
 #
 # When set to `:array`, the full backtrace is included as an array of strings.

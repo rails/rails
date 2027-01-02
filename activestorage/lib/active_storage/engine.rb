@@ -189,6 +189,7 @@ module ActiveStorage
         ActiveStorage.ffmpeg_allowed_formats = app.config.active_storage.ffmpeg_allowed_formats
         ActiveStorage.track_variants = app.config.active_storage.track_variants || false
         ActiveStorage.s3_public_uploads_via_acl = app.config.active_storage.s3_public_uploads_via_acl != false
+        ActiveStorage.require_attachable_signed_id = app.config.active_storage.require_attachable_signed_id || false
         ActiveStorage.analyze = app.config.active_storage.analyze || :later
         ActiveStorage.streaming_chunk_max_size = app.config.active_storage.streaming_chunk_max_size || 100.megabytes
       end

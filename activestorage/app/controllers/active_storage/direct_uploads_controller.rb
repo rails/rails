@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Creates a new blob on the server side in anticipation of a direct-to-service upload from the client side.
-# When the client-side upload is completed, the signed_blob_id can be submitted as part of the form to reference
+# When the client-side upload is completed, the attachable_signed_id can be submitted as part of the form to reference
 # the blob that was created up front.
 #
 # Authorization can be added through the `:active_storage_direct_uploads_controller` load hook:
@@ -23,7 +23,7 @@ class ActiveStorage::DirectUploadsController < ActiveStorage::BaseController
     end
 
     def direct_upload_json(blob)
-      blob.as_json(root: false, methods: :signed_id).merge(direct_upload: {
+      blob.as_json(root: false, methods: [ :signed_id, :attachable_signed_id ]).merge(direct_upload: {
         url: blob.service_url_for_direct_upload,
         headers: blob.service_headers_for_direct_upload
       })

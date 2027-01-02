@@ -143,6 +143,13 @@ class ActiveSupport::TestCase
       ActiveStorage.track_variants = variant_tracking_was
     end
 
+    def with_require_attachable_signed_id(value)
+      was, ActiveStorage.require_attachable_signed_id = ActiveStorage.require_attachable_signed_id, value
+      yield
+    ensure
+      ActiveStorage.require_attachable_signed_id = was
+    end
+
     def with_open_redirect_protection(service, &block)
       ActionController::Base.with(action_on_open_redirect: :raise) do
         with_service(service, &block)

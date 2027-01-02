@@ -156,6 +156,23 @@ class ActiveStorage::DiskDirectUploadsControllerTest < ActionDispatch::Integrati
     end
   end
 
+  test "creating new direct upload returns separate signed IDs for URLs and for attaching" do
+    with_require_attachable_signed_id(true) do
+      post rails_direct_uploads_url, params: { blob: {
+        filename: "hello.txt", byte_size: 6, checksum: OpenSSL::Digest::MD5.base64digest("Hello"), content_type: "text/plain" } }
+
+      details = response.parsed_body
+      blob = ActiveStorage::Blob.find(details["id"])
+
+      assert_equal blob, ActiveStorage::Blob.find_signed!(details["signed_id"])
+      assert_equal blob, ActiveStorage::Blob.find_attachable_signed!(details["attachable_signed_id"])
+      assert_nil ActiveStorage::Blob.find_signed(details["attachable_signed_id"])
+      assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) do
+        ActiveStorage::Blob.find_attachable_signed!(details["signed_id"])
+      end
+    end
+  end
+
   test "creating a direct upload with a null byte in its filename" do
     checksum = OpenSSL::Digest::MD5.base64digest("Hello")
 
