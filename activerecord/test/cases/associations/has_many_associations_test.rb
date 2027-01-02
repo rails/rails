@@ -3030,28 +3030,18 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   end
 
   def test_defining_has_many_association_with_delete_all_dependency_lazily_evaluates_target_class
-    assert_not_called_on_instance_of(
-      ActiveRecord::Reflection::AssociationReflection,
-      :class_name,
-    ) do
-      class_eval(<<-EOF, __FILE__, __LINE__ + 1)
-        class DeleteAllModel < ActiveRecord::Base
-          has_many :nonentities, :dependent => :delete_all
-        end
-      EOF
+    model = Class.new(ActiveRecord::Base)
+
+    assert_not_called_on_instance_of(ActiveRecord::Reflection::AssociationReflection, :class_name) do
+      model.has_many :nonentities, dependent: :delete_all
     end
   end
 
   def test_defining_has_many_association_with_nullify_dependency_lazily_evaluates_target_class
-    assert_not_called_on_instance_of(
-      ActiveRecord::Reflection::AssociationReflection,
-      :class_name,
-    ) do
-      class_eval(<<-EOF, __FILE__, __LINE__ + 1)
-        class NullifyModel < ActiveRecord::Base
-          has_many :nonentities, :dependent => :nullify
-        end
-      EOF
+    model = Class.new(ActiveRecord::Base)
+
+    assert_not_called_on_instance_of(ActiveRecord::Reflection::AssociationReflection, :class_name) do
+      model.has_many :nonentities, dependent: :nullify
     end
   end
 
