@@ -1,3 +1,19 @@
+*   Fix using a relation loaded with `load_async` in another query canceling its
+    own query.
+
+    If the query hadn't started yet, reading the relation afterwards raised:
+
+    ```ruby
+    posts = Post.order(:title).load_async
+    first_posts = posts.limit(3).to_a
+
+    posts.to_a
+    # Before: raises ActiveRecord::FutureResult::Canceled
+    # After:  the posts
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `has_many :through` with `disable_joins: true` ignoring the polymorphic
     type condition of an `as:` association in the chain.
 

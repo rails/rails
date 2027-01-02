@@ -96,6 +96,8 @@ module ActiveRecord
 
     def initialize_copy(other)
       @values = @values.dup
+      # #reset cancels the query, but the other relation still has to read it.
+      @future_result = nil
       reset
     end
 
