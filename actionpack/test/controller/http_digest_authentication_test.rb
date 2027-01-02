@@ -253,6 +253,23 @@ class HttpDigestAuthenticationTest < ActionController::TestCase
     assert_response :unauthorized
   end
 
+  test "authentication request with an empty credentials item" do
+    @request.env["HTTP_AUTHORIZATION"] = 'Digest username="lifo",, realm="SuperSecret"'
+
+    get :display
+
+    assert_response :unauthorized
+  end
+
+  test "authentication request without uri" do
+    credentials = encode_credentials(username: "pretty", password: "please")
+    @request.env["HTTP_AUTHORIZATION"] = credentials.sub(/, uri='[^']*'/, "")
+
+    get :display
+
+    assert_response :unauthorized
+  end
+
   private
     def encode_credentials(options)
       options.reverse_merge!(nc: "00000001", cnonce: "0a4f113b", password_is_ha1: false)
