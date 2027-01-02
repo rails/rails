@@ -1,3 +1,17 @@
+*   Add a `prefix` option to the Disk, S3, and GCS services.
+
+    The service stores the file for each key under the prefix, so several
+    applications or environments can share a bucket. Blob keys don't change.
+
+    ```yaml
+    amazon:
+      service: S3
+      bucket: shared-bucket
+      prefix: <%= Rails.env %>/uploads
+    ```
+
+    *Esteve Castells*
+
 *   Process representations after all `before_action` callbacks have run.
 
     The representation controllers generated the variant or preview in a

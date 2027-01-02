@@ -84,6 +84,36 @@ class ActiveStorage::Service::MirrorServiceTest < ActiveSupport::TestCase
     assert_equal "Surprise!", @service.mirrors.third.download(key)
   end
 
+  test "mirroring to a service with a prefix" do
+    config = {
+      unprefixed: { service: "Disk", root: Dir.mktmpdir("active_storage_tests_unprefixed") },
+      prefixed: { service: "Disk", root: Dir.mktmpdir("active_storage_tests_prefixed"), prefix: "mirrored" },
+      mirror: { service: "Mirror", primary: "unprefixed", mirrors: [ "prefixed" ] }
+    }
+    service = ActiveStorage::Service.configure(:mirror, config)
+
+    key      = SecureRandom.base58(24)
+    data     = "Something else entirely!"
+    checksum = OpenSSL::Digest::MD5.base64digest(data)
+
+    service.primary.upload key, StringIO.new(data), checksum: checksum
+    service.mirror key, checksum: checksum
+
+    assert_equal data, service.mirrors.first.download(key)
+    assert File.exist?(File.join(config[:prefixed][:root], "mirrored", key[0..1], key[2..3], key))
+  end
+
+  test "prefix on the mirror service itself is rejected" do
+    config = {
+      primary: { service: "Disk", root: Dir.mktmpdir("active_storage_tests_primary") },
+      secondary: { service: "Disk", root: Dir.mktmpdir("active_storage_tests_secondary") },
+      mirror: { service: "Mirror", primary: "primary", mirrors: [ "secondary" ], prefix: "mirrored" }
+    }
+
+    error = assert_raises(ArgumentError) { ActiveStorage::Service.configure(:mirror, config) }
+    assert_match(/set it on the services it mirrors/, error.message)
+  end
+
   test "mirroring forwards blob metadata to the mirror services" do
     key      = SecureRandom.base58(24)
     data     = "Something else entirely!"

@@ -536,6 +536,20 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     end
   end
 
+  test "blobs on a prefixed service keep their keys and store files and variants under the prefix" do
+    blob = create_file_blob(service_name: :local_prefixed)
+    variant = blob.variant(resize_to_limit: [100, nil]).processed
+    prefixed_root = File.join(blob.service.root, "prefixed", "")
+
+    assert_match(/\A[0-9a-z]{28}\z/, blob.key)
+    assert_equal "local_prefixed", variant.image.blob.service_name
+    [ blob.key, variant.key ].each do |key|
+      assert_operator blob.service.path_for(key), :start_with?, prefixed_root
+      assert File.exist?(blob.service.path_for(key))
+    end
+    assert_equal file_fixture("racecar.jpg").binread, blob.download
+  end
+
   test "doesn't create a valid blob if service setting is nil" do
     with_service(nil) do
       assert_raises(ActiveRecord::RecordInvalid) do
