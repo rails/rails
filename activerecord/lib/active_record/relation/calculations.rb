@@ -583,7 +583,7 @@ module ActiveRecord
       # The first joined row belongs to the first record, so there is no need to
       # look for that record before reading the row.
       def first_row_with_includes(column_names)
-        return unless has_include?(column_names.first) && group_values.empty? && distinct_on_values.empty?
+        return unless has_include?(column_names.first)
         return if offset_value && limits_distinct_values?
 
         columns = arel_columns(column_names, references: false)
