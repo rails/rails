@@ -224,6 +224,23 @@ class ActionText::FormHelperTest < ActionView::TestCase
     HTML
   end
 
+  test "rich text areas for the same attribute have their own inputs" do
+    saved = messages(:hello_alice, :hello_world)
+
+    form_with url: "/messages" do
+      [*saved, nil, nil].each do |message|
+        concat fields(:message, model: message) { |form| form.rich_textarea :content }
+      end
+    end
+
+    form = Nokogiri::HTML5.fragment(output_buffer)
+    input_ids = form.css("input[name='message[content]']").pluck("id")
+
+    assert_equal saved.map { |message| "message_content_trix_input_message_#{message.id}" }, input_ids.first(2)
+    assert_equal 4, input_ids.uniq.size
+    assert_equal input_ids, form.css("trix-editor").pluck("input")
+  end
+
   test "form with rich text area having placeholder without locale" do
     form_with model: Message.new, scope: :message do |form|
       form.rich_textarea :content, placeholder: true
