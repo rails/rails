@@ -1316,7 +1316,7 @@ module ActiveRecord
     #: () -> String
     def to_sql
       @to_sql ||= if eager_loading?
-        apply_join_dependency do |relation, join_dependency|
+        apply_join_dependency(load_limited_ids: false) do |relation, join_dependency|
           relation = eager_load_distinct_on_rows(relation)
           relation = join_dependency.apply_column_aliases(relation)
           relation.to_sql

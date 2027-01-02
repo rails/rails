@@ -1,3 +1,23 @@
+*   `to_sql` no longer runs a query for a relation with `eager_load` and a
+    `limit`.
+
+    It loaded the ids of the limited records and returned SQL with those ids. It
+    now returns the query for them as a subquery:
+
+    ```ruby
+    Post.eager_load(:comments).limit(2).to_sql
+    # SELECT ... FROM "posts"
+    # LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id"
+    #
+    # Before: WHERE "posts"."id" IN (1, 2)
+    # After:  WHERE "posts"."id" IN (SELECT "posts"."id" FROM "posts" LIMIT 2)
+    ```
+
+    Loading the records still takes two queries. The `cache_key` of such a
+    relation no longer depends on the ids either, as without `eager_load`.
+
+    *Ryuta Kamizono*
+
 *   Fix `joins` of an association whose scope ends in a SQL join and has a
     condition on a joined table.
 
