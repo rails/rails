@@ -159,6 +159,20 @@ module ActiveRecord
         [WhereClause.new(own), WhereClause.new(others)]
       end
 
+      # Whether an SQL string names one of the columns without a table. False if in
+      # doubt, as for SQL that has a query of its own.
+      def names_bare_columns?(columns)
+        pattern = nil
+        predicates.any? do |node|
+          operands(node).any? do |operand|
+            next unless operand.is_a?(String) && !operand.match?(/\bselect\b/i)
+
+            pattern ||= /(?<![\w.:"`])(["`]?)(?:#{Regexp.union(columns).source})\1(?![\w"`]|\s*[.(])/i
+            pattern.match?(operand.gsub(/'(?:[^']|'')*'/, "''"))
+          end
+        end
+      end
+
       # Splits into the predicates on the tables in `names` and the ones on those in
       # `other_names`. Returns nil if one may be on both, or on neither.
       def split_by_tables(names, other_names)

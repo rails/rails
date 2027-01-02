@@ -563,6 +563,37 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_loading_an_association_with_unqualified_sql_through_a_scope_that_joins_the_source_table
+    categorization = Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+
+    sources = {
+      condition: -> { where("category_id = 2") },
+      bind: -> { where("category_id = ?", 2) },
+      ordered: -> { where(category_id: 2).order("category_id") },
+    }
+    post_class = Class.new(ScopeJoinsPost) do
+      def self.name = "Post"
+
+      sources.each { |name, scope| has_many name, scope, class_name: "Categorization", foreign_key: :post_id }
+    end
+    author_class = Class.new(ScopeJoinsAuthor) do
+      def self.name = "Author"
+
+      has_many :joined_posts, -> { joins(:categorizations).where(categorizations: { category_id: 1 }) },
+        anonymous_class: post_class, foreign_key: :author_id
+      sources.each_key { |name| has_many name, through: :joined_posts }
+    end
+    david = author_class.where(id: authors(:david).id)
+
+    sources.each_key do |name|
+      assert_equal [categorization.id], david.sole.public_send(name).map(&:id), name
+      assert_equal [categorization.id], david.joins(name).pluck("categorizations.id"), name
+      [david.preload(name), david.eager_load(name)].each do |authors|
+        assert_equal [categorization.id], authors.sole.public_send(name).map(&:id), name
+      end
+    end
+  end
+
   def test_preloading_an_ordered_association_through_a_scope_that_joins_the_source_table
     Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
     read = ->(relation) { relation.find(authors(:david).id).categorized_post_ordered_categorizations.map(&:id) }

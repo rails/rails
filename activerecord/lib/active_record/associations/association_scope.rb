@@ -4,6 +4,7 @@ module ActiveRecord
   module Associations
     class AssociationScope # :nodoc:
       include SourceLimit
+      include SourcePicking
 
       def self.scope(association, routes = nil)
         INSTANCE.scope(association, routes)
@@ -172,9 +173,13 @@ module ActiveRecord
               elsif reads_joins?(item, chain)
                 # Decided first, as the join of the source is one that is left out.
                 own_tables = tables_on_chain(item, chain, index)
+                joins = item.joins_values + item.left_outer_joins_values
                 drop_redundant_joins(scope, item, chain, index)
 
-                unless index.zero?
+                if index > 0 && joins == item.joins_values + item.left_outer_joins_values && picks_records?(item, items, chain, index)
+                  pick_records(item, scope_chain_item, chain, index, owner)
+                  aliased_joins = []
+                elsif index > 0
                   taken_names ||= chain.map { |link| link.aliased_table.name } +
                     items.first.flat_map { |_, head_item| AliasTracker.joined_names(scope_joins(head_item).first) }
                   aliased_joins = alias_joins(scope, item, own_tables, taken_names)
@@ -190,6 +195,28 @@ module ActiveRecord
               scope.fallback_order_values = item.fallback_order_values | scope.fallback_order_values
             end
           end
+        end
+
+        def picks_records?(item, items, chain, index)
+          return false if chain[index].key_columns.empty?
+
+          names = AliasTracker.joined_names(scope_joins(item).first)
+          clauses = items.flatten(1).map { |_, scope| scope.where_clause + Relation::WhereClause.new(scope.effective_order_values) }
+          ambiguous_columns?(names, chain.map(&:klass), clauses) && !orders_by_joins?(item, names)
+        end
+
+        # Leaves the conditions on the joins of a link's scope to a subquery.
+        def pick_records(item, scope_chain_item, chain, index, owner)
+          link = chain[index]
+          table = link.klass.arel_table
+          inner = eval_scope(link, scope_chain_item, owner, table)
+          if index == chain.length - 1
+            inner, _ = last_chain_scope(inner, ReflectionProxy.new(link, table, link.association_route), owner)
+          end
+
+          own, _ = item.where_clause.partition_by_table(item.table, chain.map(&:aliased_table))
+          picked = link.key_value(item.table).in(picked_keys(inner, link.key_columns))
+          item.where_clause = own + Relation::WhereClause.new([picked])
         end
 
         # Whether the chain needs the joins of a scope: if it references tables, or
@@ -416,8 +443,8 @@ module ActiveRecord
           [item.arel(aliases_without(names), tables).join_sources, tables]
         end
 
-        def eval_scope(reflection, scope, owner)
-          relation = reflection.build_scope(reflection.aliased_table)
+        def eval_scope(reflection, scope, owner, table = reflection.aliased_table)
+          relation = reflection.build_scope(table)
           relation.instance_exec(owner, &scope) || relation
         end
     end
