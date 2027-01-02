@@ -196,8 +196,8 @@ module ActionView
 
       # ERB's compiled templates append to the output buffer they are run
       # with. Other handlers (html, raw, Jbuilder, jb...) return their result
-      # instead, which Template#render drops when it is given a buffer, so
-      # their items have to be rendered one by one.
+      # instead, which may not be a String, so their items have to be
+      # rendered one by one.
       def renders_into_buffer?(template)
         Template::Handlers::ERB === template.handler
       end
@@ -205,9 +205,10 @@ module ActionView
       def collection_into_buffer(view, template, collection, spacer, &block)
         locals = @locals
         cache = {}
-        spacer_body = spacer.body
+        spacer_body = spacer.body || ""
 
         partial_iteration = PartialIteration.new(collection.size)
+        item_buffer = OutputBuffer.new
         buffer = nil
         first_template = nil
 
@@ -227,7 +228,9 @@ module ActionView
             first_template = _template
           end
 
-          _template.render(view, locals, buffer, implicit_locals: implicit_locals, &block)
+          result = _template.render(view, locals, item_buffer, implicit_locals: implicit_locals, &block)
+          buffer.safe_concat(result.is_a?(OutputBuffer) ? result.raw_buffer : [result].join(spacer_body))
+          item_buffer.raw_buffer.clear
           partial_iteration.iterate!
         end
 
