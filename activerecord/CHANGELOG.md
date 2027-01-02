@@ -1,3 +1,20 @@
+*   Fix nested transactions raising `ActiveRecord::TransactionIsolationError` inside
+    `ActiveRecord.with_transaction_isolation_level` and
+    `with_pool_transaction_isolation_level`.
+
+    The isolation level now applies only to the outermost transaction.
+
+    ```ruby
+    ActiveRecord.with_transaction_isolation_level(:read_committed) do
+      Tag.transaction do
+        # Before: cannot set transaction isolation in a nested transaction
+        Tag.create_or_find_by!(name: "rails")
+      end
+    end
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix using a relation loaded with `load_async` in another query canceling its
     own query.
 
