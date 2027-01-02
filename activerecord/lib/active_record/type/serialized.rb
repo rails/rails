@@ -38,7 +38,7 @@ module ActiveRecord
         return false if value.nil?
 
         if @comparable
-          return deserialize(raw_old_value) != value
+          return raw_old_value != serialize(value) && deserialize(raw_old_value) != value
         end
 
         raw_new_value = encoded(value)
