@@ -387,6 +387,64 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal Post.where(author_id: author_ids).ids.sort, relation.ids.sort
   end
 
+  def test_subquery_with_limited_eager_loading_of_singular_associations_limits_distinct_values
+    author_ids = Post.distinct.order(:author_id).pluck(:author_id)
+    subquery = Post.eager_load(:author).select(:author_id).distinct.order(:author_id)
+
+    {
+      subquery.limit(3) => author_ids.first(3),
+      subquery.offset(2).limit(1) => [author_ids.third],
+    }.each do |limited, expected|
+      queries = capture_sql do
+        assert_equal expected, Post.where(author_id: limited).map(&:author_id).uniq.sort
+      end
+
+      assert_equal 1, queries.size
+      assert_match(/SELECT DISTINCT/, queries.first)
+      assert_no_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_limited_eager_loading_of_singular_associations_leaves_out_distinct_for_the_primary_key
+    posts = Post.eager_load(:author).distinct.order(:author_id, :id).limit(3)
+    ids = Post.order(:author_id, :id).limit(3).ids
+
+    [:id, "id", Post.arel_table[:id]].each do |column|
+      queries = capture_sql { assert_equal ids.sort, Post.where(id: posts.select(column)).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/DISTINCT|JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_eager_loading_leaves_out_unreferenced_joins_however_the_column_is_written
+    # The first post has two comments, which would take two rows of the offset.
+    bodies = Post.order(:id).offset(2).limit(2).map(&:body)
+    expected = Post.where(body: bodies).ids.sort
+
+    [:body, "body", "posts.body", :text, "text", Post.arel_table[:body]].each do |column|
+      [:author, :last_comment, :comments].each do |association|
+        posts = Post.eager_load(association).select(column)
+        relation = assert_no_queries { Post.where(body: posts.order(:id).offset(2).limit(2)) }
+
+        queries = capture_sql { assert_equal expected, relation.map(&:id).sort, "#{association}: #{column}" }
+
+        assert_equal 1, queries.size
+        assert_no_match(/JOIN/, queries.first)
+
+        # Without a limit, the order doesn't matter, so its table doesn't have to be joined.
+        assert_equal Post.ids.sort, Post.where(body: posts.order("categories.name")).map(&:id).sort
+      end
+    end
+  end
+
+  def test_subquery_with_eager_loading_can_be_a_relation_that_was_used_already
+    posts = Post.eager_load(:comments).select("posts.id")
+    posts.arel
+
+    assert_equal Post.ids.sort, Post.where(id: posts).map(&:id).sort
+  end
+
   def test_subquery_with_limited_eager_loading_reads_the_ids_first_when_it_needs_the_joins
     posts = Post.eager_load(:comments).order(:id).limit(2)
 
@@ -2444,6 +2502,28 @@ class RelationTest < ActiveRecord::TestCase
     assert sql_log.all? { |sql| !/order by/i.match?(sql) }, "ORDER BY was used in the query: #{sql_log}"
   end
 
+  def test_equality
+    author = authors(:david)
+    posts = Post.where(author_id: author.id).order(:id)
+
+    assert_true posts == Post.where(author_id: author.id).order(:id)
+    assert_true posts == posts.to_a
+    assert_true posts == author.posts.order(:id)
+
+    assert_false posts == Post.order(:id)
+    assert_false posts == []
+  end
+
+  def test_equality_with_unrelated_objects
+    posts = Post.all
+
+    assert_no_queries do
+      assert_false posts == nil
+      assert_false posts == Post
+      assert_false posts == "posts"
+    end
+  end
+
   def test_presence
     topics = Topic.all
 
@@ -2837,6 +2917,13 @@ class RelationTest < ActiveRecord::TestCase
 
     posts = posts.unscope(where: :"posts.text")
     assert_equal posts(:eager_other, :misc_by_mary, :other_by_mary), posts
+  end
+
+  def test_unscope_with_unqualified_aliased_column
+    relation = Post.where(author: authors(:mary), text: "hullo").order(:id)
+    expected = posts(:eager_other, :misc_by_mary, :other_by_mary)
+
+    assert_equal expected, relation.unscope(where: :text)
   end
 
   def test_unscope_with_table_name_qualified_column

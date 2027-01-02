@@ -381,6 +381,8 @@ module ActionController
         #     tests WidgetController
         #     tests :widget
         #     tests 'widget'
+        #
+        #: (String | Symbol | Class) -> void
         def tests(controller_class)
           case controller_class
           when String, Symbol

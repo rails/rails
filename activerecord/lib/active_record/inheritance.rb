@@ -230,6 +230,8 @@ module ActiveRecord
       # Returns the class for the provided `type_name`.
       #
       # It is used to find the class correspondent to the value stored in the inheritance column.
+      #
+      #: (String) -> Class
       def sti_class_for(type_name)
         if store_full_sti_class && store_full_class_name
           type_name.constantize
@@ -256,12 +258,31 @@ module ActiveRecord
       # Returns the class for the provided `name`.
       #
       # It is used to find the class correspondent to the value stored in the polymorphic type column.
+      #
+      #: (String) -> Class
       def polymorphic_class_for(name)
         if store_full_class_name
           name.constantize
         else
           compute_type(name)
         end
+      end
+
+      # Looks a class up like #compute_type, but returns nil if there is none, and
+      # doesn't remember what it found.
+      def _find_type(type_name) # :nodoc:
+        return type_name.safe_constantize if type_name.start_with?("::")
+
+        candidates = []
+        name.to_s.scan(/::|$/) { candidates.unshift "#{$`}::#{type_name}" }
+        candidates << type_name
+
+        candidates.each do |candidate|
+          constant = candidate.safe_constantize
+          return constant if candidate == constant.to_s
+        end
+
+        nil
       end
 
       def dup # :nodoc:
@@ -305,20 +326,13 @@ module ActiveRecord
               return type_constant
             end
 
-            # Build a list of candidates to search for
-            candidates = []
-            name.scan(/::|$/) { candidates.unshift "#{$`}::#{type_name}" }
-            candidates << type_name
-
-            candidates.each do |candidate|
-              constant = candidate.safe_constantize
-              if candidate == constant.to_s
-                @_type_candidates_cache[type_name] = candidate
-                return constant
-              end
+            if type_constant = _find_type(type_name)
+              @_type_candidates_cache[type_name] = type_constant.to_s
+              return type_constant
             end
 
-            raise NameError.new("uninitialized constant #{candidates.first}", candidates.first)
+            candidate = "#{name}::#{type_name}"
+            raise NameError.new("uninitialized constant #{candidate}", candidate)
           end
         end
 

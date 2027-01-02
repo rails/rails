@@ -507,7 +507,11 @@ module ActiveSupport
 
       def update_with_single_argument(other_hash, block)
         if other_hash.is_a? HashWithIndifferentAccess
-          regular_update(other_hash, &block)
+          if block
+            regular_update(other_hash) { |key, old, new| convert_value(block.call(key, old, new)) }
+          else
+            regular_update(other_hash)
+          end
         else
           other_hash.to_hash.each_pair do |key, value|
             if block && key?(key)

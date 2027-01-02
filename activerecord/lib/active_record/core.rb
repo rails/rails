@@ -633,7 +633,7 @@ module ActiveRecord
       @new_record               = true
       @previously_new_record    = false
       @destroyed                = false
-      @_start_transaction_state = nil
+      @_write_log               = nil
 
       super
     end
@@ -664,6 +664,8 @@ module ActiveRecord
     # Post.new.encode_with(coder)
     # coder # => {"attributes" => {"id" => nil, ... }}
     # ```
+    #
+    #: (Psych::Coder | Hash[String, top]) -> void
     def encode_with(coder)
       ActiveModel::AttributeSet::YAMLEncoder.encode(@attributes, coder, self.class.attribute_types)
       coder["new_record"] = new_record?
@@ -756,6 +758,8 @@ module ActiveRecord
     end
 
     # Allows sort on objects
+    #
+    #: (top) -> Integer?
     def <=>(other_object)
       if other_object.is_a?(self.class)
         to_key <=> other_object.to_key
@@ -918,6 +922,8 @@ module ActiveRecord
 
     # Takes a PP and prettily prints this record to it, allowing you to get a nice result from `pp record`
     # when pp is required.
+    #
+    #: (PP) -> void
     def pretty_print(pp)
       return super if custom_inspect_method_defined?
       pp.object_address_group(self) do
@@ -960,7 +966,7 @@ module ActiveRecord
         @destroyed                = false
         @marked_for_destruction   = false
         @destroyed_by_association = nil
-        @_start_transaction_state = nil
+        @_write_log               = nil
 
         klass = self.class
 

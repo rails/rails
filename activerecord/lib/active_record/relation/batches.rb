@@ -315,11 +315,8 @@ module ActiveRecord
       def pluck_cursor(cursor) # :nodoc:
         return pluck(*cursor) if group_values.any? || !has_include?(cursor.first)
 
-        apply_join_dependency(eager_loading: false) do |relation, join_dependency|
-          own = relation.without_removable_joins
-          relation.distinct! if !own && limit_needs_distinct_records?(join_dependency)
-          (own || relation).pluck(*cursor)
-        end
+        relation = without_eager_load || (limits_records? ? distinct : self).apply_join_dependency(eager_loading: false)
+        relation.pluck(*cursor)
       end
 
     private

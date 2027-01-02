@@ -5,7 +5,15 @@ module ActiveRecord
     class RelationHandler # :nodoc:
       def call(attribute, value)
         if value.eager_loading?
-          value = value.instance_eval { subquery_without_joins || apply_join_dependency }
+          value = value.instance_eval do
+            relation = subquery_without_joins
+            # DISTINCT is left out with the joins, but a limit has to count distinct values.
+            # Only the primary keys are distinct already.
+            if relation && arel_columns(select_values, references: false).any? { |column| column.name.to_s != primary_key }
+              relation.distinct! if limits_distinct_values?
+            end
+            relation || apply_join_dependency
+          end
         end
 
         if value.select_values.empty?
@@ -15,6 +23,12 @@ module ActiveRecord
           else
             value = value.select(value.table[model.primary_key])
           end
+        end
+
+        # Without a limit, the order doesn't change which values a column has.
+        # SQL can select `ON (...)` though, which keeps the first row in that order.
+        if value.distinct_value && !value.has_limit_or_offset? && value.selected_columns
+          value = value.except(:order, :fallback_order)
         end
 
         query = value.arel

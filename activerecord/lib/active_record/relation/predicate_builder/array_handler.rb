@@ -15,7 +15,7 @@ module ActiveRecord
         values = value.map { |x| x.respond_to?(:id) ? x.id : x }
         nils = values.compact!
         ranges = values.extract! { |v| v.is_a?(Range) } if values.any? { |v| v.is_a?(Range) }
-        blanks = values.extract! { |v| normalized_to_nil?(attribute, v) } if Type.normalized?(attribute.type_caster)
+        blanks = values.extract! { |v| normalized_to_nil?(attribute, v) } if attribute.type_caster.normalized?
 
         values_predicate =
           case values.length

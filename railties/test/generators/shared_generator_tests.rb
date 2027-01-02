@@ -332,11 +332,11 @@ module SharedGeneratorTests
   end
 
   def test_generator_if_skip_action_cable_is_given
-    run_generator [destination_root, "--skip-action-cable", "--webpack"]
+    run_generator [destination_root, "--skip-action-cable", "--skip-solid", "--webpack"]
     assert_file "#{application_path}/config/application.rb", /#\s+require\s+["']action_cable\/engine["']/
     assert_no_file "#{application_path}/config/cable.yml"
     assert_file "Gemfile" do |content|
-      assert_no_match(/"redis"/, content)
+      assert_no_match(/"redis(-client)?"/, content)
     end
   end
 

@@ -131,6 +131,8 @@ class Post < ActiveRecord::Base
   has_many :special_comments_except_sub_ratings, through: :special_comments_except_sub, source: :ratings
   has_many :comment_ratings, through: :comments, source: :ratings
   has_many :plain_comment_ratings, -> { where(comments: { type: "Comment" }) }, through: :comments, source: :ratings
+  has_many :polymorphic_comments
+  has_many :authors_of_plain_comments, -> { where(comments: { body: "plain" }) }, through: :polymorphic_comments, source: :person, source_type: "Author"
   has_many :special_comments_ratings_taggings, through: :special_comments_ratings, source: :taggings
 
   has_many :category_posts, class_name: "CategoryPost"
@@ -156,6 +158,10 @@ class Post < ActiveRecord::Base
   end
 
   has_many :no_joins_tags, through: :taggings, source: :tag, disable_joins: true
+
+  has_many :ordered_taggings, -> { order(:id) }, as: :taggable, class_name: "Tagging"
+  has_many :tags_by_tagging, through: :ordered_taggings, source: :tag
+  has_many :no_joins_tags_by_tagging, through: :ordered_taggings, source: :tag, disable_joins: true
 
   has_many :indestructible_taggings, as: :taggable, counter_cache: :indestructible_tags_count
   has_many :indestructible_tags, through: :indestructible_taggings, source: :tag

@@ -123,6 +123,8 @@ module ActionDispatch
     #
     # Returns the array of middlewares not including the deleted item, or returns
     # nil if the target is not found.
+    #
+    #: (Module | ActiveSupport::Cache::Strategy::LocalCache::Middleware) -> Array[ActionDispatch::MiddlewareStack::Middleware]?
     def delete(target)
       middlewares.reject! { |m| m.name == target.name }
     end
@@ -131,6 +133,8 @@ module ActionDispatch
     #
     # Returns the array of middlewares not including the deleted item, or raises
     # `RuntimeError` if the target is not found.
+    #
+    #: (Module | ActiveSupport::Cache::Strategy::LocalCache::Middleware) -> Array[ActionDispatch::MiddlewareStack::Middleware]
     def delete!(target)
       delete(target) || (raise "No such middleware to remove: #{target.inspect}")
     end

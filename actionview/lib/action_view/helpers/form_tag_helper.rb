@@ -1107,6 +1107,8 @@ module ActionView
 
       # Creates the hidden UTF-8 enforcer tag. Override this method in a helper
       # to customize the tag.
+      #
+      #: () -> ActiveSupport::SafeBuffer
       def utf8_enforcer_tag
         options = {
           type: "hidden",

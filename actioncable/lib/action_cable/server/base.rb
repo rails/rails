@@ -34,6 +34,8 @@ module ActionCable
       end
 
       # Called by Rack to set up the server.
+      #
+      #: (Hash[String, top]) -> [ Integer, Hash[String, top], top ]
       def call(env)
         return config.health_check_application.call(env) if env["PATH_INFO"] == config.health_check_path
         websocket_server.call(env)
@@ -41,6 +43,8 @@ module ActionCable
 
       # Disconnect all the connections identified by `identifiers` on this server or
       # any others via RemoteConnections.
+      #
+      #: (Hash[Symbol, top]) -> void
       def disconnect(identifiers)
         remote_connections.where(identifiers).disconnect
       end

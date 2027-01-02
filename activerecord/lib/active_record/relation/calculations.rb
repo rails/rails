@@ -9,7 +9,16 @@ module ActiveRecord
   module Calculations
     COUNT_COLUMN_ALIAS = Arel::Nodes::SqlLiteral.new("count_column", retryable: true, preparable: true).freeze # :nodoc:
     SUBQUERY_FOR_COUNT_ALIAS = Arel.sql("subquery_for_count", retryable: true).freeze # :nodoc:
-    AGGREGATE_FUNCTION = /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|\w+_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE)\s*\(/i # :nodoc:
+    # Without ANY_VALUE and ST_COLLECT, which are plain functions on some databases.
+    AGGREGATE_FUNCTION = /
+      \b(?:
+        COUNT|SUM|TOTAL|AVG|MIN|MAX|MEDIAN|PERCENTILE|PERCENTILE_CONT|PERCENTILE_DISC|WITHIN\s+GROUP|
+        STD|STDDEV\w*|VARIANCE|VAR_POP|VAR_SAMP|COVAR_POP|COVAR_SAMP|CORR|REGR_\w+|
+        BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|
+        GROUP_CONCAT|\w+_AGG(?:_UNIQUE)?(?:_STRICT)?|XMLAGG|JSON_ARRAYAGG|JSON_OBJECTAGG|
+        JSONB?_GROUP_(?:ARRAY|OBJECT)|GEOPOLY_GROUP_BBOX
+      )\s*\(
+    /ix # :nodoc:
     private_constant :AGGREGATE_FUNCTION
 
     class ColumnAliasTracker # :nodoc:
@@ -120,12 +129,16 @@ module ActiveRecord
     # no row. See #calculate for examples with options.
     #
     #   Person.average(:age) # => 35.8
+    #
+    #: (String | Symbol) -> top
     def average(column_name)
       calculate(:average, column_name)
     end
 
     # Same as #average, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: (String | Symbol) -> ActiveRecord::Promise
     def async_average(column_name)
       async.average(column_name)
     end
@@ -135,12 +148,16 @@ module ActiveRecord
     # #calculate for examples with options.
     #
     #   Person.minimum(:age) # => 7
+    #
+    #: (String | Symbol) -> top
     def minimum(column_name)
       calculate(:minimum, column_name)
     end
 
     # Same as #minimum, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: (String | Symbol) -> ActiveRecord::Promise
     def async_minimum(column_name)
       async.minimum(column_name)
     end
@@ -150,12 +167,16 @@ module ActiveRecord
     # #calculate for examples with options.
     #
     #   Person.maximum(:age) # => 93
+    #
+    #: (String | Symbol) -> top
     def maximum(column_name)
       calculate(:maximum, column_name)
     end
 
     # Same as #maximum, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: (String | Symbol) -> ActiveRecord::Promise
     def async_maximum(column_name)
       async.maximum(column_name)
     end
@@ -238,30 +259,38 @@ module ActiveRecord
       if distinct_on_values.any?
         distinct_on_aggregation.calculate(operation, column_name)
       elsif has_include?(column_name)
-        if operation == "count" && own = records_to_count_without_joins(column_name)
-          return own.calculate(operation, :all)
+        if operation == "count" && counts_records?(column_name)
+          # The order doesn't change how many records there are.
+          records = except(:select, :order, :fallback_order).without_eager_load
+          return records.calculate(operation, :all) if records
         end
 
         relation = apply_join_dependency
 
-        if operation == "count"
-          unless distinct_value || distinct_select?(column_name || select_for_count(references: false))
-            relation.distinct!
-            relation.select_values = Array(model.primary_key || table[Arel.star])
-          end
-          # PostgreSQL: ORDER BY expressions must appear in SELECT list when using DISTINCT
-          if group_values.empty?
-            relation.order_values = []
-            relation.fallback_order_values = []
+        counts_keys = operation == "count" && !distinct_value && !distinct_select?(column_name || select_for_count(references: false))
+
+        if counts_keys
+          if column_name && column_name != :all && group_values.empty? && relation.has_limit_or_offset?
+            # DISTINCT in the subquery would limit values, not records, and rule out their order.
+            return relation.execute_simple_calculation(operation, column_name, true)
           end
 
-          if relation.distinct_value
-            columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
-            relation = aggregate_without_removable_joins(relation, columns) || relation
-          end
-        elsif operation == "minimum" || operation == "maximum" || distinct_value
+          relation.distinct!
+          relation.select_values = Array(primary_key || table[Arel.star])
+        end
+
+        # Any other operation, such as a sum, takes a value for each joined row.
+        if distinct_value || %w[count minimum maximum].include?(operation)
+          # PostgreSQL: ORDER BY expressions must appear in SELECT list when using DISTINCT
           relation.order_values = relation.fallback_order_values = [] if group_values.empty?
-          relation = aggregate_without_removable_joins(relation, [column_name]) || relation
+          columns = column_name.nil? || column_name == :all ? relation.select_values : [column_name]
+          relation = relation.distinct_without_removable_joins(columns)
+        end
+
+        if counts_keys && group_values.any?
+          # HAVING brings the select into the query, where GROUP BY may not allow the key.
+          column_name ||= relation.send(:select_for_count)
+          relation.select_values = []
         end
 
         relation.calculate(operation, column_name)
@@ -345,7 +374,7 @@ module ActiveRecord
         # meant to pick records first.
         eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
         relation = apply_join_dependency(eager_loading: eager_loading)
-        relation = relation.distinct_without_removable_joins(column_names) || relation if distinct_value
+        relation = relation.distinct_without_removable_joins(column_names) if distinct_value
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
@@ -418,13 +447,21 @@ module ActiveRecord
     #
     #: () -> Array[top]
     def ids
+      # As symbols, because pluck refuses a string such as "post-id" as raw SQL.
+      column_names = Array(primary_key).map(&:to_sym)
+
       if !loaded? && has_include?(primary_key)
-        relation = apply_join_dependency(eager_loading: false)
-        own = relation.without_removable_joins if distinct_on_values.empty?
-        return (own || relation.group!(*primary_key)).pluck(*primary_key)
+        # The order of a GROUP BY can't use the columns of a joined table or a subquery.
+        if group_values.empty? && distinct_on_values.empty? && !aggregates_joined_rows? &&
+            (![:own, :function].include?(order_columns_source) || !from_clause.empty?)
+          return except(:distinct).pluck(*column_names).then(&:uniq)
+        end
+
+        relation = without_eager_load || apply_join_dependency(eager_loading: false).group!(*column_names)
+        return relation.pluck(*column_names)
       end
 
-      pluck(*primary_key)
+      pluck(*column_names)
     end
 
     # Same as #ids, but performs the query asynchronously and returns an
@@ -433,6 +470,55 @@ module ActiveRecord
     #: () -> ActiveRecord::Promise
     def async_ids
       async.ids
+    end
+
+    def execute_simple_calculation(operation, column_name, distinct) # :nodoc:
+      if build_count_subquery?(operation, column_name, distinct)
+        # Shortcut when limit is zero.
+        return @async ? Promise::Complete.new(0) : 0 if limit_value == 0
+
+        relation = self
+        query_builder = build_count_subquery(spawn, column_name, distinct)
+      else
+        # PostgreSQL doesn't like ORDER BY when there are no GROUP BY
+        relation = except(:order, :fallback_order).distinct!(false)
+
+        column = relation.aggregate_column(column_name)
+        select_value = operation_over_aggregate_column(column, operation, distinct)
+        select_value.distinct = true if distinct && (operation == "sum" || operation == "average")
+
+        relation.select_values = [select_value]
+
+        query_builder = relation.arel
+      end
+
+      query_result = if relation.where_clause.contradiction?
+        if @async
+          FutureResult.wrap(ActiveRecord::Result.empty)
+        else
+          ActiveRecord::Result.empty
+        end
+      else
+        skip_query_cache_if_necessary do
+          model.with_connection do |c|
+            if @async
+              model._async_select_all(c, query_builder, "#{model.name} #{operation.capitalize}")
+            else
+              c.select_all(query_builder, "#{model.name} #{operation.capitalize}")
+            end
+          end
+        end
+      end
+
+      query_result.then do |result|
+        if operation != "count"
+          type = column.try(:type_caster) ||
+            lookup_cast_type_from_join_dependencies(column_name.to_s) || Type.default_value
+          type = type.subtype if Enum::EnumType === type
+        end
+
+        type_cast_calculated_value(result.cast_values.first, operation, type)
+      end
     end
 
     protected
@@ -463,6 +549,14 @@ module ActiveRecord
         end
       end
 
+      # HAVING and an aggregate function in the order need the GROUP BY.
+      def aggregates_joined_rows?
+        having_clause.any? || effective_order_values.any? do |order|
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          aggregate_function?(order)
+        end
+      end
+
       def distinct_on_aggregation
         # Group the rows DISTINCT ON keeps, not the rows it picks them from.
         relation = except(:group, :having).distinct_on_subquery
@@ -476,28 +570,21 @@ module ActiveRecord
         (column_names.map(&:to_s) - model.attribute_names - model.attribute_aliases.keys).empty?
       end
 
-      def records_to_count_without_joins(column_name)
-        return unless primary_key
+      def counts_records?(column_name)
+        return false unless primary_key
 
-        counts_records =
-          if column_name.nil? || column_name == :all
-            distinct_value ? select_values.empty? : !distinct_select?(select_for_count(references: false))
-          else
-            column_name.to_s == primary_key
-          end
-
-        if counts_records
-          # An order on a joined table doesn't change how many records there are.
-          relation = apply_join_dependency(eager_loading: false).without_removable_joins(:own)
-          relation.select_values = [] if relation
-          relation
+        if column_name.nil? || column_name == :all
+          distinct_value ? select_values.empty? : !distinct_select?(select_for_count(references: false))
+        else
+          column_name.to_s == primary_key
         end
       end
 
       # The first joined row belongs to the first record, so there is no need to
       # look for that record before reading the row.
       def first_row_with_includes(column_names)
-        return unless has_include?(column_names.first) && group_values.empty? && distinct_on_values.empty?
+        return unless has_include?(column_names.first)
+        return if offset_value && limits_distinct_values?
 
         columns = arel_columns(column_names, references: false)
         return unless columns.all?(Arel::Attributes::Attribute)
@@ -506,19 +593,10 @@ module ActiveRecord
 
         if own = relation.without_removable_joins
           # Limiting the records before joining them is faster if the joins are needed.
-          own if columns.all? { |column| column.relation == table }
+          own if own_columns?(columns)
         elsif !offset_value && !distinct_value
           relation
         end
-      end
-
-      # The rows of a record are all in the same group if the groups are of the
-      # relation's own columns.
-      def aggregate_without_removable_joins(relation, column_names)
-        groups = relation.group_values
-        relation = relation.except(:group).distinct_without_removable_joins(column_names + groups)
-        relation.group_values = groups if relation
-        relation
       end
 
       def has_include?(column_name)
@@ -568,55 +646,6 @@ module ActiveRecord
 
       def operation_over_aggregate_column(column, operation, distinct)
         operation == "count" ? column.count(distinct) : column.public_send(operation)
-      end
-
-      def execute_simple_calculation(operation, column_name, distinct) # :nodoc:
-        if build_count_subquery?(operation, column_name, distinct)
-          # Shortcut when limit is zero.
-          return @async ? Promise::Complete.new(0) : 0 if limit_value == 0
-
-          relation = self
-          query_builder = build_count_subquery(spawn, column_name, distinct)
-        else
-          # PostgreSQL doesn't like ORDER BY when there are no GROUP BY
-          relation = except(:order, :fallback_order).distinct!(false)
-
-          column = relation.aggregate_column(column_name)
-          select_value = operation_over_aggregate_column(column, operation, distinct)
-          select_value.distinct = true if distinct && (operation == "sum" || operation == "average")
-
-          relation.select_values = [select_value]
-
-          query_builder = relation.arel
-        end
-
-        query_result = if relation.where_clause.contradiction?
-          if @async
-            FutureResult.wrap(ActiveRecord::Result.empty)
-          else
-            ActiveRecord::Result.empty
-          end
-        else
-          skip_query_cache_if_necessary do
-            model.with_connection do |c|
-              if @async
-                model._async_select_all(c, query_builder, "#{model.name} #{operation.capitalize}")
-              else
-                c.select_all(query_builder, "#{model.name} #{operation.capitalize}")
-              end
-            end
-          end
-        end
-
-        query_result.then do |result|
-          if operation != "count"
-            type = column.try(:type_caster) ||
-              lookup_cast_type_from_join_dependencies(column_name.to_s) || Type.default_value
-            type = type.subtype if Enum::EnumType === type
-          end
-
-          type_cast_calculated_value(result.cast_values.first, operation, type)
-        end
       end
 
       def execute_grouped_calculation(operation, column_name, distinct) # :nodoc:
@@ -784,7 +813,7 @@ module ActiveRecord
 
       def build_count_subquery(relation, column_name, distinct)
         # The order cannot change how many rows or distinct primary keys are counted.
-        if column_name == :all || distinct && column_name == primary_key
+        if column_name == :all || relation.distinct_value && column_name == primary_key
           relation.order_values = relation.fallback_order_values = []
         end
 
@@ -797,7 +826,8 @@ module ActiveRecord
         end
 
         subquery_alias = SUBQUERY_FOR_COUNT_ALIAS
-        select_value = operation_over_aggregate_column(column_alias, "count", false)
+        distinct_values = distinct && column_name != :all && !relation.distinct_value
+        select_value = operation_over_aggregate_column(column_alias, "count", distinct_values)
 
         relation.build_subquery(subquery_alias, select_value)
       end

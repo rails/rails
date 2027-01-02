@@ -447,7 +447,7 @@ module ActiveRecord
     #: () -> self
     def delete
       _delete_row if persisted?
-      mark_as_destroyed
+      _mark_as_destroyed
     end
 
     # Deletes the record in the database and freezes this instance to reflect
@@ -469,7 +469,7 @@ module ActiveRecord
       _raise_readonly_record_error if readonly?
       destroy_associations
       @_trigger_destroy_callback ||= persisted? && destroy_row > 0
-      mark_as_destroyed
+      _mark_as_destroyed
     end
 
     # Deletes the record in the database and freezes this instance to reflect
@@ -599,6 +599,8 @@ module ActiveRecord
     # Updates the attributes of the model from the passed-in hash and saves the
     # record, all wrapped in a transaction. If the object is invalid, the saving
     # will fail and false will be returned.
+    #
+    #: (Hash[String | Symbol, top] | ActionController::Parameters) -> boolish
     def update(attributes)
       # The following transaction covers any possible database side-effects of the
       # attributes assignment. For example, setting the IDs of a child collection.
@@ -610,6 +612,8 @@ module ActiveRecord
 
     # Updates its receiver just like #update but calls #save! instead
     # of `save`, so an exception is raised if the record is invalid and saving will fail.
+    #
+    #: (Hash[String | Symbol, top] | ActionController::Parameters) -> boolish
     def update!(attributes)
       # The following transaction covers any possible database side-effects of the
       # attributes assignment. For example, setting the IDs of a child collection.
@@ -671,18 +675,22 @@ module ActiveRecord
       touch = attributes.delete("touch")
       attributes.with_defaults!(self.class.touch_attributes_for_option(touch))
 
+      _log_write
       update_constraints = _query_constraints_hash
-      attributes = attributes.each_with_object({}) do |(k, v), h|
-        h[k] = @attributes.write_cast_value(k, v)
-        clear_attribute_change(k)
+
+      log_updated_columns(attributes.keys) do
+        attributes = attributes.each_with_object({}) do |(k, v), h|
+          h[k] = @attributes.write_cast_value(k, v)
+          clear_attribute_change(k)
+        end
+
+        affected_rows = self.class._update_record(
+          attributes,
+          update_constraints
+        )
+
+        affected_rows == 1
       end
-
-      affected_rows = self.class._update_record(
-        attributes,
-        update_constraints
-      )
-
-      affected_rows == 1
     end
 
     # Initializes `attribute` to zero if `nil` and adds the value passed as `by` (default is 1).
@@ -718,6 +726,8 @@ module ActiveRecord
       # Only update the in-memory timestamps when the row was actually updated,
       # otherwise they would drift from the database values.
       if affected_rows > 0
+        log_incremented_attribute(resolve_alias(attribute.to_s))
+        log_written_attributes(touch_updates.keys)
         touch_updates.each do |name, value|
           _write_attribute(name, value)
           clear_attribute_change(name)
@@ -759,6 +769,7 @@ module ActiveRecord
     # user.banned? # => true
     # ```
     #
+    #: (String | Symbol) -> self
     def toggle(attribute)
       self[attribute] = !public_send("#{attribute}?")
       self
@@ -768,6 +779,8 @@ module ActiveRecord
     # its non-bang version in the sense that it passes through the attribute setter.
     # Saving is not subjected to validation checks. Returns `true` if the
     # record could be saved.
+    #
+    #: (String | Symbol) -> boolish
     def toggle!(attribute)
       toggle(attribute).update_attribute(attribute, self[attribute])
     end
@@ -839,6 +852,7 @@ module ActiveRecord
 
       @association_cache = fresh_object.association_cache
       @association_cache.each_value { |association| association.owner = self }
+      log_reloaded_attributes(fresh_object.instance_variable_get(:@attributes))
       @attributes = fresh_object.instance_variable_get(:@attributes)
       @new_record = false
       @previously_new_record = false
@@ -965,7 +979,7 @@ module ActiveRecord
         end
       end
 
-      def mark_as_destroyed
+      def _mark_as_destroyed
         @previously_new_record = false
         @destroyed = true
         freeze
@@ -1022,10 +1036,13 @@ module ActiveRecord
 
           returning_values = result.rows.first
 
-          returning_columns.zip(returning_values).each do |column, value|
-            @attributes.write_from_user(column, type_for_attribute(column).deserialize(value))
-            attribute_names << column
-          end if returning_values.present?
+          if returning_values.present?
+            log_written_attributes(returning_columns)
+            returning_columns.zip(returning_values).each do |column, value|
+              @attributes.write_from_user(column, type_for_attribute(column).deserialize(value))
+              attribute_names << column
+            end
+          end
 
           result.affected_rows
         else

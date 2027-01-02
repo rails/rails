@@ -2191,6 +2191,7 @@ module ActiveRecord
     setup do
       @threads = []
       @connection = ActiveRecord::Base.connection_pool.checkout
+      @connection.verify!
     end
 
     teardown do

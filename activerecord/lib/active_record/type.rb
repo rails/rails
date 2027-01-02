@@ -47,11 +47,6 @@ module ActiveRecord
         DEFAULT_TYPE
       end
 
-      def normalized?(type) # :nodoc:
-        type.respond_to?(:normalizer) ||
-          type.is_a?(Encryption::EncryptedAttributeType) && type.cast_type.respond_to?(:normalizer)
-      end
-
       def adapter_name_from(model) # :nodoc:
         model.connection_db_config.adapter.to_sym
       end

@@ -2,8 +2,11 @@
 
 require_relative "abstract_unit"
 require "active_support/core_ext/module/delegation"
+require "active_support/testing/ractors_assertions"
 
 class DelegationTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   # A class whose methods yield to an implicit block (no explicit `&block`
   # parameter), plus a few other arities to guard against regressions.
   class Target
@@ -58,5 +61,13 @@ class DelegationTest < ActiveSupport::TestCase
     wrapper = ActiveSupport::Delegation.DelegateClass(Array).new([1, 2, 3])
     assert_equal [2, 4, 6], wrapper.map { |n| n * 2 }
     assert_equal [1, 3], wrapper.select(&:odd?)
+  end
+
+  test "a wrapper asks a wrapped wrapper what it responds to on any Ractor" do
+    result = on_ractor do
+      wrapper = DelegatingWrapper.new(DelegatingWrapper.new(+"target"))
+      [wrapper.respond_to?(:upcase), wrapper.respond_to?(:missing), wrapper.respond_to?(:puts, true)]
+    end
+    assert_equal [true, false, false], result
   end
 end

@@ -17,6 +17,14 @@ module ActiveRecord
       def synchronize_reference(_record)
       end
 
+      # The records it goes through can still be added to a new owner.
+      def load_target
+        was_loaded = loaded?
+        super
+        @loaded = false if !was_loaded && target.nil? && null_scope?
+        target
+      end
+
       private
         def find_target?
           super || (!loaded? && klass && target_in_memory?)
@@ -39,9 +47,18 @@ module ActiveRecord
         end
 
         def find_target_in_memory
-          through_record = owner.association(reflection.through_reflection.name).reader
-          record = through_record&.association(source_reflection.name)&.reader
+          through_record = read_record(owner.association(reflection.through_reflection.name))
+          record = read_record(through_record.association(source_reflection.name)) if through_record
           record if record.is_a?(klass)
+        end
+
+        # Loading a `has_one` of a new record would hide a row inserted after the save.
+        def read_record(association)
+          if association.instance_of?(HasOneAssociation) && association.null_scope?
+            association.target
+          else
+            association.reader
+          end
         end
 
         def replace(record, save = true)

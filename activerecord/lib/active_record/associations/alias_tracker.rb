@@ -28,6 +28,11 @@ module ActiveRecord
         end
       end
 
+      # The names of the tables that the joins read, without the ones written as SQL.
+      def self.joined_names(joins)
+        unnest_joins(joins).map(&:left).grep_v(String).map(&:name)
+      end
+
       # Takes the joins that `JoinAssociation` nests in another one out of it, so
       # that each of the joins returned reads one table.
       def self.unnest_joins(joins)

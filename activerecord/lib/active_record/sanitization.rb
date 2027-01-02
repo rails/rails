@@ -36,6 +36,8 @@ module ActiveRecord
       # sanitize_sql_for_conditions(["role = ?", 0])
       # # => "role = '0'"
       # ```
+      #
+      #: (String | Array[top]) -> String?
       def sanitize_sql_for_conditions(condition)
         return nil if condition.blank?
 
@@ -185,6 +187,8 @@ module ActiveRecord
       # ```
       #
       # Before using this method, please consider if Arel.sql would be better for your use-case
+      #
+      #: (Array[top]) -> String
       def sanitize_sql_array(ary)
         statement, *values = ary
         if values.first.is_a?(Hash) && /:\w+/.match?(statement)

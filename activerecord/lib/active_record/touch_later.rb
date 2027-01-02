@@ -42,7 +42,6 @@ module ActiveRecord
         surreptitiously_touch(attributes, time)
         connection.add_transaction_record(self)
       end
-      @_new_record_before_last_commit ||= false
 
       # touch the parents as we are not calling the after_save callbacks
       self.class.reflect_on_all_associations.each do |r|

@@ -106,9 +106,10 @@ def draw_controller_routes(route_set, controller, *actions)
   }
   return if actions.empty?
 
+  # Leave the routes unnamed to keep their URL helpers from being routed as actions.
   append_routes(route_set) do
     actions.each do |action|
-      match "/#{controller_path}/#{action}", to: "#{controller_path}##{action}", via: :all
+      match "/#{controller_path}/#{action}", to: "#{controller_path}##{action}", via: :all, as: nil
     end
   end
 end

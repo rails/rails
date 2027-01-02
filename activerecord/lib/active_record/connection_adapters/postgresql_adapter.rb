@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-gem "pg", "~> 1.1"
+gem "pg", "~> 1.3"
 require "pg"
 
 require "active_support/core_ext/object/try"
@@ -667,7 +667,7 @@ module ActiveRecord
       end
 
       #: () -> bool
-      def supports_values_table?
+      def supports_values_table? # :nodoc:
         true
       end
 

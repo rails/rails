@@ -1,3 +1,28 @@
+*   Parallel test runs with processes end up to 0.2 seconds sooner.
+
+    A worker without tests left now runs its `parallelize_teardown` hooks at
+    once, while other workers may still be running tests.
+
+    *Rafael Mendonça França*
+
+*   Freeze the inflection rules once the application has booted.
+
+    Adding or clearing rules after that raises a `FrozenError`. This includes
+    code that first runs or runs again after boot, such as a model autoloaded in
+    development or a `to_prepare` block on a reload. Define the rules in an
+    initializer instead:
+
+    ```ruby
+    # config/initializers/inflections.rb
+    ActiveSupport::Inflector.inflections(:en) do |inflect|
+      inflect.irregular "cactus", "cacti"
+    end
+    ```
+
+    A locale that is first used after boot isn't frozen.
+
+    *Edouard Chin*
+
 *   Fix `Enumerable#pick` to read all keys from the first element.
 
     Previously it iterated the enumerable more than once, so on streaming

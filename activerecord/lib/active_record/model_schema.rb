@@ -563,6 +563,8 @@ module ActiveRecord
       # person.column_for_attribute(:nothing)
       # # => #<ActiveRecord::ConnectionAdapters::NullColumn:0xXXX @name=nil, @sql_type=nil, @cast_type=#<Type::Value>, ...>
       # ```
+      #
+      #: (String | Symbol) -> ActiveRecord::ConnectionAdapters::Column
       def column_for_attribute(name)
         name = name.to_s
         columns_hash.fetch(name) do
@@ -625,7 +627,7 @@ module ActiveRecord
       #: () -> void
       def reset_column_information
         connection_pool.active_connection&.clear_cache!
-        ([self] + descendants).each(&:undefine_attribute_methods)
+        expire_attribute_methods
         schema_cache.clear_data_source_cache!(table_name)
 
         reload_schema_from_cache
@@ -812,7 +814,9 @@ module ActiveRecord
           # and `OID::Array` reports `:string` while being an array.
           if immutable_strings_by_default && type.type == :string &&
               type.respond_to?(:to_immutable_string)
-            type = type.to_immutable_string
+            # Frozen like the types of the type map, so that the schema context
+            # can be shared with Ractors.
+            type = type.to_immutable_string.freeze
           end
 
           type

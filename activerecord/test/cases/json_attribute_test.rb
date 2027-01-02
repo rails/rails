@@ -102,6 +102,62 @@ class JsonAttributeTest < ActiveRecord::TestCase
     end
   end
 
+  def test_has_json_persists_normalized_data
+    klass = Class.new(ActiveRecord::Base) do
+      def self.name
+        "JsonDataType"
+      end
+
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_json :settings, nickname: "Al", max_invites: 10
+      normalizes :settings, with: -> settings { settings.transform_values { |value| value.try(:strip) || value } }
+    end
+
+    model = klass.create!(settings: { nickname: "  Bob  " })
+    assert_equal({ "nickname" => "Bob", "max_invites" => 10 }, model.reload.settings.to_h)
+
+    model.settings = { nickname: "  Bob  " }
+    assert_not_predicate model, :changed?
+
+    model.settings.nickname = "  Alice  "
+    model.save!
+    assert_equal({ "nickname" => "Alice", "max_invites" => 10 }, model.reload.settings.to_h)
+  end
+
+  def test_has_json_normalizes_data_with_a_key_the_schema_no_longer_has
+    klass = Class.new(JsonDataTypeWithSchema) do
+      normalizes :settings, with: -> settings { settings.merge("max_invites" => settings["max_invites"].clamp(0, 50)) }
+    end
+
+    model = klass.create!
+    @connection.execute("UPDATE #{klass.table_name} SET settings = '{\"legacy\":1}' WHERE id = #{model.id}")
+    model.reload
+
+    model.settings.max_invites = 99
+    model.save!
+    assert_equal({ "legacy" => 1, "max_invites" => 50, "beta" => nil }, model.reload.settings.to_h)
+  end
+
+  def test_has_json_declared_with_an_alias
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      alias_attribute :options, :settings
+      has_json :options, max_invites: 10
+    end
+
+    model = klass.create!
+    stored = @connection.select_value("SELECT settings FROM #{klass.table_name} WHERE id = #{model.id}")
+    assert_equal({ "max_invites" => 10 }, JSON.parse(stored || "null"))
+
+    model.update!(options: { max_invites: 5 })
+    assert_equal 5, model.reload.options.max_invites
+
+    model.update!(options: nil)
+    assert_equal 10, model.reload.options.max_invites
+  end
+
   def test_has_delegated_json_persists_normalized_values
     model = JsonDataTypeWithDelegatedSchema.create!(nickname: "  Bob  ")
     stored = @connection.select_value("SELECT settings FROM #{JsonDataTypeWithDelegatedSchema.table_name} WHERE id = #{model.id}")

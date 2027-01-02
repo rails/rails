@@ -135,6 +135,8 @@ module ActiveRecord
     # #### Parameters
     #
     # * `sql` - An SQL statement which should return a count query from the database, see the example above.
+    #
+    #: (String | Array[top]) -> Integer
     def count_by_sql(sql)
       with_connection do |c|
         c.select_value(_sql_for_find(sql), "#{name} Count").to_i
@@ -142,6 +144,8 @@ module ActiveRecord
     end
 
     # Same as #count_by_sql but perform the query asynchronously and returns an ActiveRecord::Promise.
+    #
+    #: (String | Array[top]) -> ActiveRecord::Promise
     def async_count_by_sql(sql)
       with_connection do |c|
         _async_select_all(c, _sql_for_find(sql), "#{name} Count").then do |result|

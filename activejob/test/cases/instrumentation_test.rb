@@ -66,7 +66,7 @@ class InstrumentationTest < ActiveSupport::TestCase
     assert_nil ActiveSupport::ExecutionContext.to_h[:job]
   end
 
-  test "an escaping job error can be marshalled without dumping arbitrary job state" do
+  test "an escaping job error can be marshalled without its job" do
     job = AfterDiscardRetryJob.new("AfterDiscardRetryJob::UnhandledError", 2)
     job.instance_variable_set(:@callback, -> { })
     assert_raises(TypeError) { Marshal.dump(job) }
@@ -78,9 +78,7 @@ class InstrumentationTest < ActiveSupport::TestCase
       ActiveSupport.error_reporter.report(loaded)
     end
 
-    assert_equal job.job_id, report.context[:job]&.job_id
-    assert_equal job.executions, report.context[:job].executions
-    assert_equal job.serialize["arguments"], report.context[:job].serialize["arguments"]
+    assert_nil report.context[:job]
   end
 
   class UnserializableArgumentJob < ActiveJob::Base
@@ -101,5 +99,37 @@ class InstrumentationTest < ActiveSupport::TestCase
     end
 
     assert_nil report.context[:job]
+  end
+
+  class SerializeRaisesJob < ActiveJob::Base
+    def serialize
+      raise "no current tenant"
+    end
+
+    def perform
+      raise ArgumentError
+    end
+  end
+
+  test "an escaping job error can be marshalled when the job's serialize raises" do
+    error = assert_raises(ArgumentError) { SerializeRaisesJob.perform_now }
+
+    assert_instance_of ArgumentError, Marshal.load(Marshal.dump(error))
+  end
+
+  class DeserializeRaisesJob < ActiveJob::Base
+    def deserialize(job_data)
+      raise "tenant not found"
+    end
+
+    def perform
+      raise ArgumentError
+    end
+  end
+
+  test "an escaping job error can be unmarshalled when the job's deserialize raises" do
+    error = assert_raises(ArgumentError) { DeserializeRaisesJob.perform_now }
+
+    assert_instance_of ArgumentError, Marshal.load(Marshal.dump(error))
   end
 end

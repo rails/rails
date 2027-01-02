@@ -6,6 +6,7 @@ require "cases/helper"
 require "active_support/testing/ractors_assertions"
 require "models/author"
 require "models/company"
+require "models/contract"
 require "models/membership"
 require "models/person"
 require "models/post"
@@ -591,6 +592,20 @@ class InheritanceComputeTypeTest < ActiveRecord::TestCase
   ensure
     self.class.send(:remove_const, :FirmOnTheFly) rescue nil
     Firm.send(:remove_const, :FirmOnTheFly) rescue nil
+  end
+
+  def test_associations_ignore_find_type_of_the_model
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "companies"
+      def self.name; "Company"; end
+      def self.find_type(kind, scope); end
+      has_many :contracts, foreign_key: :company_id
+    end
+
+    company = klass.create!(name: "37signals")
+    contract = company.contracts.create!
+    assert_instance_of Contract, contract
+    assert_equal [contract], klass.find(company.id).contracts.to_a
   end
 
   def test_sti_type_from_attributes_disabled_in_non_sti_class

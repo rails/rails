@@ -637,6 +637,21 @@ class LoadingTest < ActiveSupport::TestCase
     assert_equal "Query cache is enabled.", last_response.body
   end
 
+  test "loading ActionView::TestCase does not load the application's helpers" do
+    app_file "app/helpers/posts_helper.rb", <<-RUBY
+      module PostsHelper
+      end
+    RUBY
+
+    require "#{rails_root}/config/environment"
+    require "action_view/test_case"
+
+    assert Object.autoload?(:PostsHelper)
+
+    assert_kind_of Class, ActionView::TestCase::TestController
+    assert_not Object.autoload?(:PostsHelper)
+  end
+
   private
     def setup_ar!
       ActiveRecord::Base.establish_connection

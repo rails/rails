@@ -109,7 +109,8 @@ require "active_support/core_ext/hash/indifferent_access"
 ```
 
 NOTE: Throughout this guide, each extension includes a note indicating where it
-is defined, which tells you what to `require` after `active_support`.
+is defined. That is the file to `require` after `active_support`, unless
+otherwise noted.
 
 You can also load all extensions for a given class using
 `active_support/core_ext/<class>`:
@@ -118,6 +119,9 @@ You can also load all extensions for a given class using
 require "active_support"
 require "active_support/core_ext/hash"
 ```
+
+Some methods also depend on extensions for other classes. See the relevant
+sections for which files to `require`.
 
 To load all core extensions at once:
 
@@ -479,7 +483,8 @@ classes such as `DateTime` (`TimeWithZone` only passes that check because it
 overrides `is_a?`). Rails uses this pattern for classes that act like `Date` or
 `Time`.
 
-NOTE: Defined in `active_support/core_ext/object/acts_like.rb`.
+NOTE: Defined in `active_support/core_ext/object/acts_like.rb`. For dates and
+times, require `active_support/time` instead.
 
 [Object#acts_like?]:
     https://api.rubyonrails.org/classes/Object.html#method-i-acts_like-3F
@@ -2285,7 +2290,8 @@ the time zone. The default is `:local`:
 INFO: All three methods return `nil` for blank strings. Refer to the
 documentation of `Date._parse` for further details on supported string formats.
 
-NOTE: Defined in `active_support/core_ext/string/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/string/conversions.rb`. Require
+`active_support/core_ext/string` instead to use these methods.
 
 [String#to_date]:
     https://api.rubyonrails.org/classes/String.html#method-i-to_date
@@ -2635,7 +2641,8 @@ given elements appended:
 ["Alice", "Bob"].including("Carol", "Dave")    # => ["Alice", "Bob", "Carol", "Dave"]
 ```
 
-NOTE: Defined in `active_support/core_ext/enumerable.rb`.
+NOTE: Defined in `active_support/core_ext/enumerable.rb`. Also require
+`active_support/core_ext/array/access` to use it.
 
 [Enumerable#including]:
     https://api.rubyonrails.org/classes/Enumerable.html#method-i-including
@@ -3016,7 +3023,8 @@ Contributor.limit(2).order(:rank).to_xml(skip_types: true)
 # </contributors>
 ```
 
-NOTE: Defined in `active_support/core_ext/array/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/array/conversions.rb`. Also require
+`active_support/core_ext/hash/conversions` when the array contains hashes.
 
 [Array#to_xml]: https://api.rubyonrails.org/classes/Array.html#method-i-to_xml
 
@@ -3318,7 +3326,8 @@ Contributor.limit(2).order(:rank).to_xml(skip_types: true)
 # </contributors>
 ```
 
-NOTE: Defined in `active_support/core_ext/array/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/array/conversions.rb`. Also require
+`active_support/core_ext/hash/conversions` when the array contains hashes.
 
 [Array#to_xml]: https://api.rubyonrails.org/classes/Array.html#method-i-to_xml
 
@@ -3609,7 +3618,8 @@ By default the root node is `"hash"`, configurable via the `:root` option. The
 default XML builder is `Builder::XmlMarkup`, which can be replaced via the
 `:builder` option. Other options like `:dasherize` are forwarded to the builder.
 
-NOTE: Defined in `active_support/core_ext/hash/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/hash/conversions.rb`. Also require
+`active_support/core_ext/array/conversions` when the hash contains arrays.
 
 [Hash#to_xml]: https://api.rubyonrails.org/classes/Hash.html#method-i-to_xml
 
@@ -3909,7 +3919,9 @@ As shown in the example above, the `:db` format generates a `BETWEEN` SQL
 clause. This is useful in Active Record queries to support range values in
 conditions.
 
-NOTE: Defined in `active_support/core_ext/range/conversions.rb`.
+NOTE: Defined in `active_support/core_ext/range/conversions.rb`. For the `:db`
+format, also require `active_support/time` for date and time ranges, or
+`active_support/core_ext/numeric/conversions` for numeric ranges.
 
 ### `===` and `include?`
 
@@ -3994,6 +4006,19 @@ Active Support extends all three classes with a set of convenience methods. Many
 methods, such as `prev_day` and `beginning_of_week`, are defined once in a
 common module
 [`DateAndTime::Calculations`](https://api.rubyonrails.org/classes/DateAndTime/Calculations.html).
+
+NOTE: The `Date`, `Time`, and `DateTime` extensions are designed to be used
+together. Some `Date` methods, such as `end_of_month` and `all_month`, rely on
+the `Time` extensions, so when using [selective
+loading](#using-core-extensions-outside-of-rails), require
+`active_support/time` to load all of them:
+
+```ruby
+require "active_support"
+require "active_support/time"
+
+Date.new(2026, 2, 15).end_of_month # => Sat, 28 Feb 2026
+```
 
 TIP: For most Rails developers, the decision of which of the three classes to
 use comes down to one practical distinction: `Time` understands time zones and
@@ -4332,11 +4357,11 @@ as well:
 ```ruby
 d = DateTime.current  # => Tue, 05 May 2026 12:00:00 +0000
 d.advance(years: 1, months: 1, days: 1, hours: 1, minutes: 1, seconds: 1)
-# => Fri, 06 Jun 2027 13:01:01 +0000
+# => Sun, 06 Jun 2027 13:01:01 +0000
 
 t = Time.current      # => Tue, 05 May 2026 12:00:00 UTC +00:00
 t.advance(years: 1, months: 1, days: 1, hours: 1, minutes: 1, seconds: 1)
-# => Fri, 06 Jun 2027 13:01:01 UTC +00:00
+# => Sun, 06 Jun 2027 13:01:01 UTC +00:00
 ```
 
 In both cases, the date level keys are processed *before* the time level keys.
@@ -4858,7 +4883,7 @@ Time.zone.local(2026, 5, 5, 14, 30, 0)
 Time.zone.parse("2026-05-05 14:30:00")
 # => Tue, 05 May 2026 14:30:00 EDT -04:00
 
-Time.zone.at(1778337000)
+Time.zone.at(1777984200)
 # => Tue, 05 May 2026 08:30:00 EDT -04:00
 ```
 
@@ -5207,7 +5232,8 @@ ERB::Util.html_escape_once("1 < 2 &amp; 3")
 This is useful when content may have already been partially escaped and you want
 to ensure it is safe without corrupting it.
 
-NOTE: Defined in `active_support/core_ext/erb/util.rb`.
+NOTE: Defined in `active_support/core_ext/erb/util.rb`. Require
+`active_support/core_ext/string/output_safety` instead to use these methods.
 
 [ERB::Util#html_escape]:
     https://api.rubyonrails.org/classes/ERB/Util.html#method-i-html_escape

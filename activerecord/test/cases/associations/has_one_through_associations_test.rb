@@ -405,6 +405,42 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal dashboards(:second), minivan.dashboard
   end
 
+  def test_has_one_through_with_scope_read_as_nil_should_update_when_the_through_foreign_key_is_saved
+    minivan = minivans(:cool_first)
+    minivan.update!(speedometer: nil)
+    minivan.reload
+
+    assert_nil minivan.named_dashboard
+
+    minivan.update!(speedometer: speedometers(:second))
+
+    assert_equal dashboards(:second), minivan.named_dashboard
+  end
+
+  def test_load_target_of_has_one_through_with_scope_read_as_nil_uses_the_new_through_foreign_key
+    minivan = minivans(:cool_first)
+    minivan.update!(speedometer: nil)
+    minivan.reload
+
+    assert_nil minivan.named_dashboard
+
+    minivan.speedometer = speedometers(:second)
+
+    assert_equal dashboards(:second), minivan.association(:named_dashboard).load_target
+  end
+
+  def test_has_one_through_preloaded_as_nil_is_not_loaded_when_saving_a_strict_loading_owner
+    minivan = minivans(:cool_first)
+    minivan.update!(speedometer: nil)
+    minivan = Minivan.strict_loading.preload(:speedometer, :dashboard).find(minivan.id)
+
+    assert_nil minivan.dashboard
+
+    assert_nothing_raised do
+      minivan.update!(speedometer: speedometers(:second))
+    end
+  end
+
   def test_has_one_through_belongs_to_stale_state_wraps_only_the_foreign_key_value
     minivan = minivans(:cool_first)
     proxy = minivan.association(:dashboard)
@@ -428,10 +464,10 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
 
     minivan.dashboard
     proxy = minivan.send(:association_instance_get, :dashboard)
+    assert_not_predicate proxy, :loaded?
 
     minivan.speedometer_id = speedometers(:second).id
 
-    assert_predicate proxy, :stale_target?
     assert_equal dashboards(:second), minivan.dashboard
   end
 
@@ -597,6 +633,44 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))
 
     assert_same club, member.association(:club).load_target
+  end
+
+  def test_has_one_through_does_not_load_the_through_association_of_new_owner
+    member = Member.new(name: "Chris")
+    assert_nil member.club
+    member.save!
+    membership = CurrentMembership.create!(member_id: member.id, club: clubs(:boring_club))
+
+    assert_equal membership, member.current_membership
+  end
+
+  def test_has_one_through_reads_target_through_record_built_after_nil_was_read_on_new_owner
+    member = Member.new(name: "Chris")
+    assert_nil member.club
+    member.build_current_membership(club: clubs(:boring_club))
+    assert_equal clubs(:boring_club), member.club
+    member.save!
+
+    assert_equal clubs(:boring_club), member.club
+  end
+
+  def test_has_one_through_reads_target_created_after_nil_was_read_on_new_owner
+    [:club, :general_club].each do |name|
+      member = Member.new(name: "Chris")
+      assert_nil member.public_send(name)
+      assert_no_queries_match(/SELECT/) { member.save! }
+      CurrentMembership.create!(member_id: member.id, club: clubs(:boring_club))
+
+      assert_equal clubs(:boring_club), member.public_send(name)
+    end
+  end
+
+  def test_has_one_through_keeps_nil_assigned_to_new_owner
+    member = Member.new(name: "Chris")
+    member.club = nil
+    assert_nil member.club
+
+    assert_predicate member.association(:club), :loaded?
   end
 
   def test_has_one_through_does_not_read_target_through_new_records_when_scoped

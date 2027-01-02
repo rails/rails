@@ -12,6 +12,15 @@ module Arel
         @visitor = SQLite.new Table.engine.lease_connection
       end
 
+      test "names the columns of a table of values in a subquery" do
+        rows = [ [ 1, 2 ], [ 3, 4 ] ].map { |row| row.map { |value| Nodes::BindParam.new(value) } }
+        node = Nodes::ValuesTable.new("owners", [ "id", "author_id" ], rows)
+
+        assert_like %{
+          (SELECT column1 AS "id", column2 AS "author_id" FROM (VALUES (?, ?), (?, ?))) AS "owners"
+        }, compile(node)
+      end
+
       test "defaults limit to -1" do
         stmt = Nodes::SelectStatement.new
         stmt.offset = Nodes::Offset.new(1)

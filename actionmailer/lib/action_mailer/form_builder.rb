@@ -27,6 +27,8 @@ module ActionMailer
       #
       # * `builder` - Default form builder. Accepts a subclass of ActionView::Helpers::FormBuilder,
       #   or its name as a string to load the class lazily.
+      #
+      #: (String | singleton(ActionView::Helpers::FormBuilder)) -> void
       def default_form_builder(builder)
         self._default_form_builder = builder
       end

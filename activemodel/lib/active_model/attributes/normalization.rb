@@ -71,6 +71,8 @@ module ActiveModel
       #
       # User.normalize_value_for(:phone, "+1 (555) 867-5309") # => "5558675309"
       # ```
+      #
+      #: (String | Symbol) -> void
       def normalize_attribute(name)
         # Treat the value as a new, unnormalized value.
         send(:"#{name}=", send(name))
@@ -203,6 +205,10 @@ module ActiveModel
 
           def serialize_cast_value(value)
             ActiveModel::Type::SerializeCastValue.serialize(cast_type, value)
+          end
+
+          def normalized?
+            true
           end
 
           def ==(other)

@@ -2271,7 +2271,7 @@ Post.where.associated(:comments) { where(approved: true) }
 
 The block is evaluated on a relation of the associated model, so a scope of its own can be called in it.
 It matches the association with the subquery whether this is enabled or not, since a condition it holds
-cannot be expressed as a join.
+cannot be expressed as a join. The same goes for `where.associated` and `where.missing` in the block.
 
 The default value depends on the `config.load_defaults` target version:
 
@@ -4754,6 +4754,7 @@ server {
 
   location @app {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Forwarded "";
     proxy_set_header Host $http_host;
     proxy_redirect off;
     proxy_pass http://application_server;

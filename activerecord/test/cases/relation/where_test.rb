@@ -712,6 +712,34 @@ module ActiveRecord
       assert_equal essays(:david_modest_proposal), essay
     end
 
+    def test_where_with_distinct_relation_ordered_by_a_column_it_does_not_select
+      author_ids = Post.distinct.select(:author_id).where(title: "sti comments")
+      authors = Author.where(id: author_ids)
+      assert_not_empty authors
+
+      [author_ids.order(:title), author_ids.order(Arel.sql("LOWER(title)")), author_ids.in_order_of(:id, [3, 1], filter: false)].each do |ordered|
+        assert_no_match(/ORDER BY/, Author.where(id: ordered).to_sql)
+        assert_equal authors.sort, Author.where(id: ordered).sort
+      end
+    end
+
+    def test_where_with_distinct_relation_keeps_the_order_for_a_limit
+      author_ids = Post.distinct.where.not(author_id: 0).order(author_id: :desc).limit(1).select(:author_id)
+
+      assert_equal [Post.maximum(:author_id)], Author.where(id: author_ids).ids
+    end
+
+    if current_adapter?(:PostgreSQLAdapter)
+      def test_where_with_distinct_relation_keeps_the_order_for_distinct_on
+        Post.where(author_id: 1).update_all(title: "same")
+        Post.where(author_id: 2).update_all(title: "same")
+        author_ids = Post.where(title: "same").distinct.select("ON (title) author_id")
+
+        assert_equal [1], Author.where(id: author_ids.order(:title, :author_id)).ids
+        assert_equal [2], Author.where(id: author_ids.order(:title, author_id: :desc)).ids
+      end
+    end
+
     def test_where_on_association_with_collection_polymorphic_relation
       treasures = Treasure.where(name: ["diamond", "emerald"], price_estimates: PriceEstimate.all)
       assert_equal [treasures(:diamond)], treasures

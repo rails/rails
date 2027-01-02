@@ -186,6 +186,8 @@ module ActionDispatch
 
       # Immediately deletes the single flash entry. Use this method when you want
       # remove the message within the current action. See also #discard.
+      #
+      #: (String | Symbol) -> self
       def delete(key)
         key = key.to_s
         @discard.delete key

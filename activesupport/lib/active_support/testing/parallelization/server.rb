@@ -19,7 +19,6 @@ module ActiveSupport
           @in_flight = Concurrent::Map.new
           @worker_errors = Concurrent::Array.new
           @reporter = nil
-          @worker_died = false
         end
 
         def record(reporter, result)
@@ -73,6 +72,8 @@ module ActiveSupport
         # run is reported as failed. If no test result was ever recorded
         # there is no reporter to record the failures with, so raise
         # instead: the run must not pass silently.
+        #
+        #: () -> void
         def record_worker_errors
           # Must be called after all workers have exited (see
           # Parallelization#shutdown): a worker that has not finished its
@@ -102,21 +103,16 @@ module ActiveSupport
           end
         end
 
-        # Waits for the worker process +pid+ (without blocking when +flags+ is
-        # Process::WNOHANG) and returns whether it has exited. Every worker
-        # is reaped here, so its exit status is kept for #worker_exit_status
-        # whichever wait reaps it first.
-        def reap_worker(pid, flags = 0)
-          return true if @worker_exit_statuses.key?(pid)
+        # Waits for the worker process +pid+ to exit. Every worker is reaped
+        # here, so its exit status is kept for #worker_exit_status whichever
+        # wait reaps it first.
+        def reap_worker(pid)
+          return if @worker_exit_statuses.key?(pid)
 
-          if result = Process.waitpid2(pid, flags)
-            @worker_exit_statuses[pid] = result.last
-            true
-          end
+          @worker_exit_statuses[pid] = Process.waitpid2(pid).last
         rescue Errno::ECHILD
           # Not a child of this process, so its exit status is unknown.
           @worker_exit_statuses[pid] = nil
-          true
         end
 
         # The Process::Status of a worker reaped by #reap_worker, or nil.
@@ -128,7 +124,6 @@ module ActiveSupport
           dead_pids.each do |dead_pid|
             if worker_id = @worker_pids.key(dead_pid)
               @worker_pids.delete(worker_id)
-              @worker_died = true
             end
           end
         end
@@ -143,14 +138,7 @@ module ActiveSupport
         end
 
         def shutdown
-          # Wait for initial queue to drain. Tests queued for a worker that
-          # died would never drain, so stop waiting once one dies: closing the
-          # distributor still lets living workers take what is left to them.
-          while @distributor.pending? && !@worker_died
-            reap_dead_workers
-            sleep 0.1
-          end
-
+          # Workers still run what is left in the queues after this.
           @distributor.close
 
           wait_for_active_workers
@@ -176,18 +164,10 @@ module ActiveSupport
 
         private
           def wait_for_active_workers
-            while active_workers?
-              reap_dead_workers
-              sleep 0.1
-            end
-          end
-
-          def reap_dead_workers
-            dead_pids = @worker_pids.values.select do |pid|
-              reap_worker(pid, Process::WNOHANG)
-            end
-
-            remove_dead_workers(dead_pids)
+            # Blocks until each worker exits, whether it stopped or was killed.
+            pids = @worker_pids.values
+            pids.each { |pid| reap_worker(pid) }
+            remove_dead_workers(pids)
           end
       end
     end

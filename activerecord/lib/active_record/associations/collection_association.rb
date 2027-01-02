@@ -52,12 +52,10 @@ module ActiveRecord
 
       # Implements the ids reader method, e.g. foo.item_ids for Foo.has_many :items
       def ids_reader
-        if loaded?
-          target.pluck(*reflection.association_primary_key)
-        elsif !target.empty?
-          load_target.pluck(*reflection.association_primary_key)
+        if null_scope? || loaded? || !target.empty?
+          pluck_in_memory(*reflection.association_primary_key)
         else
-          @association_ids ||= scope.pluck(*reflection.association_primary_key)
+          @association_ids ||= scope.pluck_from_records(*reflection.association_primary_key)
         end
       end
 
@@ -83,6 +81,7 @@ module ActiveRecord
       def reset
         super
         @target = []
+        @changed_records_left_out = []
         @replaced_or_added_targets = nil
         @association_ids = nil
       end
@@ -238,6 +237,7 @@ module ActiveRecord
       def replace(other_array)
         other_array.each { |val| raise_on_type_mismatch!(val) }
         original_target = skip_strict_loading { load_target }.dup
+        @changed_records_left_out = []
 
         if owner.new_record?
           replace_records(other_array, original_target)
@@ -273,6 +273,14 @@ module ActiveRecord
         target
       end
 
+      def autosave_target
+        # Rolling back the insert of a record makes it new again.
+        left_out = @changed_records_left_out.select(&:persisted?) - target
+
+        # Callbacks can add records to the target while it is iterated.
+        left_out.empty? ? target : target + left_out
+      end
+
       # The records to show to the user, which may include some that aren't kept
       # in the target.
       def records
@@ -287,6 +295,15 @@ module ActiveRecord
       # Load only if there are records that a read during the save could drop.
       def pluck_in_memory(*column_names)
         (target.empty? ? records_in_memory : records).pluck(*column_names)
+      end
+
+      # Rows inserted after a new owner is saved would be missed if an empty
+      # collection stayed loaded.
+      def keep_empty_unloaded
+        was_loaded = @loaded
+        yield
+      ensure
+        @loaded = false if !was_loaded && null_scope? && target.empty?
       end
 
       def add_to_target(record, skip_callbacks: false, replace: false, &block)
@@ -341,6 +358,8 @@ module ActiveRecord
         # * The order of the persisted array is to be preserved
         # * Any changes made to attributes on objects in the memory array are to be preserved
         # * Otherwise, attributes should have the value found in the database
+        # * Saved records that weren't found in the database are left out, but
+        #   autosave still has to save their changes
         # ```
         def merge_target_lists(persisted, memory)
           return persisted if memory.empty?
@@ -356,6 +375,10 @@ module ActiveRecord
             else
               record
             end
+          end
+
+          if options[:autosave]
+            @changed_records_left_out = memory.select { |record| record.persisted? && record.changed_for_autosave? }
           end
 
           persisted + memory.reject(&:persisted?)
@@ -413,6 +436,7 @@ module ActiveRecord
 
           delete_records(existing_records, method) if existing_records.any?
           @target -= records
+          @changed_records_left_out -= records
           @association_ids = nil
 
           records.each { |record| callback(:after_remove, record) }

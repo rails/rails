@@ -43,11 +43,11 @@ module ActiveRecord
       def nil?
         # A normalizer can turn nil into a non-nil database value when
         # apply_to_nil is set, so a raw nil must not short-circuit to IS NULL.
-        if Type.normalized?(type) && serializable?
+        if type.normalized? && serializable?
           value_for_database.nil?
         else
           value_before_type_cast.nil? ||
-            type.respond_to?(:subtype) && serializable? && value_for_database.nil?
+            (type.respond_to?(:subtype) || type.serialized?) && serializable? && value_for_database.nil?
         end
       end
 

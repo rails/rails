@@ -21,11 +21,14 @@ module ActiveRecord
           records = add_constraints(reflection, lookup, owner, head: false)
           lookup = Lookup.new(
             ids: records.pluck(next_reflection.association_route.origin_key.name),
-            order_rank: order_rank(records)
+            order_rank: [order_rank(records), lookup.order_rank].max
           )
         end
 
-        add_constraints(reverse_chain.last, lookup, owner, head: true)
+        scope = add_constraints(reverse_chain.last, lookup, owner, head: true)
+        # As in AssociationScope, a singular association reads one record.
+        scope.limit!(1) if scope.limit_value && !source_reflection.collection?
+        scope
       end
 
       private
@@ -54,9 +57,7 @@ module ActiveRecord
             if head && scope_chain_item == reflection.scope
               scope.merge! item.except(:where, :includes, :unscope, :order)
             end
-            reflection.all_includes do
-              scope.includes_values |= item.includes_values
-            end
+            scope.includes_values |= item.includes_values if head
             scope.unscope!(*item.unscope_values)
             scope.where_clause += item.where_clause
             scope.order_values = item.order_values | scope.order_values
@@ -66,16 +67,14 @@ module ActiveRecord
           reflection.keep_owner_conditions(scope, key_clause, type_clause)
           reflection.keep_sti_type_condition(scope, scope.model, scope.table)
 
-          if order_rank(scope) < lookup.order_rank
-            split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids)
-            split_scope.where_clause += scope.where_clause
-            # Reordering by the key in Ruby needs the key and all the records loaded,
-            # and `unscope` is already applied to the where clause.
-            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :limit, :offset, :select))
-            split_scope
-          else
-            scope
-          end
+          ordered = order_rank(scope) < lookup.order_rank
+          return scope unless ordered || lookup.ids.uniq.size < lookup.ids.size
+
+          split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids, ordered: ordered)
+          split_scope.where_clause += scope.where_clause
+          # `unscope` is already applied to the where clause.
+          split_scope.merge!(scope.except(:where, :unscope, *([:order, :fallback_order, :reordering] if ordered)))
+          split_scope
         end
 
         # How strongly a link is ordered: not at all, only by a fallback order, or by

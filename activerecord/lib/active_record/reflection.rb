@@ -76,6 +76,8 @@ module ActiveRecord
     # classes.
     module ClassMethods
       # Returns an array of AggregateReflection objects for all the aggregations in the class.
+      #
+      #: () -> Array[ActiveRecord::Reflection::AggregateReflection]
       def reflect_on_all_aggregations
         aggregate_reflections.values
       end
@@ -84,6 +86,7 @@ module ActiveRecord
       #
       #   Account.reflect_on_aggregation(:balance) # => the balance AggregateReflection
       #
+      #: (String | Symbol) -> ActiveRecord::Reflection::AggregateReflection?
       def reflect_on_aggregation(aggregation)
         aggregate_reflections[aggregation.to_sym]
       end
@@ -92,6 +95,7 @@ module ActiveRecord
       #
       #   Account.reflections # => {"balance" => AggregateReflection}
       #
+      #: () -> Hash[String, ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection]
       def reflections
         normalized_reflections.stringify_keys
       end
@@ -136,6 +140,7 @@ module ActiveRecord
       #   Account.reflect_on_association(:owner)             # returns the owner AssociationReflection
       #   Invoice.reflect_on_association(:line_items).macro  # returns :has_many
       #
+      #: (String | Symbol) -> (ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection)?
       def reflect_on_association(association)
         normalized_reflections[association.to_sym]
       end
@@ -145,6 +150,8 @@ module ActiveRecord
       end
 
       # Returns an array of AssociationReflection objects for all associations which have <tt>:autosave</tt> enabled.
+      #
+      #: () -> Array[ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection]
       def reflect_on_all_autosave_associations
         reflections = normalized_reflections.values
         reflections.select! { |reflection| reflection.options[:autosave] }
@@ -234,19 +241,7 @@ module ActiveRecord
 
       def join_scope(table, foreign_table, foreign_klass)
         predicate_builder = klass.predicate_builder.with(TableMetadata.new(klass, table))
-        scope_chain_items = join_scopes(table, predicate_builder)
-        klass_scope       = klass_join_scope(table, predicate_builder)
-
-        route = association_route_for_join(foreign_klass)
-        where_clause = klass_scope.where_clause
-        route.destination_fixed_values.each do |column, value|
-          klass_scope._where!(column => value)
-        end
-        unless scope_chain_items.empty?
-          fixed_clause = klass_scope.where_clause - where_clause
-          scope_chain_items.inject(klass_scope, &:merge!)
-          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
-        end
+        klass_scope = merged_join_scope(table, foreign_klass, predicate_builder)
 
         # Add the STI type condition after merging the association scope, so
         # that it is not removed by a condition on the inheritance column in
@@ -257,6 +252,26 @@ module ActiveRecord
 
         join_correlation(table, foreign_table, foreign_klass, predicate_builder).each do |predicate|
           klass_scope._where!(predicate)
+        end
+
+        klass_scope
+      end
+
+      # The klass's default scopes with the scopes of the association merged over
+      # them, before the STI type condition and the predicates that tie the rows
+      # to their owner's.
+      def merged_join_scope(table, foreign_klass, predicate_builder, record = nil) # :nodoc:
+        scope_chain_items = join_scopes(table, predicate_builder, klass, record)
+        klass_scope       = klass_join_scope(table, predicate_builder)
+
+        where_clause = klass_scope.where_clause
+        association_route_for_join(foreign_klass).destination_fixed_values.each do |column, value|
+          klass_scope._where!(column => value)
+        end
+        unless scope_chain_items.empty?
+          fixed_clause = klass_scope.where_clause - where_clause
+          scope_chain_items.inject(klass_scope, &:merge!)
+          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
         end
 
         klass_scope
@@ -318,6 +333,8 @@ module ActiveRecord
       # association scope doesn't replace it, unless the association scope
       # removes it with +unscope+ (or +rewhere+).
       def add_sti_type_condition(scope, klass, table) # :nodoc:
+        return unless klass.finder_needs_type_condition?
+
         type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
         kept_clause = type_clause
         unless scope.unscope_values.empty?
@@ -526,15 +543,31 @@ module ActiveRecord
       # Whether the source association picks the records it reads for each
       # record in between, which a chain reading through them reads them of.
       def source_limits_own_records?
-        return false unless through_reflection? && !source_reflection.through_reflection?
+        return false unless through_reflection?
         # A limit of its own picks the records of the chain for each owner, and
         # one query cannot pick for them and for the records in between as well.
         return false if limits_own_records?
+        # A source that reads through links of its own ends with the same source,
+        # and the chain goes through the same records in between.
+        return source_reflection.source_limits_own_records? if source_reflection.through_reflection?
 
         # A `has_one` reads one of them, which the order of its scope picks
         # as a `limit` of one would.
         source_reflection.limits_own_records? ||
           (source_reflection.limits_per_record? && source_reflection.reads_one_record?)
+      end
+
+      # Whether, in a chain, this picks its records for each record of the link
+      # after it: a `through` association does by the scope of its source, and
+      # any other link by its own.
+      def limits_records_of_next_link?
+        through_reflection? ? source_limits_own_records? : limits_own_records?
+      end
+
+      # Same as #limits_records_of_next_link?, and for a `has_one`, which reads
+      # one record for each record of the link after it.
+      def picks_records_of_next_link? # :nodoc:
+        limits_records_of_next_link? || limits_per_record? && reads_one_record?
       end
 
       def strict_loading_violation_message(owner)
@@ -543,10 +576,9 @@ module ActiveRecord
         message << " named `:#{name}` cannot be lazily loaded."
       end
 
-      protected
-        def actual_source_reflection # FIXME: this is a horrible name
-          self
-        end
+      def innermost_source_reflection # :nodoc:
+        self
+      end
 
       private
         def primary_key(klass)
@@ -586,7 +618,7 @@ module ActiveRecord
       #
       # <tt>composed_of :balance, class_name: 'Money'</tt> returns <tt>:balance</tt>
       # <tt>has_many :clients</tt> returns <tt>:clients</tt>
-      attr_reader :name
+      attr_reader :name #: Symbol
 
       attr_reader :scope
 
@@ -594,7 +626,7 @@ module ActiveRecord
       #
       # <tt>composed_of :balance, class_name: 'Money'</tt> returns <tt>{ class_name: "Money" }</tt>
       # <tt>has_many :clients</tt> returns <tt>{}</tt>
-      attr_reader :options
+      attr_reader :options #: Hash[Symbol, top]
 
       attr_reader :active_record
 
@@ -634,6 +666,8 @@ module ActiveRecord
       # <b>Note:</b> Do not call +klass.new+ or +klass.create+ to instantiate
       # a new association object. Use +build_association+ or +create_association+
       # instead. This allows plugins to hook into association object creation.
+      #
+      #: () -> Class
       def klass
         _klass(class_name)
       end
@@ -660,6 +694,8 @@ module ActiveRecord
 
       # Returns +true+ if +self+ and +other_aggregation+ have the same +name+ attribute, +active_record+ attribute,
       # and +other_aggregation+ has an options hash assigned to it.
+      #
+      #: (top) -> bool
       def ==(other_aggregation)
         super ||
           other_aggregation.kind_of?(self.class) &&
@@ -738,6 +774,13 @@ module ActiveRecord
         end
 
         klass
+      end
+
+      # The class if it can be found already. Unlike `klass`, this doesn't remember
+      # it, as a class that takes precedence may still be defined.
+      def find_klass # :nodoc:
+        klass = "::#{class_name}".safe_constantize if active_record.name&.demodulize == class_name
+        klass || active_record._find_type(class_name)
       end
 
       attr_reader :type, :foreign_type, :extensions
@@ -1352,6 +1395,22 @@ module ActiveRecord
         end
     end
 
+    # A polymorphic +belongs_to+ fixed to the class of a +source_type+, so that it
+    # can be joined.
+    class SourceTypeReflection < BelongsToReflection # :nodoc:
+      def initialize(polymorphic_reflection, source_type)
+        options = polymorphic_reflection.options.except(:polymorphic, :foreign_type)
+        options = options.merge(class_name: source_type, foreign_key: polymorphic_reflection.foreign_key)
+        super(polymorphic_reflection.name, polymorphic_reflection.scope, options, polymorphic_reflection.active_record)
+      end
+
+      # A polymorphic association can take the key from its inverse, which one
+      # that isn't polymorphic doesn't look at, so let the original pick it.
+      def association_primary_key_definition(klass = nil)
+        active_record._reflect_on_association(name).association_primary_key_definition(klass || self.klass)
+      end
+    end
+
     class HasAndBelongsToManyReflection < AssociationReflection # :nodoc:
       def macro; :has_and_belongs_to_many; end
 
@@ -1392,7 +1451,7 @@ module ActiveRecord
         check_validity!
         klass
         source_reflection_name
-        association_primary_key if actual_source_reflection.options[:primary_key]
+        association_primary_key if innermost_source_reflection.options[:primary_key]
         foreign_key
         association_foreign_key
         inverse_which_updates_counter_cache
@@ -1429,12 +1488,7 @@ module ActiveRecord
       def source_type_reflection # :nodoc:
         return unless source_type = options[:source_type]
 
-        @source_type_reflection ||= begin
-          source = source_reflection
-          source_options = source.options.except(:polymorphic, :foreign_type)
-          source_options = source_options.merge(class_name: source_type.to_s, foreign_key: source.foreign_key)
-          Reflection.create(:belongs_to, source.name, source.scope, source_options, source.active_record)
-        end
+        @source_type_reflection ||= SourceTypeReflection.new(source_reflection, source_type.to_s)
       end
 
       # Returns the AssociationReflection object specified in the <tt>:through</tt> option
@@ -1531,9 +1585,9 @@ module ActiveRecord
       end
 
       def association_primary_key_definition(klass = nil) # :nodoc:
-        # Get the "actual" source reflection if the immediate source reflection has a
+        # Get the innermost source reflection if the immediate source reflection has a
         # source reflection itself
-        if primary_key = actual_source_reflection.options[:primary_key]
+        if primary_key = innermost_source_reflection.options[:primary_key]
           @association_primary_key_definition ||= ActiveRecord::Key.for(primary_key)
         else
           primary_key_definition(klass || self.klass)
@@ -1660,10 +1714,9 @@ module ActiveRecord
         @deprecated_nested_reflections ||= collect_deprecated_nested_reflections
       end
 
-      protected
-        def actual_source_reflection # FIXME: this is a horrible name
-          source_reflection.actual_source_reflection
-        end
+      def innermost_source_reflection # :nodoc:
+        source_reflection.innermost_source_reflection
+      end
 
       private
         attr_reader :delegate_reflection
@@ -1705,7 +1758,9 @@ module ActiveRecord
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
-               :association_route, :association_route_for_join, :has_one?, to: :@reflection
+               :association_route, :association_route_for_join, :has_one?, :reads_one_record?,
+               :source_limits_own_records?, :limits_records_of_next_link?, :picks_records_of_next_link?,
+               :innermost_source_reflection, to: :@reflection
 
       def initialize(reflection, previous_reflection, source_type: true)
         super()
@@ -1714,8 +1769,14 @@ module ActiveRecord
         @source_type = source_type
       end
 
+      # Not the source of the reflection it wraps: this one reads the records of
+      # the `source_type` alone, and a scope that joins that source may join others.
+      def source_reflection
+        self
+      end
+
       def join_scopes(table, predicate_builder = nil, klass = self.klass, record = nil) # :nodoc:
-        scopes = super
+        scopes = @reflection.join_scopes(table, predicate_builder, klass, record)
         unless @previous_reflection.through_reflection?
           scopes += @previous_reflection.join_scopes(table, predicate_builder, klass, record)
         end
@@ -1785,7 +1846,7 @@ module ActiveRecord
 
     class RuntimeReflection < AbstractReflection # :nodoc:
       delegate :scope, :type, :constraints, :name, :active_record, :source_reflection,
-        :source_limits_own_records?, :join_scopes, to: :@reflection
+        :source_limits_own_records?, :limits_records_of_next_link?, :innermost_source_reflection, :join_scopes, to: :@reflection
 
       def initialize(reflection, association, route)
         super()
@@ -1805,8 +1866,6 @@ module ActiveRecord
       def association_route(**)
         @route
       end
-
-      def all_includes; yield; end
     end
   end
 end

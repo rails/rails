@@ -254,8 +254,10 @@
     response without closing its body. A body whose `close` releases a
     resource — such as the mutex held by `Rack::Lock` in a mounted engine's
     own middleware stack — was then never released. The router now closes a
-    passed response's body before continuing, as the Rack SPEC requires for a
-    body that is not sent to the server.
+    passed response's body, as the Rack SPEC requires for a body that is not
+    sent to the server. It does so along with the body of the response it
+    returns, as later routes may still use what closing it releases, such as
+    uploaded files.
 
     *Gannon McGibbon*
 

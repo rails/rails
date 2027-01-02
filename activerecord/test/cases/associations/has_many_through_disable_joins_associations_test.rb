@@ -205,6 +205,16 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [second_comment, first_comment], author.no_joins_comments_of_posts_ordered_by_default.to_a
   end
 
+  def test_to_a_on_disable_joins_through_keeps_the_order_of_the_first_of_several_associations
+    author = authors(:bob)
+    posts = 3.times.map { author.posts.create!(title: "title", body: "body") }
+    second, first, third = posts.values_at(1, 2, 0).map { |post| post.comments.create!(body: "body").ratings.create! }
+    ratings = [first, second, third]
+
+    assert_equal ratings, author.ratings_of_comments_of_posts_ordered_by_default.to_a
+    assert_equal ratings, author.no_joins_ratings_of_comments_of_posts_ordered_by_default.to_a
+  end
+
   def test_to_a_on_disable_joins_with_a_fallback_order_scope_through_a_fallback_ordered_association
     author = authors(:bob)
     first_post = author.posts.create!(title: "first", body: "body")
@@ -238,9 +248,109 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     comments = author.no_joins_scoped_comments_of_posts_ordered_by_default.to_a
 
     assert_equal [second_comment, first_comment], comments
+    assert_equal %w[id body], comments.first.attributes.keys
     assert comments.all?(&:readonly?)
     assert comments.all?(&:strict_loading?)
     assert comments.all? { |comment| comment.association(:ratings).loaded? }
+  end
+
+  def test_to_a_on_disable_joins_through_a_fallback_ordered_association_applies_the_limit_of_the_scope
+    author = authors(:bob)
+    comments = 4.times.map { |i| author.posts.create!(title: "title", body: "body").comments.create!(body: "#{i}") }
+    expected = [comments[2], comments[1]]
+
+    assert_equal expected, author.limited_comments_of_posts_ordered_by_default.to_a
+    assert_equal expected, author.no_joins_limited_comments_of_posts_ordered_by_default.to_a
+
+    author.reload
+    assert_equal 2, author.no_joins_limited_comments_of_posts_ordered_by_default.size
+    assert_equal comments[2], author.no_joins_limited_comments_of_posts_ordered_by_default.first
+    assert_equal comments[1], author.no_joins_limited_comments_of_posts_ordered_by_default.last
+    assert_equal [comments[2]], author.no_joins_limited_comments_of_posts_ordered_by_default.limit(1).to_a
+    assert_equal expected.map(&:id), author.no_joins_limited_comments_of_posts_ordered_by_default.pluck(:id)
+  end
+
+  def test_other_queries_on_disable_joins_through_a_fallback_ordered_association_apply_the_limit_of_the_scope
+    author = authors(:bob)
+    comments = 4.times.map { |i| author.posts.create!(title: "title", body: "body").comments.create!(body: "#{i}") }
+    limited = author.no_joins_limited_comments_of_posts_ordered_by_default
+
+    assert_equal [comments[1], comments[2]], Comment.where(id: limited.select(:id)).order(:id).to_a
+    assert_equal [comments[1], comments[2]], Comment.merge(limited).sort_by(&:id)
+    [author.limited_comments_of_posts_ordered_by_default, limited].each do |merged|
+      assert_equal [comments[0]], Comment.where(id: comments.first(2)).merge(merged).to_a
+    end
+    assert_equal 2, limited.update_all(body: "updated")
+    assert_equal ["0", "updated", "updated", "3"], comments.map { |comment| comment.reload.body }
+  end
+
+  def test_disable_joins_through_returns_a_record_for_each_record_in_between
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+    tags, no_joins_tags = @post.tags, @post.no_joins_tags
+    expected = [first_tag, first_tag, second_tag]
+
+    assert_equal expected, tags.order(:id).to_a
+    assert_equal expected, no_joins_tags.order(:id).to_a
+    assert_equal expected, Post.preload(:no_joins_tags).find(@post.id).no_joins_tags.sort_by(&:id)
+    assert_equal tags.order(:id).ids, no_joins_tags.order(:id).ids
+    assert_equal expected.map(&:name), no_joins_tags.except(:includes).order(:id).pluck(:name)
+    assert_equal expected.map(&:name), no_joins_tags.order(:id).select(:name).map(&:name)
+    assert_equal [first_tag, second_tag], no_joins_tags.order(:id).offset(1).limit(2).to_a
+    assert_equal [first_tag, second_tag], no_joins_tags.order(:id).distinct.to_a
+    assert_predicate no_joins_tags.where(name: "first"), :many?
+    assert_predicate no_joins_tags.offset(2), :exists?
+    assert_equal 3, no_joins_tags.size
+  end
+
+  def test_last_on_disable_joins_through_an_unordered_association_with_repeated_records
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [second_tag, first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+
+    assert_equal second_tag, @post.no_joins_tags.last
+    assert_equal [second_tag, second_tag], @post.no_joins_tags.last(2)
+  end
+
+  def test_calculations_on_disable_joins_through_use_a_record_for_each_record_in_between
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+    tags, no_joins_tags = @post.tags, @post.no_joins_tags
+
+    assert_equal 3, no_joins_tags.count
+    assert_equal 2, no_joins_tags.limit(2).count
+    assert_equal 2, no_joins_tags.distinct.count
+    assert_equal tags.sum(:id), no_joins_tags.sum(:id)
+    assert_equal tags.limit(1).sum(:id), no_joins_tags.limit(1).sum(:id)
+    assert_in_delta tags.average(:id), no_joins_tags.average(:id), 0.001
+    assert_equal second_tag.id, no_joins_tags.maximum(:id)
+  end
+
+  def test_eager_loading_on_disable_joins_through_returns_a_record_once
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+
+    [@post.tags, @post.no_joins_tags].each do |tags|
+      tags = tags.eager_load(:taggings).order(:id)
+
+      assert_equal [first_tag, second_tag], tags.to_a
+      assert_equal [first_tag, second_tag], tags.limit(2).to_a
+      assert_equal 2, tags.count
+    end
+  end
+
+  def test_disable_joins_through_an_ordered_association_returns_a_record_for_each_record_in_between
+    first_tag, second_tag = Tag.create!(name: "first"), Tag.create!(name: "second")
+    [first_tag, second_tag, first_tag].each { |tag| Tagging.create!(tag: tag, taggable: @post) }
+    expected = [first_tag, second_tag, first_tag]
+
+    assert_equal expected, @post.tags_by_tagging.to_a
+    assert_equal expected, @post.no_joins_tags_by_tagging.to_a
+
+    @post.reload
+    assert_equal 3, @post.no_joins_tags_by_tagging.size
+    assert_equal @post.tags_by_tagging.ids, @post.no_joins_tags_by_tagging.ids
+    assert_equal expected.map(&:id), @post.no_joins_tags_by_tagging.except(:includes).ids
+    assert_equal expected.first(2), @post.no_joins_tags_by_tagging.first(2)
   end
 
   def test_preloading_has_many_through_disable_joins
@@ -293,6 +403,37 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [@member2, @member], assert_queries_count(3) { @author.no_joins_members.to_a }
   end
 
+  def test_order_applied_to_plucked_values_in_double_join
+    @member.update!(name: "first")
+    @member2.update!(name: "second")
+    members = @author.no_joins_members
+
+    assert_equal [@member2.id, @member.id], @author.members.ids
+    assert_equal [@member2.id, @member.id], members.ids
+    assert_equal [@member.id, @member2.id], members.reverse_order.ids
+    assert_equal ["second", "first"], members.pluck(:name)
+    assert_equal [["second", @member2.id], ["first", @member.id]], members.pluck(:name, :id)
+    assert_equal ["second", "first"], members.select(:name).map(&:name)
+    assert_equal ["first"], members.offset(1).pluck(:name)
+    assert_equal [@member2.id, @member.id], members.eager_load(:member_type).ids
+
+    @member.update!(name: "second")
+    assert_equal ["second"], members.distinct.pluck(:name)
+  end
+
+  def test_offset_and_reorder_in_double_join
+    members = @author.no_joins_members
+
+    assert_equal [@member], members.offset(1).to_a
+    assert_equal [@member], members.offset(1).limit(1)
+    assert_equal [@member, @member2].sort_by(&:id), members.reorder(:id).to_a
+    assert_equal [@member, @member2].sort_by(&:id), members.find_each.to_a
+  end
+
+  def test_pick_with_a_condition_in_double_join
+    assert_equal @member2.id, @author.no_joins_members.unnamed.pick(:id)
+  end
+
   def test_first_and_scope_applied_in_double_join
     assert_equal @member2, assert_queries_count(1) { @author.members.unnamed.first }
     assert_equal @member2, assert_queries_count(3) { @author.no_joins_members.unnamed.first }
@@ -314,7 +455,73 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
 
   def test_limit_and_scope_applied_in_double_join
     assert_equal [@member2], assert_queries_count(1) { @author.members.unnamed.limit(1).to_a }
-    assert_equal [@member2], assert_queries_count(3) { @author.no_joins_members.unnamed.limit(1) }
+    assert_equal [@member2], assert_queries_count(3) { @author.no_joins_members.unnamed.limit(1).to_a }
+  end
+
+  def test_limit_returns_a_relation_in_double_join
+    @member.update!(name: "first")
+    members = @author.no_joins_members
+
+    assert_equal [@member2], members.limit(1).where(name: nil).to_a
+    assert_equal [@member], members.limit(1).where(name: "first").to_a
+    assert_equal [@member2.id], members.limit(1).ids
+    assert_equal @member2.id, members.limit(1).pick(:id)
+  end
+
+  def test_merging_a_limit_or_an_offset_in_double_join
+    members = @author.no_joins_members
+
+    assert_equal [@member2], Member.merge(members.limit(1)).to_a
+    assert_equal [@member], Member.merge(members.offset(1)).to_a
+    assert_equal [@member], Member.limit(1).merge(members.offset(1)).to_a
+    assert_equal [@member], members.offset(1).merge(members.offset(1)).to_a
+    assert_equal [@comment], Comment.where(origin_type: "Member").joins("INNER JOIN members ON members.id = origin_id").merge(members.offset(1)).to_a
+  end
+
+  def test_merging_a_limit_in_double_join_applies_the_conditions_first
+    @member.update!(name: "first")
+    members = @author.no_joins_members
+
+    assert_equal [@member], Member.where(name: "first").merge(members.limit(1)).to_a
+  end
+
+  def test_merging_an_offset_in_double_join_ignores_the_current_scope
+    merged = @author.no_joins_members.offset(1)._exec_scope do
+      members = self
+      Member.where(name: nil).scoping { Member.unscoped.merge(members).to_a }
+    end
+
+    assert_equal [@member], merged
+  end
+
+  def test_delete_all_on_a_merged_limit_in_double_join
+    assert_equal 1, Member.merge(@author.no_joins_members.limit(1)).delete_all
+    assert_equal [@member], Member.where(id: [@member, @member2]).to_a
+  end
+
+  def test_finders_in_double_join
+    [@author.no_joins_members, @author.no_joins_members.unnamed].each do |members|
+      assert_equal @member2, members.take
+      assert_equal [@member2, @member], members.take(2)
+      assert_equal @member, members.last
+      assert_equal [@member2, @member], members.last(2)
+      assert_equal @member, members.find(@member.id)
+      assert_equal @member, members.find_by(id: @member.id)
+    end
+  end
+
+  def test_many_and_one_in_double_join
+    assert_predicate @author.no_joins_members, :many?
+
+    @comment2.destroy
+    assert_predicate @author.reload.no_joins_members, :one?
+  end
+
+  def test_many_with_distinct_values_in_double_join
+    @post.comments.create!(body: "text", origin: Member.create!(name: "last"))
+
+    assert_equal [nil, nil, "last"], @author.no_joins_members.map(&:name)
+    assert_predicate @author.no_joins_members.select(:name).distinct, :many?
   end
 
   def test_limit_and_scope_in_double_join_applies_limit_in_memory
@@ -348,6 +555,15 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
 
     assert_equal author.orders.to_a, author.no_joins_orders.to_a
     assert_equal [order2, order1], author.no_joins_orders.to_a
+
+    Cpk::Book.create!(id: [author.id, 3], title: "third", order: order1)
+    author.reload
+
+    assert_equal [order1, order2, order1], author.orders.to_a
+    assert_equal [order1, order2, order1], author.no_joins_orders.to_a
+    assert_equal 3, author.no_joins_orders.count
+    assert_equal author.orders.pluck(:status), author.no_joins_orders.pluck(:status)
+    assert_equal author.orders.sum(:shop_id), author.no_joins_orders.sum(:shop_id)
   end
 
   def test_disable_joins_through_with_composite_owner_foreign_key

@@ -527,7 +527,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_config_postgresql_database
     run_generator([destination_root, "-d", "postgresql"])
     assert_file "config/database.yml", /postgresql/
-    assert_gem "pg", "~> 1.1"
+    assert_gem "pg", "~> 1.3"
   end
 
   def test_generator_defaults_to_puma_version
@@ -537,7 +537,10 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
   def test_action_cable_redis_gems
     run_generator [destination_root, "--skip-solid"]
-    assert_file "Gemfile", /^# gem "redis"/
+    assert_file "Gemfile" do |content|
+      assert_match(/^# gem "redis-client"/, content)
+      assert_no_match(/"redis"/, content)
+    end
   end
 
   def test_generator_configures_decrypted_diffs_by_default
@@ -805,6 +808,10 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_gem "solid_queue"
     assert_gem "solid_cable"
 
+    assert_file "Gemfile" do |content|
+      assert_no_match(/"redis(-client)?"/, content)
+    end
+
     assert_file "config/database.yml" do |content|
       assert_match(%r{cache:}, content)
       assert_match(%r{queue:}, content)
@@ -979,6 +986,17 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_no_file ".kamal/secrets"
   end
 
+  def test_kamal_files_are_skipped_if_dev_gems_are_skipped
+    generator [destination_root], ["--skip-dev-gems"]
+    run_generator_instance
+
+    assert_not_includes @bundle_commands, "binstubs kamal"
+    assert_not_includes @bundle_commands, "exec kamal init"
+
+    assert_no_file "config/deploy.yml"
+    assert_no_file ".kamal/secrets"
+  end
+
   def test_database_yml_skip_kamal
     run_generator [destination_root, "--skip-kamal"]
 
@@ -1132,7 +1150,9 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     Bundler.stub :original_env, mock_original_env do
       generator.stub :exec_bundle_command, ensure_environment_is_set do
-        quietly { generator.invoke_all }
+        generator.stub :rails_command, nil do
+          quietly { generator.invoke_all }
+        end
       end
     end
   end
@@ -1222,11 +1242,11 @@ class AppGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_esbuild_without_yarn_installed
-    generator([destination_root], javascript: "esbuild")
+    generator([destination_root], javascript: "esbuild", skip_git: true, skip_ci: true)
 
     # fallback to latest when yarn is not installed
-    generator.stub :dockerfile_yarn_version, "latest" do
-      quietly { generator.invoke_all }
+    generator.stub :capture_command, nil do
+      run_generator_instance
     end
 
     assert_gem "jsbundling-rails"
@@ -1262,12 +1282,12 @@ class AppGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_bun_without_bun_installed
-    generator([destination_root], javascript: "bun")
+    generator([destination_root], javascript: "bun", skip_git: true, skip_ci: true)
     bun_version = generator.class.const_get(:BUN_VERSION)
 
     # fallback to constant when bun is not installed
-    generator.stub :dockerfile_bun_version, bun_version do
-      quietly { generator.invoke_all }
+    generator.stub :capture_command, nil do
+      run_generator_instance
     end
 
     assert_gem "jsbundling-rails"
@@ -1533,6 +1553,12 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_no_match(/^gem "kamal", require: false$/, content)
       assert_equal 1, content.scan(/^group :development do$/).size
     end
+  end
+
+  def test_development_group_does_not_start_with_a_blank_line_when_kamal_is_skipped
+    run_generator [destination_root, "--skip-kamal"]
+
+    assert_file "Gemfile", /^group :development do\n  # Use console on exceptions pages/
   end
 
   def test_bootsnap

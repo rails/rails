@@ -28,6 +28,8 @@ module ActionText
     # NOTE: text inside `<action-text-markdown>` elements is emitted without escaping, so this
     # method is not safe for untrusted content. Convert user-supplied markup through
     # ActionText::Content, which strips those elements while canonicalizing.
+    #
+    #: (Nokogiri::XML::Node) -> String
     def node_to_markdown(node)
       BottomUpReducer.new(node).reduce do |n, child_values|
         markdown_for_node(n, child_values)
@@ -41,6 +43,8 @@ module ActionText
     # emits it without escaping. Only Action Text may do that, so ActionText::Content unwraps
     # the element while canonicalizing: anything carrying it at that point came from outside
     # the framework.
+    #
+    #: (ActionText::Fragment) -> ActionText::Fragment
     def fragment_by_unwrapping_raw_markdown_tags(fragment)
       ActionText::Fragment.wrap(fragment).update do |source|
         source.css(RAW_MARKDOWN_TAG_NAME).each do |node|

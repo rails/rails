@@ -259,7 +259,25 @@ module ActiveRecord
           @attribute_methods_expired ||= @attribute_methods_generated
           @attribute_methods_generated = false
           @alias_attributes_mass_generated = false
+
+          subclasses.each(&:expire_attribute_methods)
         end
+      end
+
+      # For changes that the records already loaded must see too. Without a
+      # table, the methods stay expired until it exists.
+      #: () -> void
+      def regenerate_attribute_methods # :nodoc:
+        expire_attribute_methods
+        [self, *descendants].each do |model|
+          next unless model.attribute_methods_expired?
+
+          model.define_attribute_methods if model.abstract_class? || model.table_exists?
+        end
+      end
+
+      def attribute_methods_expired? # :nodoc:
+        @attribute_methods_expired
       end
 
       #: () -> (Hash[String, Integer] | false | nil)
@@ -733,6 +751,8 @@ module ActiveRecord
     # person.attribute_for_inspect(:tag_ids)
     # # => "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"
     # ```
+    #
+    #: (String | Symbol) -> String
     def attribute_for_inspect(attr_name)
       attr_name = attr_name.to_s
       attr_name = self.class.attribute_aliases[attr_name] || attr_name
@@ -789,6 +809,8 @@ module ActiveRecord
     # person[:organization_id] # => ActiveModel::MissingAttributeError: missing attribute 'organization_id' for Person
     # person[:id]              # => nil
     # ```
+    #
+    #: (String | Symbol) -> top
     def [](attr_name)
       read_attribute(attr_name) { |n| missing_attribute(n, caller) }
     end
