@@ -401,6 +401,23 @@ class ActionText::ContentTest < ActiveSupport::TestCase
     end
   end
 
+  test "renders each attachment once, in its gallery or on its own" do
+    blobs = 4.times.map { create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg") }
+    gallery = blobs.first(3).map { |blob| %Q(<action-text-attachment sgid="#{blob.attachable_sgid}" presentation="gallery"></action-text-attachment>) }.join
+    html = %Q(<div>#{gallery}</div><action-text-attachment sgid="#{blobs.last.attachable_sgid}"></action-text-attachment>)
+
+    rendered_partials = []
+    callback = ->(event) { rendered_partials << File.basename(event.payload[:identifier]) }
+    rendered = ActiveSupport::Notifications.subscribed(callback, "render_partial.action_view") do
+      ActionText::Content.new(html).render_in(ActionController::Base.new.view_context)
+    end
+
+    assert_equal 4, rendered_partials.count("_blob.html.erb")
+    assert_equal 1, rendered_partials.count("_attachment_gallery.html.erb")
+    assert_equal 4, rendered.scan('<figure class="attachment ').size
+    assert_includes rendered, '<div class="attachment-gallery attachment-gallery--3">'
+  end
+
   test "does basic sanitization" do
     html = "<div onclick='action()'>safe<script>unsafe</script></div>"
     rendered = content_from_html(html).to_rendered_html_with_layout
