@@ -121,7 +121,6 @@ module RenderStreaming
 
     test "rendering with template exception logs the exception" do
       io = StringIO.new
-      old_error_reporter, ActiveSupport.error_reporter = ActiveSupport.error_reporter, nil
       old_logger, ActionView::Base.logger = ActionView::Base.logger, ActiveSupport::Logger.new(io)
 
       begin
@@ -129,7 +128,6 @@ module RenderStreaming
         io.rewind
         assert_match "Ruby was here!", io.read
       ensure
-        ActiveSupport.error_reporter = old_error_reporter
         ActionView::Base.logger = old_logger
       end
     end

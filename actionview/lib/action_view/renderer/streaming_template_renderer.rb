@@ -34,9 +34,9 @@ module ActionView
 
       private
         def log_error(error)
-          if ActiveSupport.error_reporter
-            ActiveSupport.error_reporter.report(error)
-          elsif logger = ActionView::Base.logger
+          ActiveSupport.error_reporter&.report(error)
+
+          if logger = ActionView::Base.logger
             message = +"\n#{error.class} (#{error.message}):\n"
             message << error.annotated_source_code.to_s if error.respond_to?(:annotated_source_code)
             message << "  " << error.backtrace.join("\n  ")
