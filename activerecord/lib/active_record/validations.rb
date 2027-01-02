@@ -89,7 +89,7 @@ module ActiveRecord
     # A column that was not selected raises ActiveModel::MissingAttributeError,
     # instead of being read as +nil+.
     def read_attribute_for_validation(attribute) # :nodoc:
-      self.class.columns_hash.key?(attribute.to_s) ? send(attribute) : super
+      self.class.columns_hash.key?(attribute.to_s) ? __send__(attribute) : super
     end
 
     def custom_validation_context? # :nodoc:
