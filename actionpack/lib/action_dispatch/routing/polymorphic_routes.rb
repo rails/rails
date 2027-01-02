@@ -195,22 +195,22 @@ module ActionDispatch
           def self.url;  CACHE[:url][nil]; end
           def self.path; CACHE[:path][nil]; end
 
-          def self.build(action, type)
+          def self.build(action, type, memoize: false)
             prefix = action ? "#{action}_" : ""
             suffix = type
             if action.to_s == "new"
-              HelperMethodBuilder.singular prefix, suffix
+              HelperMethodBuilder.singular prefix, suffix, memoize: memoize
             else
-              HelperMethodBuilder.plural prefix, suffix
+              HelperMethodBuilder.plural prefix, suffix, memoize: memoize
             end
           end
 
-          def self.singular(prefix, suffix)
-            new(->(name) { name.singular_route_key }, prefix, suffix)
+          def self.singular(prefix, suffix, memoize: false)
+            new(->(name) { name.singular_route_key }, prefix, suffix, memoize: memoize)
           end
 
-          def self.plural(prefix, suffix)
-            new(->(name) { name.route_key }, prefix, suffix)
+          def self.plural(prefix, suffix, memoize: false)
+            new(->(name) { name.route_key }, prefix, suffix, memoize: memoize)
           end
 
           def self.polymorphic_method(recipient, record_or_hash_or_array, action, type, options)
@@ -247,11 +247,11 @@ module ActionDispatch
 
           attr_reader :suffix, :prefix
 
-          def initialize(key_strategy, prefix, suffix)
+          def initialize(key_strategy, prefix, suffix, memoize: false)
             @key_strategy = key_strategy
             @prefix       = prefix
             @suffix       = suffix
-            @method_names_key = :"action_dispatch_polymorphic_#{prefix}#{suffix}_method_names"
+            @method_names_key = memoize ? :"action_dispatch_polymorphic_#{prefix}#{suffix}_method_names" : nil
           end
 
           def handle_string(record)
@@ -285,7 +285,7 @@ module ActionDispatch
             model = record.to_model
 
             if model.persisted?
-              method = get_method_for_string(model.model_name.singular_route_key)
+              method = get_method_for_route_key(model.model_name.singular_route_key)
               options ? target.public_send(method, model, options) : target.public_send(method, model)
             else
               method = get_method_for_class(model)
@@ -350,12 +350,21 @@ module ActionDispatch
 
             def get_method_for_class(klass)
               name = @key_strategy.call klass.model_name
-              get_method_for_string name
+              get_method_for_route_key name
             end
 
             def get_method_for_string(str)
+              "#{prefix}#{str}_#{suffix}"
+            end
+
+            # Only the builders in CACHE memoize, and only by route key. Route
+            # keys come from the application's model names, while other actions
+            # and String or Symbol records are whatever a caller passes.
+            def get_method_for_route_key(route_key)
+              return get_method_for_string(route_key) unless @method_names_key
+
               names = method_names
-              names[str] || names.compute_if_absent(-str.to_s) { -"#{prefix}#{str}_#{suffix}" }
+              names[route_key] || names.compute_if_absent(-route_key.to_s) { -get_method_for_string(route_key) }
             end
 
             # Builders are frozen and shared across Ractors (see the make_shareable
@@ -365,8 +374,8 @@ module ActionDispatch
             end
 
             [nil, "new", "edit"].each do |action|
-              CACHE[:url][action]  = build action, "url"
-              CACHE[:path][action] = build action, "path"
+              CACHE[:url][action]  = build action, "url", memoize: true
+              CACHE[:path][action] = build action, "path", memoize: true
             end
             ActiveSupport::Ractors.make_shareable(CACHE)
         end

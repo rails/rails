@@ -669,6 +669,15 @@ class PolymorphicRoutesTest < ActionController::TestCase
     end
   end
 
+  def test_method_names_are_memoized_only_for_route_keys_and_cached_actions
+    builder = ActionDispatch::Routing::PolymorphicRoutes::HelperMethodBuilder
+
+    assert_same builder.path.handle_class(Project).first, builder.path.handle_class(Project).first
+    assert_not_same builder.path.handle_string("projects").first, builder.path.handle_string("projects").first
+    assert_not_same builder.path.handle_string(:projects).first, builder.path.handle_string(:projects).first
+    assert_not_same builder.get("preview", :path).handle_class(Project).first, builder.get("preview", :path).handle_class(Project).first
+  end
+
   def with_namespaced_routes(name)
     with_routing do |set|
       set.draw do
