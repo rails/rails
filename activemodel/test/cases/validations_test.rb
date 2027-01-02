@@ -18,6 +18,24 @@ class ValidationsTest < ActiveModel::TestCase
     Person.clear_validators!
   end
 
+  def test_validates_presence_when_the_model_defines_send
+    message_class = Class.new do
+      include ActiveModel::Validations
+
+      attr_accessor :body
+      validates :body, presence: true
+
+      def send(recipient = nil)
+        :delivered
+      end
+    end
+    message = message_class.new
+
+    assert_not_predicate message, :valid?
+    message.body = "Hello"
+    assert_predicate message, :valid?
+  end
+
   def test_single_field_validation
     r = Reply.new
     r.title = "There's no content!"
