@@ -76,10 +76,11 @@ module ActiveJob
     private
       def _perform_job
         run_callbacks :perform do
-          if (kwargs = arguments.last).is_a?(Arguments::KeywordArguments)
-            perform(*arguments[0...-1], **kwargs)
+          args = ActiveJob.immutable_arguments ? Arguments.copy(arguments) : arguments
+          if (kwargs = args.last).is_a?(Arguments::KeywordArguments)
+            perform(*args[0...-1], **kwargs)
           else
-            perform(*arguments)
+            perform(*args)
           end
         end
       end
