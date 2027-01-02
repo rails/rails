@@ -529,14 +529,18 @@ module ActionController
     #     user_params, profile_params = params.require([:user, :profile])
     #     # ActionController::ParameterMissing: param is missing or the value is empty or invalid: user
     #
-    # This method is not recommended for fetching terminal values because it does
-    # not permit the values. For example, this can cause problems:
+    # Chaining `require` checks that each value is present, but does not
+    # ensure that the last value is a permitted scalar:
     #
-    #     # CAREFUL
     #     params = ActionController::Parameters.new(person: { name: "Finn" })
-    #     name = params.require(:person).require(:name) # CAREFUL
+    #     params.require(:person).require(:name) # => "Finn"
     #
-    # It is recommended to use `expect` instead:
+    #     params = ActionController::Parameters.new(person: { name: { first: "Finn" } })
+    #     params.require(:person).require(:name) # => #<ActionController::Parameters {"first"=>"Finn"} permitted: false>
+    #
+    # To require a scalar name, use `expect` to filter the nested parameters
+    # before calling `require`. With the second input, this raises
+    # `ActionController::ParameterMissing` instead of returning a nested object:
     #
     #     def person_params
     #       params.expect(person: :name).require(:name)
