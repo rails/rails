@@ -354,12 +354,16 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :categorized_post_categorizations, through: :categorized_posts, source: :categorizations
     has_many :technology_categorizations, -> { joins(:category).where(category: { name: "Technology" }) },
       class_name: "Categorization", foreign_key: :author_id
+    has_many :sql_named_categorizations, -> {
+      joins(:category).joins("INNER JOIN categories category ON category.id = 1").where(category: { name: "General" })
+    }, class_name: "Categorization", foreign_key: :author_id
 
     has_many :named_post_comments, through: :named_posts, source: :comments
     has_many :named_post_categorizations, through: :named_posts, source: :named_categorizations
     has_many :included_named_post_comments, through: :included_named_posts, source: :comments
     has_many :technology_categorization_posts, through: :technology_categorizations, source: :post
     has_many :technology_categorization_categories, through: :technology_categorizations, source: :category
+    has_many :sql_named_categorization_posts, through: :sql_named_categorizations, source: :post
     has_many :included_post_named_categorizations, through: :included_posts, source: :named_categorizations
     has_many :arel_joined_post_categorizations, through: :arel_joined_posts, source: :named_categorizations
     has_many :twice_joined_post_comments, through: :twice_joined_posts, source: :comments
@@ -397,6 +401,23 @@ class EagerAssociationTest < ActiveRecord::TestCase
         assert_equal expected, authors.map { |a| a.public_send(association).map(&:id).uniq.sort }, association
       end
     end
+  end
+
+  def test_joining_a_scope_with_conditions_by_a_name_that_its_sql_join_has
+    mary = ScopeJoinsAuthor.where(id: authors(:mary).id)
+    expected = categorizations(:mary_thinking_sti, :mary_thinking_general)
+
+    assert_equal expected, mary.first.sql_named_categorizations.sort_by(&:id)
+    assert_equal expected, mary.eager_load(:sql_named_categorizations).first.sql_named_categorizations.sort_by(&:id)
+    assert_equal 2, mary.joins(:sql_named_categorizations).count
+    assert_equal 2, mary.left_joins(:sql_named_categorizations).count
+  end
+
+  def test_loading_through_a_scope_with_conditions_by_a_name_that_its_sql_join_has
+    mary = ScopeJoinsAuthor.find(authors(:mary).id)
+    thinking = posts(:thinking).id
+
+    assert_equal [thinking, thinking], mary.sql_named_categorization_posts.ids
   end
 
   def test_loading_through_a_scope_with_conditions_on_a_table_joined_again
