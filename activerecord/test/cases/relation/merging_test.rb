@@ -144,6 +144,26 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal [david, mary], Author.where(id: mary).merge(less_than_bob)
   end
 
+  def test_merge_not_bounded_range_clause
+    david, mary, bob = authors(:david, :mary, :bob)
+
+    only_bob = Author.where.not(id: david.id..mary.id)
+
+    assert_equal [bob], only_bob
+    assert_equal [bob], Author.where(id: mary).merge(only_bob)
+    assert_equal [mary], only_bob.merge(Author.where(id: mary))
+  end
+
+  def test_merge_not_in_clause_with_nil
+    david, mary, bob = authors(:david, :mary, :bob)
+
+    only_bob = Author.where.not(id: [david.id, mary.id, nil])
+
+    assert_equal [bob], only_bob
+    assert_equal [bob], Author.where(id: mary).merge(only_bob)
+    assert_equal [mary], only_bob.merge(Author.where(id: mary))
+  end
+
   def test_merge_doesnt_duplicate_same_clauses
     david, mary, bob = authors(:david, :mary, :bob)
 
@@ -304,6 +324,16 @@ class RelationMergingTest < ActiveRecord::TestCase
     posts = Post.includes(:comments)
 
     assert_equal posts.merge(comments).to_sql, posts.merge(comments).to_sql
+  end
+
+  def test_merging_a_select_hash_reads_the_columns_of_the_named_tables
+    posts = Post.joins(:author).order(:id)
+    names = posts.map { |post| post.author.name }
+
+    assert_equal names, posts.merge(select: { authors: :name }).map(&:name)
+    assert_equal names, posts.merge(select: { authors: [:name] }).map(&:name)
+    assert_equal posts.map { |post| [post.title, post.author.name] },
+      posts.merge(select: [:title, { authors: :name }]).map { |post| [post.title, post.name] }
   end
 
   def test_relation_merging_into_itself_keeps_values_set_after_unscope

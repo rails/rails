@@ -14,11 +14,12 @@ module ActiveSupport
         if number_string.include?(".")
           left, right = number_string.split(".")
         else
-          # Integers are by far the most common input, and their to_s is a
-          # fresh String that can be delimited in place. A String number is
-          # the caller's own object, so copy it, into a plain String as split
-          # would have produced, whatever subclass it was.
-          left = number.is_a?(::String) ? ::String.new(number_string) : number_string
+          # Integers are by far the most common input, and their to_s is
+          # usually a fresh String that can be delimited in place (unary plus
+          # copies it only if it came back frozen). A String number is the
+          # caller's own object, so copy it, into a plain String as split would
+          # have produced, whatever subclass it was.
+          left = number.is_a?(::String) ? ::String.new(number_string) : +number_string
         end
 
         if delimiter_pattern

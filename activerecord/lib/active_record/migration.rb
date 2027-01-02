@@ -1025,6 +1025,8 @@ module ActiveRecord
     end
 
     # Execute this migration in the named direction
+    #
+    #: (:up | :down) -> void
     def migrate(direction)
       return unless respond_to?(direction)
 
@@ -1178,6 +1180,8 @@ module ActiveRecord
     end
 
     # Determines the version number of the next migration.
+    #
+    #: (Integer) -> String
     def next_migration_number(number)
       if ActiveRecord.timestamped_migrations
         [Time.now.utc.strftime("%Y%m%d%H%M%S"), "%.14d" % number].max

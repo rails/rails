@@ -1,3 +1,14 @@
+*   Treat `customelementregistry`, `disablepictureinpicture`,
+    `disableremoteplayback`, `switch` and `webkitdirectory` as boolean
+    attributes in the tag helpers.
+
+    `tag.input(type: "file", webkitdirectory: false)` used to render
+    `webkitdirectory="false"`, which turns the attribute on. `false` and `nil`
+    now omit these attributes, and `true` renders `webkitdirectory="webkitdirectory"`,
+    like the other boolean attributes.
+
+    *Marco Roth*
+
 *   Fix memory growing with every `render inline:`.
 
     Each inline template compiled a method with a new name, and Ruby never
@@ -80,8 +91,9 @@
 
     With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
     which still wrote locale changes into the request's I18n config and lookup context.
+    They now have a locale of their own, for translations and for finding templates.
 
-    *M Ibtehaj Nasar*
+    *M Ibtehaj Nasar*, *Rafael Mendonça França*
 
 *   Fix the `:ruby` render tracker skipping `render` calls that pass an option
     it doesn't recognize, like `cached:`, `locale:`, `variants:`, or `handlers:`,

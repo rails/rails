@@ -109,38 +109,164 @@ class TestRoutingMount < ActionDispatch::IntegrationTest
   end
 
   def test_mounting_closes_the_response_body_on_cascade_pass
-    closed = false
-    passing = lambda do |_env|
-      body = ["passed"]
-      body.define_singleton_method(:close) { closed = true }
-      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, body]
-    end
+    closed = []
+    passing = passing_app("mounted", closed)
+    routes = draw_routes { mount passing, at: "/mounted" }
 
-    routes = ActionDispatch::Routing::RouteSet.new
-    routes.draw { mount passing, at: "/mounted", as: :passing }
+    status, headers, body = routes.call(Rack::MockRequest.env_for("/mounted/missing"))
 
-    routes.call(Rack::MockRequest.env_for("/mounted/missing"))
+    assert_equal 404, status
+    assert_equal "pass", headers[ActionDispatch::Constants::X_CASCADE]
+    assert_empty closed
 
-    assert closed, "a mounted app's passed response body should be closed"
+    body.close
+    assert_equal ["mounted"], closed
   end
 
   def test_closes_the_static_route_response_body_on_cascade_pass
-    closed = false
-    passing = lambda do |_env|
-      body = ["passed"]
-      body.define_singleton_method(:close) { closed = true }
-      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, body]
-    end
-
-    routes = ActionDispatch::Routing::RouteSet.new
-    routes.draw do
+    closed = []
+    passing = passing_app("static", closed)
+    routes = draw_routes do
       get "/declined", to: passing
       get "/declined", to: ->(_env) { [200, {}, ["fallback"]] }
     end
 
-    status, _, _ = routes.call(Rack::MockRequest.env_for("/declined"))
+    status, _, body = routes.call(Rack::MockRequest.env_for("/declined"))
 
     assert_equal 200, status
-    assert closed, "a static route's passed response body should be closed"
+    assert_empty closed
+
+    body.close
+    assert_equal ["static"], closed
   end
+
+  def test_closes_passed_response_bodies_after_the_returned_one
+    closed = []
+    first = passing_app("first", closed)
+    second = passing_app("second", closed) { raise "failed to close" }
+    returned = closable_body("returned", closed)
+    routes = draw_routes do
+      mount first, at: "/", as: :first
+      mount second, at: "/", as: :second
+      get "/page", to: ->(_env) { [200, {}, returned] }
+    end
+
+    _, _, body = routes.call(Rack::MockRequest.env_for("/page"))
+
+    assert_raises(RuntimeError, match: "failed to close") { body.close }
+    assert_equal ["returned", "second", "first"], closed
+  end
+
+  def test_closes_passed_response_bodies_when_a_later_route_does_not_return
+    closed = []
+    passing = passing_app("mounted", closed)
+    routes = draw_routes do
+      mount passing, at: "/"
+      get "/raise", to: ->(_env) { raise "failed" }
+      get "/throw", to: ->(_env) { throw :halted }
+    end
+
+    assert_raises(RuntimeError, match: "failed") { routes.call(Rack::MockRequest.env_for("/raise")) }
+    assert_equal ["mounted"], closed
+
+    catch(:halted) { routes.call(Rack::MockRequest.env_for("/throw")) }
+    assert_equal ["mounted", "mounted"], closed
+  end
+
+  def test_closes_passed_response_bodies_before_returning_a_hijacked_response
+    closed = []
+    passing = passing_app("mounted", closed)
+    routes = draw_routes do
+      mount passing, at: "/"
+      get "/upgrade", to: ->(_env) { [101, {}, []] }
+      get "/hijack", to: ->(env) { env["rack.hijack_io"] = StringIO.new; [-1, {}, []] }
+      get "/partial_hijack", to: ->(_env) { [200, { "rack.hijack" => ->(stream) { } }, []] }
+    end
+
+    routes.call(Rack::MockRequest.env_for("/upgrade"))
+    assert_equal ["mounted"], closed
+
+    routes.call(Rack::MockRequest.env_for("/hijack"))
+    assert_equal ["mounted", "mounted"], closed
+
+    routes.call(Rack::MockRequest.env_for("/partial_hijack"))
+    assert_equal ["mounted", "mounted", "mounted"], closed
+  end
+
+  def test_returns_a_streaming_body_after_a_mounted_app_passes
+    closed = []
+    passing = passing_app("mounted", closed)
+    routes = draw_routes do
+      mount passing, at: "/"
+      get "/stream", to: ->(_env) { [200, {}, ->(stream) { stream << "streamed" }] }
+    end
+
+    _, _, body = routes.call(Rack::MockRequest.env_for("/stream"))
+
+    assert_not_respond_to body, :each
+    body.call(stream = StringIO.new)
+    assert_equal "streamed", stream.string
+    assert_empty closed
+
+    body.close
+    assert_equal ["mounted"], closed
+  end
+
+  def test_upload_is_readable_after_a_mounted_app_passes
+    passing = Rack::TempfileReaper.new(->(env) do
+      ActionDispatch::Request.new(env).request_parameters
+      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, []]
+    end)
+    upload = nil
+    routes = draw_routes do
+      mount passing, at: "/"
+      post "/upload", to: ->(env) do
+        upload = ActionDispatch::Request.new(env).request_parameters.fetch("file")
+        [200, {}, [upload.read]]
+      end
+    end
+    data = "--AaB03x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.txt\"\r\n\r\nhello\r\n--AaB03x--\r\n"
+
+    _, _, body = routes.call(Rack::MockRequest.env_for("/upload", method: "POST", input: data, "CONTENT_TYPE" => "multipart/form-data; boundary=AaB03x"))
+
+    assert_equal ["hello"], body.to_enum.to_a
+    assert_not_nil upload.tempfile.path
+
+    body.close
+    assert_nil upload.tempfile.path
+  end
+
+  def test_shared_executor_stays_active_after_a_mounted_app_passes
+    executor = Class.new(ActiveSupport::Executor)
+    passing = ActionDispatch::Executor.new(passing_app("mounted", []), executor)
+    active = nil
+    routes = draw_routes do
+      mount passing, at: "/"
+      get "/page", to: ->(_env) { active = executor.active?; [200, {}, []] }
+    end
+
+    _, _, body = ActionDispatch::Executor.new(routes, executor).call(Rack::MockRequest.env_for("/page"))
+
+    assert active
+    assert_predicate executor, :active?
+
+    body.close
+    assert_not_predicate executor, :active?
+  end
+
+  private
+    def draw_routes(&block)
+      ActionDispatch::Routing::RouteSet.new.tap { |routes| routes.draw(&block) }
+    end
+
+    def passing_app(name, closed, &on_close)
+      ->(_env) { [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, closable_body(name, closed, &on_close)] }
+    end
+
+    def closable_body(name, closed)
+      Rack::BodyProxy.new([name]) do
+        closed << name
+        yield if block_given?
+      end
+    end
 end

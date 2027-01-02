@@ -6,6 +6,13 @@
 
     *Vikash Agarwal*
 
+*   Skip Kamal in `rails new --skip-dev-gems`.
+
+    The option used to leave out only `web-console`. It now implies
+    `--skip-kamal`, as `kamal` is a development gem of new applications.
+
+    *Rafael Mendonça França*
+
 *   Keep Bootsnap's cache in a volume in dev containers.
 
     `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at

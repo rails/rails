@@ -159,6 +159,18 @@ class ShowExceptionsTest < ActionDispatch::IntegrationTest
     assert_equal "", body
   end
 
+  test "closes the response body if custom exceptions app returns x-cascade pass" do
+    closed = false
+    @app = build_app(lambda do |env|
+      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, Rack::BodyProxy.new([]) { closed = true }]
+    end)
+
+    get "/", env: { "action_dispatch.show_exceptions" => :all }
+
+    assert_response 500
+    assert closed
+  end
+
   test "bad params exception is returned in the correct format" do
     get "/bad_params", env: { "action_dispatch.show_exceptions" => :all }
     assert_equal "text/html; charset=utf-8", response.headers["content-type"]

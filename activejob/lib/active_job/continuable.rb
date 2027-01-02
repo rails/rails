@@ -30,7 +30,7 @@ module ActiveJob
     end
 
     # The number of times the job has been resumed.
-    attr_accessor :resumptions
+    attr_accessor :resumptions #: Integer
 
     attr_accessor :continuation # :nodoc:
 

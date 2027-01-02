@@ -113,17 +113,64 @@ module ActiveRecord
         end
       end
 
-      def references_other_tables?(table)
-        predicates.any? { |node| predicate_references_other_table?(node, table) }
+      # `outer_tables` are the tables that the query has without the joins of the
+      # scope, so comparing a column with one of theirs needs none of those joins.
+      def references_other_tables?(table, outer_tables = nil)
+        predicates.any? { |node| predicate_references_other_table?(node, table, outer_tables) }
+      end
+
+      # False if in doubt, such as for a subquery or an SQL string.
+      def references_only?(table)
+        predicates.all? { |node| predicate_references_only?(node, table) }
+      end
+
+      # The conditions for which `references_only?` is true, also out of an `AND`
+      # with others.
+      def only_on(table)
+        WhereClause.new(conjuncts(predicates).select { |node| predicate_references_only?(node, table) })
+      end
+
+      # A subquery is not looked into, so it counts as one that may.
+      def may_reference_tables?(names)
+        predicates.any? do |node|
+          operands(node).any? do |operand|
+            case operand
+            when Arel::Attributes::Attribute
+              names.include?(operand.relation.name)
+            when String
+              names.any? { |name| WhereClause.names_table?(operand, name) }
+            else
+              !plain_value?(operand)
+            end
+          end
+        end
+      end
+
+      def self.names_table?(sql, name)
+        /(?<!\w)#{Regexp.escape(name.split(".").last)}\W?\s*\./i.match?(sql)
       end
 
       # Splits into the predicates only on `table` and the others, such as the
       # ones on other tables or SQL strings.
-      def partition_by_table(table)
-        return [self, WhereClause.empty] unless references_other_tables?(table)
+      def partition_by_table(table, outer_tables = nil)
+        return [self, WhereClause.empty] unless references_other_tables?(table, outer_tables)
 
-        others, own = predicates.partition { |node| predicate_references_other_table?(node, table) }
+        others, own = predicates.partition { |node| predicate_references_other_table?(node, table, outer_tables) }
         [WhereClause.new(own), WhereClause.new(others)]
+      end
+
+      # Reads the columns of the tables named by the keys from the values instead.
+      # An SQL string or a subquery is left as it is.
+      def replace_tables(tables)
+        tables = tables.reject { |name, table| table.name == name }
+        return self if tables.empty?
+
+        WhereClause.new(replace_tables_in(predicates, tables))
+      end
+
+      # The same for the nodes of another clause, such as the order.
+      def self.replace_tables(nodes, tables)
+        EMPTY.send(:replace_tables_in, nodes, tables)
       end
 
       def extract_attributes
@@ -136,8 +183,85 @@ module ActiveRecord
         attr_reader :predicates
 
       private
-        def predicate_references_other_table?(node, table)
-          !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+        def conjuncts(nodes)
+          nodes.flat_map { |node| node.is_a?(Arel::Nodes::And) ? conjuncts(node.children) : [node] }
+        end
+
+        def predicate_references_only?(node, table)
+          node.eql?("") || operands(node).all? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) ? operand.relation == table : plain_value?(operand)
+          end
+        end
+
+        def predicate_references_other_table?(node, table, outer_tables)
+          return false if node.eql?("")
+          return true unless Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+          return false unless outer_tables
+
+          # `fetch_attribute` yields only one side of a comparison, so look at both.
+          names = [table, *outer_tables].map(&:name)
+          operands(node).any? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) && names.exclude?(operand.relation.name)
+          end
+        end
+
+        # The columns and values that a predicate is made of, and the nodes that
+        # are not looked into, such as a subquery, which has its own tables.
+        def operands(node)
+          return [node] if plain_value?(node)
+
+          case node
+          when Arel::Nodes::HomogeneousIn
+            [node.attribute]
+          when Arel::Nodes::Binary
+            operands(node.left) + operands(node.right)
+          when Arel::Nodes::Nary
+            operands(node.children)
+          when Arel::Nodes::Unary
+            operands(node.expr)
+          when Arel::Nodes::Function
+            operands(node.expressions)
+          when Array
+            node.flat_map { |child| operands(child) }
+          else
+            [node]
+          end
+        end
+
+        def replace_tables_in(node, tables)
+          return node if plain_value?(node)
+
+          case node
+          when PredicateBuilder::ComparisonAttribute
+            node.class.new(replace_tables_in(node.attribute, tables), node.type_caster)
+          when Arel::Attributes::Attribute
+            table = tables[node.relation.name]
+            table ? table[node.name] : node
+          when Arel::Nodes::HomogeneousIn
+            node.class.new(node.values, replace_tables_in(node.attribute, tables), node.type)
+          when Arel::Nodes::Binary
+            node.dup.tap do |copy|
+              copy.left = replace_tables_in(node.left, tables)
+              copy.right = replace_tables_in(node.right, tables)
+            end
+          when Arel::Nodes::Nary
+            node.class.new(replace_tables_in(node.children, tables))
+          when Arel::Nodes::Unary
+            node.dup.tap { |copy| copy.expr = replace_tables_in(node.expr, tables) }
+          when Arel::Nodes::Function
+            node.dup.tap { |copy| copy.expressions = replace_tables_in(node.expressions, tables) }
+          when Array
+            node.map { |child| replace_tables_in(child, tables) }
+          else
+            node
+          end
+        end
+
+        def plain_value?(node)
+          case node
+          when nil, ActiveModel::Attribute, Arel::Nodes::Casted, Arel::Nodes::Quoted, Arel::Nodes::BindParam
+            true
+          end
         end
 
         def each_attributes
@@ -178,7 +302,7 @@ module ActiveRecord
         end
 
         def equality_node?(node)
-          !node.is_a?(String) && node.equality?
+          !node.is_a?(String) && node.respond_to?(:equality?) && node.equality?
         end
 
         def invert_predicate(node)

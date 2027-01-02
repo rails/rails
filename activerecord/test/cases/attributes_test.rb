@@ -322,6 +322,105 @@ module ActiveRecord
       assert klass.method_defined?(:foo_changed?)
     end
 
+    test "attributes added after attribute methods are generated keep the methods of existing records" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        alias_attribute :heading, :title
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a", author_name: "b")
+
+      klass.attribute(:foo, Type::Value.new)
+      assert_equal "A", topic.title
+      assert_equal "a", topic.heading
+
+      assert_equal "bar", klass.new(foo: "bar").foo
+      assert_equal "A", topic.title
+      assert_equal "b", topic.author_name
+    end
+
+    test "existing records keep their attribute methods after reset_column_information" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.reset_column_information
+
+      assert_equal "A", topic.title
+    end
+
+    test "existing records keep their attribute methods after attribute_method_suffix" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+        def attribute_test(name) = "test #{name}"
+      end
+      topic = klass.new(title: "a")
+
+      klass.attribute_method_suffix("_test")
+
+      assert_equal "A", topic.title
+      assert_equal "test title", topic.title_test
+    end
+
+    test "existing records keep their attribute methods after a composite primary key is set" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.primary_key = [:id, :title]
+
+      assert_equal "A", topic.title
+    end
+
+    test "existing records keep their attribute methods after attr_readonly and can't write the attribute" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.create!(title: "a")
+
+      klass.attr_readonly :title
+
+      assert_equal "A", topic.title
+      assert_raises(ActiveRecord::ReadonlyAttributeError) { topic.title = "b" }
+    end
+
+    test "attr_readonly doesn't need the table of a model that generated its attribute methods" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.create!(title: "a")
+
+      klass.table_name = "nonexistent_topics"
+      klass.reset_column_information
+      klass.attr_readonly :title
+      assert_equal "A", topic.title
+
+      klass.table_name = "topics"
+      klass.new
+      assert_equal "A", topic.title
+      assert_raises(ActiveRecord::ReadonlyAttributeError) { topic.title = "b" }
+    end
+
+    test "existing records keep their attribute methods when generating them again fails" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.attribute(:save, Type::Value.new)
+      assert_raises(DangerousAttributeError) { klass.new }
+
+      assert_equal "A", topic.title
+    end
+
     test "attributes added after subclasses load define methods on the subclass" do
       parent = Class.new(ActiveRecord::Base) do
         self.table_name = "topics"
@@ -427,6 +526,22 @@ module ActiveRecord
       end
     end
 
+    test "immutable_strings_by_default does not freeze assigned strings" do
+      with_immutable_strings do
+        OverloadedType.reset_column_information
+        string = +"foo"
+        model = OverloadedType.create!(inferred_string: string)
+
+        assert_predicate model.inferred_string, :frozen?
+        assert_not_predicate string, :frozen?
+
+        string << "bar"
+        assert_equal "foo", model.inferred_string
+        assert_not_predicate model, :changed?
+        assert_equal "foo", model.reload.inferred_string
+      end
+    end
+
     test "immutable_strings_by_default retains limit information" do
       with_immutable_strings do
         OverloadedType.reset_column_information
@@ -462,6 +577,18 @@ module ActiveRecord
       end
 
       assert_same type, model.send(:type_for_column, column)
+    end
+
+    test "immutable_strings_by_default keeps the default attributes shareable" do
+      skip unless defined?(Ractor)
+
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        self.immutable_strings_by_default = true
+      end
+
+      assert_instance_of Type.lookup(:immutable_string).class, model.type_for_attribute("title")
+      assert Ractor.shareable?(model._default_attributes)
     end
 
     test "immutable_strings_by_default leaves types without an immutable counterpart alone" do

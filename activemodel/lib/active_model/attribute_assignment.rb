@@ -27,6 +27,8 @@ module ActiveModel
     # cat.name # => 'Gorby'
     # cat.status # => 'sleeping'
     # ```
+    #
+    #: (Hash[String | Symbol, top] | ActionController::Parameters) -> void
     def assign_attributes(new_attributes)
       unless new_attributes.respond_to?(:each_pair)
         raise ArgumentError, "When assigning attributes, you must pass a hash as an argument, #{new_attributes.class} passed."

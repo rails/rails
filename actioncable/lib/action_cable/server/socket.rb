@@ -49,6 +49,8 @@ module ActionCable
       # Methods used by the delegate (i.e., an application connection)
 
       # Send a non-serialized message over the WebSocket connection.
+      #
+      #: (Hash[Symbol, top]) -> void
       def transmit(cable_message)
         return unless websocket.alive?
 
@@ -56,6 +58,8 @@ module ActionCable
       end
 
       # Send an already serialized message over the WebSocket connection.
+      #
+      #: (String) -> void
       def raw_transmit(message)
         return unless websocket.alive?
 

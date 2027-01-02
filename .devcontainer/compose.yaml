@@ -3,6 +3,8 @@ services:
     build:
       context: ..
       dockerfile: .devcontainer/Dockerfile
+      args:
+        POSTGRES_CLIENT_VERSION: ${POSTGRES_CLIENT_VERSION:-}
 
     volumes:
       - ../..:/workspaces:cached
@@ -23,7 +25,7 @@ services:
     # (Adding the "ports" property to this file will not forward from a Codespace.)
 
   postgres:
-    image: postgres:latest
+    image: postgres:19
     restart: unless-stopped
     volumes:
       - postgres-data:/var/lib/postgresql

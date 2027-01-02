@@ -11,6 +11,13 @@ RUN sudo apt-get update && export DEBIAN_FRONTEND=noninteractive \
         ffmpeg mupdf mupdf-tools libvips-dev poppler-utils \
         libxml2-dev sqlite3 imagemagick tzdata-legacy
 
+# Set by tools/devcontainer, which does not install the features in devcontainer.json.
+ARG POSTGRES_CLIENT_VERSION
+RUN if [ -n "$POSTGRES_CLIENT_VERSION" ]; then \
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+        && sudo apt-get -y install --no-install-recommends "postgresql-client-$POSTGRES_CLIENT_VERSION"; \
+    fi
+
 # Add the Rails main Gemfile and install the gems. This means the gem install can be done
 # during build instead of on start. When a fork or branch has different gems, we still have an
 # advantage due to caching of the other gems.

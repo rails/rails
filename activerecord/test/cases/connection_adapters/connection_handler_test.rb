@@ -187,7 +187,7 @@ module ActiveRecord
         @handler.establish_connection(:development)
 
         assert_not_nil pool = @handler.retrieve_connection_pool("development")
-        assert_not_predicate pool.lease_connection, :preventing_writes?
+        assert_false pool.lease_connection.preventing_writes?
         assert_equal "test/db/primary.sqlite3", pool.db_config.database
       ensure
         ActiveRecord::Base.configurations = @prev_configs
@@ -203,7 +203,7 @@ module ActiveRecord
         @handler.establish_connection(:development_readonly)
 
         assert_not_nil pool = @handler.retrieve_connection_pool("development_readonly")
-        assert_not_predicate pool.lease_connection, :preventing_writes?
+        assert_false pool.lease_connection.preventing_writes?
         assert_equal "test/db/readonly.sqlite3", pool.db_config.database
       ensure
         ActiveRecord::Base.configurations = @prev_configs
@@ -219,7 +219,7 @@ module ActiveRecord
         @handler.establish_connection(:development_readonly, owner_name: "custom_connection")
 
         assert_not_nil pool = @handler.retrieve_connection_pool("custom_connection")
-        assert_not_predicate pool.lease_connection, :preventing_writes?
+        assert_false pool.lease_connection.preventing_writes?
         assert_equal "test/db/readonly.sqlite3", pool.db_config.database
       ensure
         ActiveRecord::Base.configurations = @prev_configs
@@ -357,6 +357,22 @@ module ActiveRecord
             clean_up_connection_handler
           end
         end
+      end
+
+      def test_clean_up_connection_handler_removes_non_default_shards
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+        pool_manager = without_ractor_proxy do
+          ActiveRecord::Base.connection_handler.send(:connection_name_to_pool_manager)["ActiveRecord::Base"]
+        end
+        default_pool_config = pool_manager.get_pool_config(:writing, :default)
+
+        pool_config = ConnectionAdapters::PoolConfig.new(ActiveRecord::Base, db_config, :writing, :shard_one)
+        pool_manager.set_pool_config(:writing, :shard_one, pool_config)
+
+        clean_up_connection_handler
+
+        assert_equal [:default], pool_manager.shard_names
+        assert_same default_pool_config, pool_manager.get_pool_config(:writing, :default)
       end
 
       if Process.respond_to?(:fork)

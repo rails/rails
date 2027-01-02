@@ -50,6 +50,17 @@ module ActiveJob
     # that `deserialize` tells from a positional Hash, so that the job's
     # `perform` receives it as keywords.
     class KeywordArguments < Hash # :nodoc:
+      # While Ruby still flags a Hash as keywords (it stops in 4.4, see
+      # https://bugs.ruby-lang.org/issues/22205), the Hash is flagged too, so
+      # that code which splats a job's arguments into a method or a proc, as in
+      # `instance_exec(*job.arguments, &key)`, passes them as keywords as it did
+      # before Rails 8.2.
+      if Hash.respond_to?(:ruby2_keywords_hash) && Hash.ruby2_keywords_hash?(Hash.ruby2_keywords_hash({}))
+        def self.[](...)
+          Hash.ruby2_keywords_hash(super)
+        end
+      end
+
       # `Array#extract_options!` takes it from the end of the arguments, as it
       # does a plain Hash
       def extractable_options?

@@ -449,12 +449,15 @@ class ACLogSubscriberTest < ActionController::TestCase
       payload: { message: "Blocked javascript:" })
     subscriber.emit(name: "action_controller.csrf_token_fallback",
       payload: { controller: "PostsController", action: "create" })
+    subscriber.emit(name: "action_controller.csrf_token_fallback",
+      payload: { controller: "TokenVerifier", action: nil })
 
     warnings = @logger.logged(:warn)
-    assert_equal 3, warnings.size
+    assert_equal 4, warnings.size
     assert_match(/Can't verify CSRF token authenticity/, warnings[0])
     assert_match(/Blocked javascript:/, warnings[1])
     assert_match(/Falling back to CSRF token verification for PostsController#create/, warnings[2])
+    assert_match(/Falling back to CSRF token verification for TokenVerifier\z/, warnings[3])
   end
 
   def test_csrf_warnings_are_not_logged_when_log_warning_on_csrf_failure_is_false

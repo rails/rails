@@ -80,6 +80,8 @@ module ActiveRecord
           end
         end
 
+        wait_for_ractor_dispatchers(pool)
+
         # Avoid racing the pool reaper while it is performing maintenance.
         pool.reaper_lock do
           wait_for_pool_maintenance(pool)
@@ -106,6 +108,15 @@ module ActiveRecord
           puts
         end
         raise "Found #{leaked_conn.size} leaked connection after #{self.class.name}##{name}"
+      end
+    end
+
+    # The connections of a caller on another Ractor are returned in the
+    # background once the caller is gone.
+    def wait_for_ractor_dispatchers(pool)
+      pool.connections.each do |conn|
+        owner = conn.owner
+        owner.join(5) if owner.is_a?(Thread) && owner.name == "ActiveRecord Ractor dispatcher"
       end
     end
 
@@ -350,11 +361,16 @@ module ActiveRecord
 
       pool_managers.each do |owner, pool_manager|
         pool_manager.role_names.each do |role_name|
-          next if role_name == ActiveRecord::Base.default_role &&
-                  # TODO: Remove this helper when `remove_connection` for different shards is fixed.
-                  # See https://github.com/rails/rails/pull/49382.
-                  ["ActiveRecord::Base", "ARUnit2Model", "Contact", "ContactSti"].include?(owner)
-          removed_pool_configs.concat(pool_manager.remove_role(role_name)&.values || [])
+          if role_name == ActiveRecord::Base.default_role &&
+              # TODO: Remove this helper when `remove_connection` for different shards is fixed.
+              # See https://github.com/rails/rails/pull/49382.
+              ["ActiveRecord::Base", "ARUnit2Model", "Contact", "ContactSti"].include?(owner)
+            (pool_manager.shard_names - [ActiveRecord::Base.default_shard]).each do |shard_name|
+              removed_pool_configs << pool_manager.remove_pool_config(role_name, shard_name)
+            end
+          else
+            removed_pool_configs.concat(pool_manager.remove_role(role_name)&.values || [])
+          end
         end
       end
 

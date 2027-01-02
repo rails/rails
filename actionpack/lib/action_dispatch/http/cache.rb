@@ -118,13 +118,13 @@ module ActionDispatch
           # Returns the value of the max-age directive.
           # This directive indicates that the client is willing to accept a response
           # whose age is no greater than the specified number of seconds.
-          attr_reader :max_age
+          attr_reader :max_age #: Integer?
 
           # Returns the value of the max-stale directive.
           # When max-stale is present with a value, returns that integer value.
           # When max-stale is present without a value, returns true (unlimited staleness).
           # When max-stale is not present, returns nil.
-          attr_reader :max_stale
+          attr_reader :max_stale #: (Integer | true)?
 
           # Returns `true` if max-stale directive is present (with or without a value)
           #
@@ -143,12 +143,12 @@ module ActionDispatch
           # Returns the value of the min-fresh directive.
           # This directive indicates that the client is willing to accept a response
           # whose freshness lifetime is no less than its current age plus the specified time in seconds.
-          attr_reader :min_fresh
+          attr_reader :min_fresh #: Integer?
 
           # Returns the value of the stale-if-error directive.
           # This directive indicates that the client is willing to accept a stale response
           # if the check for a fresh one fails with an error for the specified number of seconds.
-          attr_reader :stale_if_error
+          attr_reader :stale_if_error #: Integer | false
 
           private
             def parse_directives(header_value)
@@ -231,6 +231,8 @@ module ActionDispatch
         #
         # Weak ETags are what we almost always need, so they're the default. Check out
         # #strong_etag= to provide a strong ETag validator.
+        #
+        #: (top) -> void
         def etag=(weak_validators)
           self.weak_etag = weak_validators
         end

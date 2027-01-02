@@ -25,6 +25,8 @@ module ActionController # :nodoc:
     # `false`. By default, it returns `false`, but someone may set it to
     # `request.local?` so local requests in production still show the detailed
     # exception pages.
+    #
+    #: () -> bool
     def show_detailed_exceptions?
       false
     end

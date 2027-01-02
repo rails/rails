@@ -26,6 +26,8 @@ module ActionView
     end
 
     # Build a TemplatePath form a virtual path
+    #
+    #: (String) -> instance
     def self.parse(virtual)
       if nameidx = virtual.rindex("/")
         prefix = virtual[0, nameidx]

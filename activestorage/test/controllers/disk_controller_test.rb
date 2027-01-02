@@ -119,7 +119,7 @@ class ActiveStorage::DiskControllerTest < ActionDispatch::IntegrationTest
 
     put blob.service_url_for_direct_upload, params: data
     assert_response ActionDispatch::Constants::UNPROCESSABLE_CONTENT
-    assert_not blob.service.exist?(blob.key)
+    assert_false blob.service.exist?(blob.key)
   end
 
   test "directly uploading blob with mismatched content type" do
@@ -128,7 +128,7 @@ class ActiveStorage::DiskControllerTest < ActionDispatch::IntegrationTest
 
     put blob.service_url_for_direct_upload, params: data, headers: { "Content-Type" => "application/octet-stream" }
     assert_response ActionDispatch::Constants::UNPROCESSABLE_CONTENT
-    assert_not blob.service.exist?(blob.key)
+    assert_false blob.service.exist?(blob.key)
   end
 
   test "directly uploading blob with different but equivalent content type" do
@@ -147,7 +147,7 @@ class ActiveStorage::DiskControllerTest < ActionDispatch::IntegrationTest
 
     put blob.service_url_for_direct_upload, params: data, headers: { "Content-Type" => "text/plain" }
     assert_response ActionDispatch::Constants::UNPROCESSABLE_CONTENT
-    assert_not blob.service.exist?(blob.key)
+    assert_false blob.service.exist?(blob.key)
   end
 
   test "directly uploading blob with invalid token" do

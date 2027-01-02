@@ -226,6 +226,8 @@ module ActionView
       #   <% raise StandardError, "Caching private data!" if caching? %>
       # <% end %>
       # ```
+      #
+      #: () -> bool
       def caching?
         CachingRegistry.caching?
       end
@@ -245,6 +247,8 @@ module ActionView
       #   <%= project_name_with_time(project) %>
       # <% end %>
       # ```
+      #
+      #: () -> void
       def uncacheable!
         raise UncacheableFragmentError, "can't be fragment cached" if caching?
       end

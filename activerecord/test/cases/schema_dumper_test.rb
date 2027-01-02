@@ -1066,7 +1066,10 @@ class SchemaDumperDefaultsTest < ActiveRecord::TestCase
       t.string   :string_with_default,   default: "Hello!"
       t.date     :date_with_default,     default: "2014-06-05"
       t.datetime :datetime_with_default, default: "2014-06-05 07:17:04"
+      t.datetime :datetime_with_fractional_default, default: "9999-12-31 23:59:59.999999"
+      t.datetime :datetime_with_precision_3_default, default: "2014-06-05 07:17:04.05", precision: 3
       t.time     :time_with_default,     default: "07:17:04"
+      t.time     :time_with_fractional_default, default: "07:17:04.000123", precision: 6
       t.decimal  :decimal_with_default,  default: "1234567890.0123456789", precision: 20, scale: 10
 
       if supports_text_column_with_default?
@@ -1108,6 +1111,14 @@ class SchemaDumperDefaultsTest < ActiveRecord::TestCase
       assert_match %r{t\.time\s+"time_with_default",\s+default: "2000-01-01 07:17:04"}, output
     end
     assert_match %r{t\.decimal\s+"decimal_with_default",\s+precision: 20,\s+scale: 10,\s+default: "1234567890.0123456789"}, output
+  end
+
+  def test_schema_dump_keeps_fractional_seconds_of_defaults
+    output = dump_table_schema("dump_defaults")
+
+    assert_match %r{t\.datetime\s+"datetime_with_fractional_default",\s+default: "9999-12-31 23:59:59\.999999"}, output
+    assert_match %r{t\.datetime\s+"datetime_with_precision_3_default",\s+precision: 3,\s+default: "2014-06-05 07:17:04\.050000"}, output
+    assert_match %r{t\.time\s+"time_with_fractional_default",\s+precision: 6,\s+default: "2000-01-01 07:17:04\.000123"}, output
   end
 
   def test_schema_dump_with_text_column

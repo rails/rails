@@ -26,6 +26,8 @@ module ActionText
       #     fragment = ActionText::Fragment.wrap(html)
       #     attachment_node = fragment.find_all(ActionText::Attachment.tag_name).first
       #     ActionText::Attachable.from_node(attachment_node) # => person
+      #
+      #: (Nokogiri::XML::Element) -> (ActionText::Attachable | GlobalID::Identification | ActionText::Attachables::ContentAttachment | ActionText::Attachables::RemoteImage | ActionText::Attachables::MissingAttachable)
       def from_node(node)
         if attachable = located_attachable(node) || attachable_from_sgid(node["sgid"])
           attachable
@@ -218,6 +220,8 @@ module ActionText
     end
 
     # See ActiveModel::Serialization#read_attribute_for_serialization.
+    #
+    #: (String | Symbol) -> top
     def read_attribute_for_serialization(key)
       if key == "attachable_sgid"
         persisted? ? super : nil

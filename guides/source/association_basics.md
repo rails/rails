@@ -2845,6 +2845,24 @@ Author.preload(:top_post_comments) # the comments of each author's three posts
 The option is read off the link, so the association reading through it says
 nothing about it, as `top_post_comments` does not here.
 
+The source association of a chain picks the records it reads for each record in
+between, where it takes the option, and the chain reads them of every one of
+them:
+
+```ruby
+class Post < ApplicationRecord
+  has_many :first_comments, -> { order(:id).limit(1) },
+    class_name: "Comment", limits_per_record: true
+end
+
+class Author < ApplicationRecord
+  has_many :posts
+  has_many :post_first_comments, through: :posts, source: :first_comments
+end
+
+Author.preload(:post_first_comments) # the first comment of each of their posts
+```
+
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, on a database that has
 one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and
@@ -2852,12 +2870,11 @@ MariaDB among them, they number each record's own associated records with a
 window function instead, and keep the ones the `limit` picks.
 
 The `limit` goes on covering the query as a whole, and the log says so once for
-each reason, where it belongs to the association read as the source of a
-`has_many :through` chain rather than to the association itself. A link's own
-goes on covering it too where the link leaves itself out of the option, or
-where the link is read through another link rather than by the owner. Without a
-`LATERAL` subquery the numbering takes its place, which a scope can put out of
-reach as well:
+each reason, where the link or the source it belongs to leaves itself out of
+the option. It covers it too where that association is further in than the
+records the chain reaches: a link read through another link rather than by the
+owner, or the source of a source. Without a `LATERAL` subquery the numbering
+takes its place, which a scope can put out of reach as well:
 
 * `preload` leaves the `limit` behind for a scope that calls `lock` or
   `distinct_on`.

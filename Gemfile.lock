@@ -1,3 +1,10 @@
+GIT
+  remote: https://github.com/bcrypt-ruby/bcrypt-ruby.git
+  revision: cf9e1d6af02245533bd67d6f19e36ae72e3f8d38
+  branch: master
+  specs:
+    bcrypt (3.1.22)
+
 PATH
   remote: .
   specs:
@@ -147,13 +154,12 @@ GEM
       dante (> 0.1.5)
       logger
     base64 (0.3.0)
-    bcrypt (3.1.20)
     bcrypt_pbkdf (1.1.1)
     beaneater (1.1.3)
     bigdecimal (4.1.2)
     bindex (0.8.1)
-    bootsnap (1.18.4)
-      msgpack (~> 1.2)
+    bootsnap (1.27.1)
+      msgpack (~> 1.5)
     brakeman (7.0.0)
       racc
     builder (3.3.0)
@@ -691,7 +697,7 @@ DEPENDENCIES
   aws-sdk-s3
   aws-sdk-sns
   backburner
-  bcrypt (~> 3.1.11)
+  bcrypt!
   bootsnap (>= 1.4.4)
   brakeman
   bundler-audit
@@ -795,12 +801,12 @@ CHECKSUMS
   aws-sigv4 (1.12.1) sha256=6973ff95cb0fd0dc58ba26e90e9510a2219525d07620c8babeb70ef831826c00
   backburner (1.9.2) sha256=4a5580d22284e723506419068a0141a02dba66960b358eb62ffcf9a1846dac73
   base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
-  bcrypt (3.1.20) sha256=8410f8c7b3ed54a3c00cd2456bf13917d695117f033218e2483b2e40b0784099
+  bcrypt (3.1.22)
   bcrypt_pbkdf (1.1.1) sha256=2f9077dde837d1f0dd2eb0f9e5327c6871c68ebc8eba88870fb6b7956e1e2b13
   beaneater (1.1.3) sha256=3dbe673d4df984d85a486bccdfa5d5ac61754b094e19bf0a8a30bb27ac2d8acb
   bigdecimal (4.1.2) sha256=53d217666027eab4280346fba98e7d5b66baaae1b9c3c1c0ffe89d48188a3fbd
   bindex (0.8.1) sha256=7b1ecc9dc539ed8bccfc8cb4d2732046227b09d6f37582ff12e50a5047ceb17e
-  bootsnap (1.18.4) sha256=ac4c42af397f7ee15521820198daeff545e4c360d2772c601fbdc2c07d92af55
+  bootsnap (1.27.1) sha256=edb8a9b07cec3f0ae9471035a2ec9309abddaa2cbe68d65bf6f2a9701bce4676
   brakeman (7.0.0) sha256=1a0122b0c70f17519a61548a53a332c0acc19e3aa10b445e15e025a4b13b8577
   builder (3.3.0) sha256=497918d2f9dca528fdca4b88d84e4ef4387256d984b8154e9d5d3fe5a9c8835f
   bundler (4.0.12) sha256=7f8b757d28dfb636e7b24fba2344ac6dd13b5b24f4b46d62573d483f211825ac

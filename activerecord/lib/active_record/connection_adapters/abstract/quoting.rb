@@ -101,6 +101,10 @@ module ActiveRecord
 
       # Quotes the column value to help prevent
       # [SQL injection attacks](https://en.wikipedia.org/wiki/SQL_injection).
+      #
+      # Raises `TypeError` if the adapter does not support the type of `value`.
+      #
+      #: (top) -> String
       def quote(value)
         case value
         when String, Symbol
@@ -123,6 +127,10 @@ module ActiveRecord
       # Cast a `value` to a type that the database understands. For example,
       # SQLite does not understand dates, so this method will convert a Date
       # to a String.
+      #
+      # Raises `TypeError` if the adapter does not support the type of `value`.
+      #
+      #: (top) -> top
       def type_cast(value)
         case value
         when Symbol, Type::Binary::Data
@@ -148,16 +156,22 @@ module ActiveRecord
 
       # Quotes a string, escaping any ' (single quote) and \ (backslash)
       # characters.
+      #
+      #: (String) -> String
       def quote_string(s)
         s.gsub("\\", '\&\&').gsub("'", "''") # ' (for ruby-mode)
       end
 
       # Quotes the column name.
+      #
+      #: (String | Symbol) -> String
       def quote_column_name(column_name)
         self.class.quote_column_name(column_name)
       end
 
       # Quotes the table name.
+      #
+      #: (String | Symbol) -> String
       def quote_table_name(table_name)
         self.class.quote_table_name(table_name)
       end

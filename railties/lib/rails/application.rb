@@ -560,7 +560,7 @@ module Rails
     #
     #   Rails.app.creds = ActiveSupport::CombinedConfiguration.new \
     #     Rails.app.envs, OnePasswordConfiguration.new, Rails.app.credentials
-    attr_writer :creds
+    attr_writer :creds #: ActiveSupport::CombinedConfiguration?
 
     # Returns an ActiveSupport::EnvConfiguration instance that provides
     # access to the ENV variables through symbol-based lookup with explicit methods

@@ -18,10 +18,10 @@ module ActiveJob
     # from where it left off.
     class Step
       # The name of the step.
-      attr_reader :name
+      attr_reader :name #: Symbol
 
       # The cursor for the step.
-      attr_reader :cursor
+      attr_reader :cursor #: top
 
       #: (Symbol | String, top, job: ActiveJob::Base, resumed: bool) -> void
       def initialize(name, cursor, job:, resumed:)

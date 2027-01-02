@@ -171,6 +171,21 @@ class TagHelperTest < ActionView::TestCase
     assert_dom_equal "<section></section>", tag.section(headingreset: false)
   end
 
+  def test_tag_builder_options_converts_customelementregistry_and_switch_boolean_options
+    assert_equal '<div customelementregistry="customelementregistry"></div>', tag.div(customelementregistry: true)
+    assert_equal "<div></div>", tag.div(customelementregistry: false)
+    assert_equal '<input type="checkbox" switch="switch">', tag.input(type: "checkbox", switch: true)
+    assert_equal '<input type="checkbox">', tag.input(type: "checkbox", switch: false)
+  end
+
+  def test_tag_builder_options_converts_boolean_options_from_html_extensions
+    assert_equal '<input type="file" webkitdirectory="webkitdirectory">', tag.input(type: "file", webkitdirectory: true)
+    assert_equal '<input type="file">', tag.input(type: "file", webkitdirectory: false)
+    assert_equal '<video disablepictureinpicture="disablepictureinpicture" disableremoteplayback="disableremoteplayback"></video>',
+      tag.video(disablepictureinpicture: true, disableremoteplayback: true)
+    assert_equal "<video></video>", tag.video(disablepictureinpicture: false, disableremoteplayback: false)
+  end
+
   def test_tag_builder_options_hidden_with_keyword_value
     assert_equal '<tr hidden="until-found"></tr>', tag.tr(hidden: "until-found")
     assert_equal '<tr hidden="until-found"></tr>', tag.tr(hidden: :"until-found")
@@ -218,7 +233,7 @@ class TagHelperTest < ActionView::TestCase
     html_safe_str = '"'.html_safe
     assert_equal "<p value=\"&quot;\" />", tag("p", value: html_safe_str)
     assert_equal '"', html_safe_str
-    assert_predicate html_safe_str, :html_safe?
+    assert_true html_safe_str.html_safe?
   end
 
   def test_tag_with_dangerous_name
@@ -333,7 +348,7 @@ class TagHelperTest < ActionView::TestCase
 
   def test_content_tag
     assert_equal "<a href=\"create\">Create</a>", content_tag("a", "Create", "href" => "create")
-    assert_predicate content_tag("a", "Create", "href" => "create"), :html_safe?
+    assert_true content_tag("a", "Create", "href" => "create").html_safe?
     assert_equal content_tag("a", "Create", "href" => "create"),
                  content_tag("a", "Create", href: "create")
     assert_equal "<p>&lt;script&gt;evil_js&lt;/script&gt;</p>",
@@ -346,7 +361,7 @@ class TagHelperTest < ActionView::TestCase
 
   def test_tag_builder_with_content
     assert_equal "<div id=\"post_1\">Content</div>", tag.div("Content", id: "post_1")
-    assert_predicate tag.div("Content", id: "post_1"), :html_safe?
+    assert_true tag.div("Content", id: "post_1").html_safe?
     assert_equal tag.div("Content", id: "post_1"),
                  tag.div("Content", "id": "post_1")
     assert_equal "<p>&lt;script&gt;evil_js&lt;/script&gt;</p>",
@@ -371,7 +386,7 @@ class TagHelperTest < ActionView::TestCase
       html.safe_concat("<i>")
 
       assert_equal original + "&lt;b&gt;<i>", html
-      assert_predicate html, :html_safe?
+      assert_true html.html_safe?
       assert_equal original, build.call
     end
   end
@@ -664,8 +679,8 @@ class TagHelperTest < ActionView::TestCase
   end
 
   def test_token_list_and_class_names_returns_an_html_safe_string
-    assert_predicate token_list("a value"), :html_safe?
-    assert_predicate class_names("a value"), :html_safe?
+    assert_true token_list("a value").html_safe?
+    assert_true class_names("a value").html_safe?
   end
 
   def test_token_list_and_class_names_only_html_escape_once
@@ -681,7 +696,7 @@ class TagHelperTest < ActionView::TestCase
 
       token_list = tokens.reduce(&helper)
 
-      assert_predicate token_list, :html_safe?
+      assert_true token_list.html_safe?
       assert_equal tokens, (CGI.unescape_html(token_list)).split
     end
   end

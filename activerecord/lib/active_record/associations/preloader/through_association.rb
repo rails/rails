@@ -34,7 +34,6 @@ module ActiveRecord
                 (source_records_by_owner[owner] || []).dup
               else
                 through_records = filter_by_source_type(through_records_by_owner[owner] || [])
-
                 through_records.flat_map { |record| source_records_by_owner[record] }
               end
 
@@ -87,13 +86,99 @@ module ActiveRecord
             end
           end
 
+          def picked_link_records
+            if through_reflection.through_reflection?
+              records = through_preloaders.map { |loader| loader.picked_link_records }
+              records.flatten.uniq(&:__id__) if records.all?
+            elsif limits_records_in_between?
+              middle_records
+            end
+          end
+
           def through_scope_filters_source?
             !reflection.options[:disable_joins] &&
               through_reflection.klass.table_name != klass.table_name &&
-              !reflection_scope.where_clause.empty?
+              !reflection_scope.where_clause.empty? && !source_query_filters?
           end
 
         private
+          # Only the query that loads the source can apply a limit to the records that
+          # meet the conditions, and it doesn't always join the tables in between.
+          def source_query_filters?
+            return @source_query_filters if defined?(@source_query_filters)
+
+            @source_query_filters =
+              if reflection.limits_own_records?(klass)
+                source_query_limits_owners? &&
+                  (limits_by_middle_records? ? own_scope_reads_only_source? : source_query_joins_chain?)
+              else
+                own_scope_reads_only_source? &&
+                  (reflection.source_limits_own_records? || !reflection_scope.has_limit_or_offset? && source_aliased?)
+              end
+          end
+
+          # Whether the query of the records in between would join the source under
+          # an alias, as their own scope joins its table too. The conditions can't
+          # always be read from there, as an SQL string can use the table name.
+          def source_aliased?
+            query = through_query
+            return false unless query.joins_tables?
+
+            query.eager_load!(joinable_source).eager_loaded_table(joinable_source.name).name != klass.table_name
+          end
+
+          # A polymorphic source can't be joined, but the one that `source_type` fixes
+          # to a class can.
+          def joinable_source
+            reflection.source_type_reflection || source_reflection
+          end
+
+          # Whether our own conditions are on the records in between, and the source
+          # has a scope of its own, which its own query applies.
+          def source_scope_applies_separately?
+            return false unless source_reflection.scope && reflection.scope
+
+            !own_scope.joins_tables? && own_scope.effective_order_values.empty? &&
+              !own_scope.where_clause.may_reference_tables?([klass.table_name]) && source_aliased?
+          end
+
+          def own_scope
+            reflection.scope_for(klass.unscoped, owners.first)
+          end
+
+          def through_query
+            through_klass = through_reflection.klass
+            through_klass.scope_for_association
+              .merge!(self.class.reflection_scope_for(through_reflection, through_klass, owners.first))
+          end
+
+          def source_query_limits_owners?
+            # The subquery that applies the limit doesn't join what the scope eager loads.
+            !scope.eager_loading? && LoaderQuery.new(scope, nil, true).partitions_by_owner?
+          end
+
+          # One query for all the owners has no single owner to give a link's scope.
+          def source_query_joins_chain?
+            reflection.chain.drop(1).all? { |link| link.scope.nil? || link.scope.arity == 0 }
+          end
+
+          # A `has_one` link leaves one record in between for each owner, so its key
+          # applies the limit per owner as it is.
+          def limits_by_middle_records?
+            through_reflection.limits_per_record? && through_reflection.reads_one_record?
+          end
+
+          def own_scope_reads_only_source?
+            !reflection.scope || reads_only_source?(own_scope)
+          end
+
+          def reads_only_source?(scope)
+            table = scope.table
+            scope.where_clause.references_only?(table) && scope.effective_order_values.all? do |order|
+              order.is_a?(Arel::Nodes::Ordering) && order.expr.is_a?(Arel::Attribute) && order.expr.relation == table
+            end
+          end
+
           def destination_fixed_values
             EMPTY_FIXED_VALUES
           end
@@ -108,17 +193,15 @@ module ActiveRecord
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
 
               if limits_per_owner?
-                # A `has_one` link leaves one record in between for each owner,
-                # so the keys of those records apply the limit per owner as they
-                # are, and the chain reaches no further than them to correlate.
-                if through_reflection.limits_per_record? && through_reflection.reads_one_record?
+                if limits_by_middle_records?
                   loaders.each(&:limits_per_record!)
                 else
-                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
+                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners, picked_link_records) }
                 end
-              else
+              elsif !reflection.source_limits_own_records?
                 # These keys are the records in between, not the owners here, so
-                # a limit applied per key there is not applied per owner.
+                # a limit applied per key there is not applied per owner. One of
+                # the source's own picks for them, which is what this query loads.
                 loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
               end
             end
@@ -171,12 +254,36 @@ module ActiveRecord
             end
           end
 
-          # Whether a limit of the records in between picks them for each of
-          # these owners, which the chain then reaches no further than. One
-          # that reads them through links of its own picks them for the owners
-          # of those, which this chain cannot reach back to.
+          # Whether the records in between are picked for each of these owners,
+          # which the chain then reaches no further than: a limit picks them,
+          # and a `has_one` reads one of them.
           def limits_records_in_between?
-            !through_reflection.through_reflection? && through_reflection.limits_own_records?
+            # One that reads them through links of its own picks them for the
+            # owners of those, which this chain cannot reach back to.
+            return false if through_reflection.through_reflection?
+
+            return false unless through_reflection.limits_per_record?
+
+            # A scope that takes the owner is loaded for each of them.
+            through_reflection.reads_one_record? || through_reflection.scope&.arity&.nonzero? ||
+              through_reflection.limits_own_records?
+          end
+
+          # Whether the query that loads the records in between picks them: a
+          # limit does, and so does the order of a `has_one`, which a scope that
+          # takes an argument is assumed to have.
+          def picks_records_in_between?
+            return false if through_scope_filters_source?
+            return true if through_reflection.source_limits_own_records?
+            return false unless limits_records_in_between?
+            return true if through_reflection.limits_own_records?
+
+            link_scope = through_reflection.klass_join_scope(through_reflection.klass.arel_table)
+            if link = through_reflection.scope
+              return true unless link.arity == 0
+              link_scope = through_reflection.scope_for(link_scope)
+            end
+            !link_scope.effective_order_values.empty?
           end
 
           def through_reflection
@@ -240,19 +347,27 @@ module ActiveRecord
               scope.annotate!(*annotations)
             end
 
-            if options[:source_type]
+            # A link that picks its records picks them among all of them, and
+            # the ones of the `source_type` are kept once they are loaded.
+            if options[:source_type] && !picks_records_in_between?
               scope.where! reflection.foreign_type => options[:source_type]
             end
 
             if through_scope_filters_source?
+              includes = [*values[:includes], *values[:eager_load]].presence
+
+              if source_scope_applies_separately?
+                scope.where_clause += own_scope.where_clause
+                scope.skip_limits_per_record!
+                scope.preload!(source_reflection.name => [*includes, *values[:preload]])
+                return cascade_strict_loading(scope)
+              end
+
               scope.where_clause += reflection_scope.where_clause
               scope.skip_limits_per_record!
 
-              includes = [*values[:includes], *values[:eager_load]].presence
-
               # The class fixed by `source_type` can't be preloaded, only eager loaded.
-              if source_type_reflection = reflection.source_type_reflection
-                source = source_type_reflection
+              if source = reflection.source_type_reflection
                 scope.eager_load!(includes ? { source => includes } : source)
               else
                 source = source_reflection.name
@@ -261,7 +376,7 @@ module ActiveRecord
 
               # The scope's conditions and order can be on the source table
               # without referencing it, so the source table is always joined.
-              scope.references!(*values[:references], (source_type_reflection || source_reflection).table_name)
+              scope.references!(*values[:references], joinable_source.table_name)
 
               if preload = values[:preload]
                 scope.preload!(source_reflection.name => preload)
@@ -272,17 +387,45 @@ module ActiveRecord
               end
 
               if left_outer_joins = values[:left_outer_joins]
+                # Eager loading only shares the join of the source with inner joins,
+                # and a record in between without a source has none to load.
+                scope.joins!(source => {})
                 scope.left_outer_joins!(source => left_outer_joins)
               end
+
+              # A reference to a table that is joined already doesn't eager load it.
+              scope.eager_load!(source) if joins || left_outer_joins
 
               # Both are kept so that `effective_order_values` picks one as for the source.
               if scope.eager_loading?
                 scope.order_values = reflection_scope.order_values
                 scope.fallback_order_values = reflection_scope.fallback_order_values
               end
+
+              read_aliased_source(scope)
             end
 
             cascade_strict_loading(scope)
+          end
+
+          # The query of the records in between has the joins of their own scope
+          # too. If one of those takes the name of the source table, the source is
+          # joined under an alias, so read our conditions and order from there.
+          def read_aliased_source(scope)
+            query = through_query
+            return unless query.joins_tables?
+
+            table = query.merge!(scope).eager_loaded_table(joinable_source.name)
+            return if table.name == klass.table_name
+
+            # The name of the source table is that of the other join, which alone
+            # doesn't make the query eager load the source.
+            scope.references!(table.name)
+
+            tables = { klass.table_name => table }
+            scope.where_clause = scope.where_clause.replace_tables(tables)
+            scope.order_values = Relation::WhereClause.replace_tables(reflection_scope.order_values, tables)
+            scope.fallback_order_values = Relation::WhereClause.replace_tables(reflection_scope.fallback_order_values, tables)
           end
       end
     end

@@ -353,7 +353,7 @@ class ActiveStorage::VariantWithRecordTest < ActiveSupport::TestCase
     variant = blob.variant(resize_to_limit: [100, 100]).processed
 
     assert_equal 1, ActiveStorage::VariantRecord.count
-    assert blob.service.exist?(variant.key)
+    assert_true blob.service.exist?(variant.key)
 
     variant.destroy
 

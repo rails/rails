@@ -144,6 +144,8 @@ module ActiveModel
 
     # Override this method in subclasses with validation logic, adding errors
     # to the records `errors` array where necessary.
+    #
+    #: (ActiveModel::Validations) -> void
     def validate(record)
       raise NotImplementedError, "Subclasses must implement a validate(record) method."
     end
@@ -175,6 +177,8 @@ module ActiveModel
     # Performs validation on the supplied record. By default this will call
     # `validate_each` to determine validity therefore subclasses should
     # override `validate_each` with validation logic.
+    #
+    #: (ActiveModel::Validations) -> void
     def validate(record)
       attributes.each do |attribute|
         value = record.read_attribute_for_validation(attribute)

@@ -155,7 +155,7 @@ class FragmentCachingTest < ActionController::TestCase
 
     html_safe = @controller.read_fragment("name")
     assert_equal content, html_safe
-    assert_predicate html_safe, :html_safe?
+    assert_true html_safe.html_safe?
   end
 end
 

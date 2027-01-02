@@ -12,7 +12,7 @@ if RUBY_VERSION >= "4.0"
 
     setup do
       ActiveSupport::Ractors.unshareable_proc_action = :raise
-      # mysql2 can lose a new connection when one inherited from the parent process is garbage collected later.
+      # Since Ruby 4.1, a GC in a forked process copies most of the heap shared with the parent.
       GC.disable
 
       # Copies drop the callbacks that were already compiled, which can't be shared.
@@ -114,6 +114,17 @@ if RUBY_VERSION >= "4.0"
 
       result = on_shareable(model) { |m| book = m.find(m.create!(logo: { "a" => 1 }).id); [book.format, book.name, book.logo] }
       assert_equal ["dynamic", "<untitled>", { "a" => 1 }], result
+    end
+
+    test "queries by an attribute serialized before and after encrypts" do
+      model = book_class do
+        serialize :format, coder: JSON
+        encrypts :format, deterministic: true
+        serialize :format, coder: JSON
+      end
+      model.create!(format: { "a" => 1 })
+
+      assert_equal 1, on_shareable(model) { |m| m.where(format: { "a" => 1 }).count }
     end
 
     test "encrypt and decrypt" do

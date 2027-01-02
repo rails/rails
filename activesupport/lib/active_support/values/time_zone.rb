@@ -649,7 +649,7 @@ module ActiveSupport
       tzinfo.periods_for_local(time)
     end
 
-    # Returns the length in seconds of the "spring forward" gap that the local
+    # Returns the length of the "spring forward" gap that the local
     # time falls in, or +nil+ if it isn't in one. Not every gap is one hour
     # long, e.g. Australia/Lord_Howe's DST transition is 30 minutes.
     def spring_forward_gap_for_local(time) # :nodoc:
@@ -662,7 +662,7 @@ module ActiveSupport
           local < t.at.to_i + t.offset.observed_utc_offset
       end
 
-      transition.offset.observed_utc_offset - transition.previous_offset.observed_utc_offset if transition
+      (transition.offset.observed_utc_offset - transition.previous_offset.observed_utc_offset).seconds if transition
     end
 
     def abbr(time) # :nodoc:

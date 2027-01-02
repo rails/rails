@@ -319,7 +319,7 @@ module ActiveSupport
 
     # Sets whether to raise an error if a subscriber raises an error during
     # event emission, or when unexpected arguments are passed to `notify`.
-    attr_writer :raise_on_error
+    attr_writer :raise_on_error #: boolish
 
     attr_writer :debug_mode # :nodoc:
 
@@ -328,7 +328,7 @@ module ActiveSupport
     class << self
       # Filter parameters used to filter event payloads. If nil,
       # Active Support's filter parameters will be used instead.
-      attr_accessor :filter_parameters
+      attr_accessor :filter_parameters #: Array[Symbol | String | Regexp | Proc]?
       attr_accessor :context_store # :nodoc:
     end
 

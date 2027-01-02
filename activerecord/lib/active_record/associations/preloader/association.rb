@@ -60,6 +60,12 @@ module ActiveRecord
             end
           end
 
+          def partitions_by_owner?
+            scope.model.with_connection do |connection|
+              !no_lateral_join_reason(connection, scope) || row_number_partition?(connection, scope)
+            end
+          end
+
           def load_records_for_keys(keys, &block)
             return [] if keys.empty?
 
@@ -256,11 +262,12 @@ module ActiveRecord
               # subquery picks with a `LIMIT` of its own.
               inner.limit!(1) if picks_one_record
 
+              picked = derived_table(table)
               join = Arel::Nodes::CrossJoin.new(
-                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
+                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), picked.name)
               )
 
-              selects = [table[Arel.star]]
+              selects = [picked[Arel.star]]
               extracted = @key_columns.dup
 
               # No column of a record says which owner it came back for, so read
@@ -277,7 +284,7 @@ module ActiveRecord
                                 .joins(join)
                                 .select(*selects)
 
-              lateral = carry_over(lateral, relation)
+              lateral = carry_over(lateral, relation, picked)
               lateral.extract_columns!(extracted) unless extracted.empty?
               lateral
             end
@@ -287,7 +294,8 @@ module ActiveRecord
             def partition_by_row_number(relation)
               model = relation.model
               table = model.arel_table
-              number = table["__row_number"]
+              picked = derived_table(table)
+              number = picked["__row_number"]
               chain = owner_chain
               extracted = @key_columns.dup
 
@@ -321,8 +329,8 @@ module ActiveRecord
                 extracted.concat(names)
               end
 
-              from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
-              outer = Relation.create(model).from(from).select(table[Arel.star])
+              from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), picked.name)
+              outer = Relation.create(model).from(from).select(picked[Arel.star])
               offset = relation.offset_value
               # A `has_one` reads one of the records its scope orders, which the
               # numbered rows are picked by, as a `LIMIT` of one would be.
@@ -331,7 +339,7 @@ module ActiveRecord
               outer = outer.where(number.lteq(offset.to_i + limit)) if limit
 
               # The number says which rows to keep, not what the records are.
-              carry_over(outer, relation).extract_columns!(extracted << number.name)
+              carry_over(outer, relation, picked).extract_columns!(extracted << number.name)
             end
 
             def owner_keys_filter(chain, partitions)
@@ -366,9 +374,15 @@ module ActiveRecord
               end
             end
 
+            # A derived table takes an alias of its own, which carries no schema:
+            # one read under a schema is named without it in the query around.
+            def derived_table(table)
+              table.name.include?(".") ? table.alias(table.name.tr(".", "_")) : table
+            end
+
             # Settings the records are built with, rather than queried by, are
             # applied outside the SQL. `strict_loading` has three states.
-            def carry_over(outer, relation)
+            def carry_over(outer, relation, picked)
               outer.readonly! if relation.readonly_value
               outer.skip_query_cache! if relation.skip_query_cache_value
               outer.skip_preloading! if relation.skip_preloading_value
@@ -387,6 +401,7 @@ module ActiveRecord
               end
 
               orders = outer_orders(relation)
+              orders = orders.map { |order| order_on(order, picked) } unless picked.equal?(relation.model.arel_table)
               outer.order!(*orders) unless orders.empty?
               outer
             end
@@ -398,6 +413,14 @@ module ActiveRecord
               return [] unless orders.all? { |order| projected?(order, relation) }
 
               orders
+            end
+
+            # Each one names a column of the table, which the query around the
+            # subquery reads under the name the subquery goes by.
+            def order_on(order, picked)
+              return picked[order.name] unless order.is_a?(Arel::Nodes::Ordering)
+
+              order.class.new(picked[order.expr.name])
             end
 
             def projected?(order, relation)
@@ -467,15 +490,18 @@ module ActiveRecord
         # The keys of a through association's query are the records in between,
         # so its subquery is correlated to the owners at the end of the chain.
         class OwnerChain # :nodoc:
+          include SourceLimit
+
           attr_reader :model
 
           # The owner each row came back for, where the keys of the records in
           # between cannot be read back as the owners' own.
           attr_accessor :pairs
 
-          def initialize(reflection, owners)
+          def initialize(reflection, owners, picked_link_records = nil)
             @reflection = reflection
             @owners = owners
+            @picked_link_records = picked_link_records
             @model = owners.first.class
             @pairs = nil
           end
@@ -524,9 +550,9 @@ module ActiveRecord
           # Join the links the chain reads through, the last of them tied to the
           # table of keys, or, with none, given back to read the owners off.
           def correlate(relation, owners_table = nil)
-            # A table a chain reads through twice takes an alias, as it does
-            # for loading the association.
-            tracker = relation.alias_tracker
+            # The chain takes an alias for a table that it reads twice, as it does for
+            # loading the association, or that the scope joins in its own SQL.
+            tracker = relation.alias_tracker(relation.written_joins)
             tables = chain.each_with_index.map do |link, index|
               next link.klass.arel_table if index.zero?
 
@@ -540,37 +566,73 @@ module ActiveRecord
               matches << tables.first[destination].eq(tables[1][origin])
             end
 
-            ties = [matches.inject(:and)]
+            ties = [matches]
+            scopes = [nil]
             chain.each_with_index.drop(1).each do |link, index|
-              foreign_table = tables[index + 1] || owners_table
-              break unless foreign_table
-
+              foreign_table = tables[index + 1] || owners_table || model.arel_table
               foreign_klass = chain[index + 1]&.klass || model
-              ties << link.join_scope(tables[index], foreign_table, foreign_klass).arel.constraints.first
+
+              tie = link.join_correlation(tables[index], foreign_table, foreign_klass)
+              scope = picked_link_scope(tables[index]) if index == chain.length - 1
+              unless scope
+                scope = link.join_scope(tables[index], foreign_table, foreign_klass)
+                scope.where_clause -= Relation::WhereClause.new(tie)
+                if next_link = chain[index + 1]
+                  match_source_records(scope, link, tables[index], next_link, foreign_table)
+                end
+              end
+              ties << tie
+              scopes << scope
             end
 
             if owners_table
               # From the owners inwards: a link names the one before it, which
               # its own join has to come after.
-              relation = relation.where(ties.first)
+              relation = relation.where(ties.first.inject(:and))
               indexes = chain.each_index.drop(1).reverse_each
             else
               # From the scope's table outwards, the last link naming no owners:
               # a link is joined by what ties it to the one it is read through.
-              indexes = ties.each_index
+              indexes = chain.each_index.drop(1)
             end
 
             indexes.each do |index|
-              table = owners_table ? tables[index] : tables[index + 1]
+              tie = owners_table ? ties[index] : ties[index - 1]
               relation = relation.joins(
-                Arel::Nodes::InnerJoin.new(table, Arel::Nodes::On.new(ties[index]))
+                Arel::Nodes::InnerJoin.new(tables[index], Arel::Nodes::On.new(tie.inject(:and))),
+                *scope_joins(scopes[index], tables[index], tracker.aliases)
               )
+              relation.where_clause += scopes[index].where_clause
             end
 
             [relation, tables.last]
           end
 
           private
+            # The records were loaded with the scope of the last link already.
+            def picked_link_scope(table)
+              link = chain.last
+              keys = link.key_columns
+              return if @picked_link_records.nil? || keys.empty?
+
+              ids = @picked_link_records.map { |record| keys.map { |key| record.read_attr(key) } }.uniq
+              keys, ids = keys.first, ids.flatten(1) if keys.one?
+              link.build_scope(table).where(keys => ids)
+            end
+
+            # Only conditions on other tables need the joins. They are left out
+            # otherwise, as a join of a collection would repeat the rows.
+            def scope_joins(scope, table, aliases)
+              return [] unless scope.where_clause.references_other_tables?(table)
+
+              associations = scope.eager_load_values | scope.includes_values
+              unless scope.references_values.empty? || associations.empty?
+                scope.joins!(scope.construct_join_dependency(associations, Arel::Nodes::OuterJoin))
+              end
+
+              scope.arel(aliases).join_sources
+            end
+
             # A singular link loads one record in between for each owner, where
             # the chain reads every one of them, so a record read back for an
             # owner need not be under a key those records have.
@@ -604,7 +666,7 @@ module ActiveRecord
         def self.reflection_scope_for(reflection, klass, record = nil)
           scope = reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass, record)
             .inject(Relation.create(klass), &:merge!)
-          reflection.add_sti_type_condition(scope, klass, klass.arel_table) if klass.finder_needs_type_condition?
+          reflection.add_sti_type_condition(scope, klass, klass.arel_table)
           scope
         end
 
@@ -737,8 +799,8 @@ module ActiveRecord
 
         # A through association's limit picks its owners' records, not the keys
         # of this query: correlate it to those owners, through the chain's links.
-        def correlate_to_owners!(reflection, owners)
-          @owner_chain = OwnerChain.new(reflection, owners)
+        def correlate_to_owners!(reflection, owners, picked_link_records = nil)
+          @owner_chain = OwnerChain.new(reflection, owners, picked_link_records)
           @limits_per_record = true
 
           # They came back under the owners' limit, which is not what this

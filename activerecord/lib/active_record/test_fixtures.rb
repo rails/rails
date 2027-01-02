@@ -45,6 +45,8 @@ module ActiveRecord
       # Do not use transactional tests for the given database. This overrides
       # the default setting as defined by `use_transactional_tests`, which
       # applies to all database connection pools not explicitly configured here.
+      #
+      #: (Symbol) -> void
       def skip_transactional_tests_for_database(database_name)
         use_transactional_tests_for_database(database_name, false)
       end

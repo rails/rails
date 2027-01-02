@@ -26,8 +26,6 @@ module ActiveRecord::Associations::Builder # :nodoc:
     end
 
     def self.add_counter_cache_callbacks(model, reflection)
-      cache_column = reflection.counter_cache_column
-
       name = reflection.name
       model.after_update lambda { |record|
         association = association(name)
@@ -38,8 +36,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
         end
       }
 
-      klass = reflection.class_name.safe_constantize
-      klass._counter_cache_columns = (klass._counter_cache_columns | [cache_column]).freeze if klass && klass.respond_to?(:_counter_cache_columns)
+      ActiveRecord::CounterCache.register_column(reflection)
       model.counter_cached_association_names = (model.counter_cached_association_names | [reflection.name]).freeze
     end
 
@@ -110,7 +107,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
         model.after_destroy callback.(:attribute_change_to_be_saved)
       end
 
-      model.after_touch callback.(:attribute_change_to_be_saved)
+      model.after_touch callback.(:attribute_change_to_be_saved), unless: :applying_deferred_touch?
     end
 
     def self.add_default_callbacks(model, reflection)

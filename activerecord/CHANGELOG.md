@@ -1,3 +1,1011 @@
+*   Fix `joins`, `left_joins` and `eager_load` leaving out the joins of an
+    association scope that compares its own column with one of a joined table,
+    in that order.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :comments
+      has_many :self_commented_posts, -> {
+        joins(:comments).where(Post.arel_table[:author_id].eq(Comment.arel_table[:author_id]))
+      }, class_name: "Post"
+    end
+
+    Author.joins(:self_commented_posts)
+    # Before: no such column: comments.author_id
+    # After:  the authors who commented on their own posts
+    ```
+
+    If the query joined `comments` itself, the scope was compared with that join
+    instead, so `Author.joins(:comments).joins(:self_commented_posts)` also
+    joined posts without a comment by their author. It no longer does. To compare
+    with a table that the query joins, leave `joins` out of the scope.
+
+    *Ryuta Kamizono*
+
+*   Fix using a relation loaded with `load_async` in another query canceling its
+    own query.
+
+    If the query hadn't started yet, reading the relation afterwards raised:
+
+    ```ruby
+    posts = Post.order(:title).load_async
+    first_posts = posts.limit(3).to_a
+
+    posts.to_a
+    # Before: raises ActiveRecord::FutureResult::Canceled
+    # After:  the posts
+    ```
+
+    *Rafael Mendonça França*
+
+*   Don't mark a serialized attribute as changed when its stored value is only
+    encoded differently from what the coder writes.
+
+    Reading a serialized or `store` attribute compared the stored bytes with a
+    fresh encoding of the value, so a value encoded any other way made the record
+    dirty as soon as it was read: JSON written with the HTML escaping
+    `ActiveRecord::Coders::JSON` used before 8.1.4 or by a database's own JSON
+    functions (`{"identified": true}`), and an empty value stored as `{}` instead
+    of `NULL`. Every such record issued a needless UPDATE when saved, and Active
+    Storage didn't save a preview image attached to such a blob, because `attach`
+    defers saving a record that already has changes. When the bytes differ, the
+    loaded values are now compared, and equal ones by what the coder writes.
+
+    *Andrew K. Fader*
+
+*   Fix loading a `has_many` with `autosave: true` losing unsaved changes.
+
+    Loading the association leaves out the saved records it held in memory that
+    the database didn't return, so saving the owner didn't save their changes.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :favorites, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    membership = member.favorites.create!(favorite: false)
+    membership.favorite = true
+    member.favorites.to_a # => []
+    member.save!
+
+    # Before
+    membership.reload.favorite # => false
+
+    # After
+    membership.reload.favorite # => true
+    ```
+
+    *Rafael Mendonça França*
+
+*   Bump the minimum version of the `pg` gem to 1.3.
+
+    Earlier versions cannot be used with Ruby 3.3, the oldest Ruby version
+    that Rails supports.
+
+    *Yasuo Honda*
+
+*   Fix `eager_load` and `joins` of a nested `has_many :through` with a
+    `source_type:` ignoring the scope of the source association.
+
+    ```ruby
+    class Tag < ActiveRecord::Base
+      has_many :featured_taggings, -> { where(featured: true) }, class_name: "Tagging"
+    end
+
+    class Shop < ActiveRecord::Base
+      has_many :tags
+      has_many :featured_taggings, through: :tags
+      has_many :posts, through: :featured_taggings, source: :taggable, source_type: "Post"
+    end
+    ```
+
+    `Shop.eager_load(:posts)` and `Shop.joins(:posts)` also returned the posts
+    of taggings that are not featured. They now return the same posts as
+    `shop.posts` and `Shop.preload(:posts)`.
+
+    *Ryuta Kamizono*
+
+*   Keep an assigned `id` when creating a record fails.
+
+    The `id` was reset with the rest of the record state, even if the record was
+    never inserted, while the other assigned attributes were kept.
+
+    ```ruby
+    post = Post.new
+    post.update(id: 1000, title: nil) # => false
+
+    # Before
+    post.id # => nil
+
+    # After
+    post.id # => 1000
+    ```
+
+    If creating the record failed because the `id` is already taken, saving it
+    again raises `ActiveRecord::RecordNotUnique` again, instead of inserting it
+    with a generated `id`.
+
+    *Ryuta Kamizono*
+
+*   Fix counter caches of namespaced models, and of models defined after the
+    `belongs_to`, being written like other attributes.
+
+    ```ruby
+    module Shop
+      class Category < ActiveRecord::Base
+        has_many :links
+      end
+
+      class Link < ActiveRecord::Base
+        belongs_to :category, counter_cache: true
+      end
+    end
+
+    category.links_count # => 1
+    category.update!(links_count: 7)
+    category.reload.links_count
+    # Before: 7
+    # After:  1
+    ```
+
+    `belongs_to` looked for a top-level `Category`, and only when it was
+    defined, so `Shop::Category` didn't know that `links_count` is a counter
+    cache.
+
+    Fixes #55133.
+
+    *Rafael Mendonça França*
+
+*   Match `NULL` rows when a query value normalizes to `nil` and the attribute
+    is encrypted more than once.
+
+    With `normalizes :name, with: ->(name) { name.presence }` and two
+    deterministic `encrypts :name`, `where(name: "")` found nothing. It now
+    finds records whose name is `NULL`, as it does with one `encrypts`.
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` with `autosave: true` losing unsaved changes.
+
+    When no record in the database matched the association, `size` dropped the
+    saved records it held in memory, so saving the owner didn't save their changes.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :favorites, -> { where(favorite: true) }, class_name: "Membership", autosave: true
+    end
+
+    membership = member.favorites.create!(favorite: false)
+    membership.favorite = true
+    member.favorites.size # => 0
+    member.save!
+
+    # Before
+    membership.reload.favorite # => false
+
+    # After
+    membership.reload.favorite # => true
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix merging a `disable_joins` association with an `offset` into another
+    relation.
+
+    The records are sorted in Ruby if the association goes through an ordered
+    one, but the merged query applied the `offset` without that order:
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    Comment.merge(author.comments.offset(1))
+    # Before: skips whichever comment the database returns first
+    # After:  skips the comment of the first post
+    ```
+
+    *Ryuta Kamizono*
+
+*   Return a relation from `limit` on a `disable_joins` association that goes
+    through an ordered one.
+
+    It returned an array, so chaining on it raised, and so did `find`,
+    `find_by`, `take`, and `last`, which use it.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    author.comments.limit(2).where(spam: false)
+    # Before: raises NoMethodError
+    # After:  the first two that aren't spam, in the order of the posts
+    ```
+
+    *Thomas Klemm*
+
+*   Fix `FrozenError` when replacing a `has_one` with a record that can't be saved.
+
+    It was raised if the previous record was destroyed, by `dependent: :destroy`
+    or `dependent: :delete`, or already before the assignment:
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :destroy
+    end
+
+    user.profile = Profile.new(name: nil) # invalid
+    # Before: FrozenError: can't modify frozen attributes
+    # After:  ActiveRecord::RecordNotSaved: Failed to save the new associated profile.
+    ```
+
+    *Andrei Fedoseev*
+
+*   Fix `distinct` subqueries ordered by a column they do not select on
+    PostgreSQL.
+
+    The order is left out without a limit, as it doesn't change which values of a
+    column the subquery returns. It is kept if the `select` has anything but
+    columns, such as SQL.
+
+    ```ruby
+    Author.where(id: Post.distinct.select(:author_id).order(:created_at))
+    # Before: raises ActiveRecord::StatementInvalid
+    # After:  the authors of the posts
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix a `has_one :through` of a new record staying `nil` once it was read.
+
+    Records it goes through that were added after the read were missed until a
+    reload, even after the save:
+
+    ```ruby
+    member = Member.new
+    member.club # => nil
+    member.build_membership(club: club)
+    member.save!
+
+    # Before
+    member.club # => nil
+
+    # After
+    member.club # => club
+    ```
+
+    *Ryuta Kamizono*
+
+*   Return a record from a `disable_joins` association as often as a join does.
+
+    A record that more than one record in between points to was returned once,
+    while the same association with joins, or preloaded, returns it each time.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :memberships
+      has_many :clubs, through: :memberships, disable_joins: true
+    end
+
+    # The user has two memberships of club "a", and one of club "b".
+    user.clubs.count
+    # Before: 2
+    # After:  3
+    ```
+
+    Use `distinct` to return each record once.
+
+    *Ryuta Kamizono*
+
+*   Fix `offset`, `select`, `pluck`, and `ids` on a `disable_joins` association
+    that goes through an ordered one.
+
+    The records are sorted in Ruby by the order of the earlier association,
+    which these ignored, or failed without the column to sort by.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :comments, through: :posts, disable_joins: true
+    end
+
+    # In the order of the posts, the comments are 2, 3, 1.
+    author.comments.ids
+    # Before: [1, 2, 3]
+    # After:  [2, 3, 1]
+    ```
+
+    *Ryuta Kamizono*
+
+*   Apply the `limit` and `offset` of a `disable_joins` association's scope when
+    it goes through an ordered association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts, -> { order(:position) }
+      has_many :latest_comments, -> { limit(2) }, through: :posts, source: :comments, disable_joins: true
+    end
+
+    author.latest_comments.to_a
+    # Before: all the comments of the author's posts
+    # After:  the first two, in the order of the posts
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `collection_ids` of a new record staying empty after it is saved.
+
+    An empty list read before the save was remembered, so records inserted
+    afterwards were missed until a reload, by `size` and `empty?` too:
+
+    ```ruby
+    post = Post.new(title: "t", body: "b")
+    post.comment_ids # => []
+    post.save!
+    Comment.insert!({ post_id: post.id, body: "inserted" })
+
+    # Before
+    post.comment_ids   # => []
+    post.comments.size # => 0
+
+    # After
+    post.comment_ids   # => [1]
+    post.comments.size # => 1
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `count` with `group` and `having` on relations with `eager_load` or
+    `includes` on PostgreSQL and MySQL.
+
+    The primary key was selected next to the count, which raised an error unless
+    the query was grouped by it:
+
+    ```ruby
+    Post.eager_load(:author).group(:title).having("MAX(posts.tags_count) > 10").count
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(DISTINCT posts.id), posts.id, posts.title FROM posts ...
+    GROUP BY posts.title HAVING (MAX(posts.tags_count) > 10)
+    -- After
+    SELECT COUNT(DISTINCT posts.id), posts.title FROM posts ...
+    GROUP BY posts.title HAVING (MAX(posts.tags_count) > 10)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix a `has_many :through` returning the same record several times if the
+    scope of the association it goes through joins its source.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_many :pricey_orders, -> { joins(:items).where("items.price": 100..) }, class_name: "Order"
+      has_many :pricey_items, through: :pricey_orders, source: :items
+    end
+
+    user.pricey_items
+    ```
+
+    A pricey item was returned once for each item of its order, and `find` with
+    several ids raised `ActiveRecord::RecordNotFound`. Each is now returned
+    once, as `User.joins(:pricey_items)` joins it.
+
+    *Rafael Mendonça França*
+
+*   Don't increment the counter cache in memory when `create` on a `has_many`
+    without a detected inverse fails to save the record.
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` with a counter cache and no detected inverse after
+    its records are saved or destroyed.
+
+    These changes don't always reach the counter in the owner's memory. Once a
+    record was saved or removed through the collection, count in the database.
+
+    ```ruby
+    class Topic < ActiveRecord::Base
+      has_many :replies, foreign_key: :parent_id
+    end
+
+    class Reply < ActiveRecord::Base
+      belongs_to :topic, foreign_key: :parent_id, counter_cache: true
+    end
+
+    topic.replies.size # => 2
+    topic.replies.build.save!
+
+    # Before
+    topic.replies.size # => 2
+
+    # After
+    topic.replies.size # => 3
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `size` of a `has_many` whose model has a `default_scope` with `group`.
+
+    It returned a hash with the size of each group, or raised an error if the
+    association has a limit or already holds records. Now it returns the number
+    of groups.
+
+    *Rafael Mendonça França*
+
+*   Fix `count` of a column with a `limit` or `offset` on relations with
+    `eager_load` or `includes` of a singular association.
+
+    The order was left out and the limit was of distinct values instead of
+    records, so values of other records could be counted:
+
+    ```ruby
+    Post.eager_load(:author).order(id: :desc).limit(3).count(:author_id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(count_column) FROM (
+      SELECT DISTINCT posts.author_id AS count_column FROM posts
+      LEFT OUTER JOIN authors ON authors.id = posts.author_id
+      LIMIT 3)
+    -- After
+    SELECT COUNT(DISTINCT count_column) FROM (
+      SELECT posts.author_id AS count_column FROM posts
+      LEFT OUTER JOIN authors ON authors.id = posts.author_id
+      ORDER BY posts.id DESC LIMIT 3)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `unscope(where:)` to remove conditions on aliased attributes.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      alias_attribute :text, :body
+    end
+
+    Post.where(text: "hello").unscope(where: :text)
+    # Before: SELECT "posts".* FROM "posts" WHERE "posts"."body" = 'hello'
+    # After:  SELECT "posts".* FROM "posts"
+    ```
+
+    *Joel CJ*
+
+*   Fix the size in the collection cache version with `distinct`.
+
+    The rows were counted before `DISTINCT` merged them unless the relation was
+    loaded, so the version changed once it was loaded. Cache entries of the
+    affected relations are invalidated once.
+
+    ```ruby
+    developers = Developer.joins(:projects).distinct
+
+    # Before
+    developers.cache_version      # => "4-20261230180050660361"
+    developers.load.cache_version # => "3-20261230180050660361"
+
+    # After
+    developers.cache_version      # => "3-20261230180050660361"
+    developers.load.cache_version # => "3-20261230180050660361"
+    ```
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `distinct.sum`, `distinct.average`, and
+    `count`, `maximum` and `minimum` with `group` on relations with `eager_load`,
+    if they only use columns of the model's own table.
+
+    ```ruby
+    Post.eager_load(:comments).group(:author_id).maximum(:id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT MAX(posts.id), posts.author_id FROM posts LEFT OUTER JOIN comments ON ... GROUP BY posts.author_id
+    -- After
+    SELECT MAX(posts.id), posts.author_id FROM posts GROUP BY posts.author_id
+    ```
+
+    *Ryuta Kamizono*
+
+*   Run a single query for `pick` on relations with `eager_load`, if the joins
+    are not needed or the condition or the order refers to the joined tables.
+
+    ```ruby
+    Post.eager_load(:comments).order(:created_at).pick(:title)
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts ORDER BY posts.created_at LIMIT 1
+    SELECT posts.title FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1 ORDER BY posts.created_at
+    -- After
+    SELECT posts.title FROM posts ORDER BY posts.created_at LIMIT 1
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix the size in the collection cache version with `eager_load`.
+
+    The joined rows were counted instead of the records unless the relation was
+    loaded, so the version changed once it was loaded. Cache entries of the
+    affected relations are invalidated once.
+
+    ```ruby
+    developers = Developer.eager_load(:projects)
+
+    # Before
+    developers.cache_version      # => "12-20261230180050660361"
+    developers.load.cache_version # => "11-20261230180050660361"
+
+    # After
+    developers.cache_version      # => "11-20261230180050660361"
+    developers.load.cache_version # => "11-20261230180050660361"
+    ```
+
+    *Ryuta Kamizono*
+
+*   Don't copy counter cache columns in `dup`.
+
+    `dup` doesn't copy the associations, but the copy kept their counters, so
+    its counter was wrong once saved.
+
+    ```ruby
+    topic.replies_count # => 1
+
+    copy = topic.dup
+    copy.save!
+    copy.reload.replies.size
+    # Before: 1
+    # After:  0
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `update_all` and `delete_all` raising `NoMethodError` on MySQL for models
+    with a composite primary key, for example with an `offset`, with `group` and
+    `having`, or with joins and an `order`.
+
+    ```ruby
+    class Order < ActiveRecord::Base
+      self.primary_key = [:shop_id, :id]
+    end
+
+    Order.order(:created_at).offset(10).delete_all
+    # Before: undefined method 'name' for an instance of Array (NoMethodError)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `eager_load` and `left_outer_joins` dropping the records without a match
+    when the association scope joins another table.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :flagged, -> { joins(:user).where(users: { flag: 1 }) }, class_name: "Comment"
+    end
+
+    Post.eager_load(:flagged)
+    # Before: the posts without a flagged comment were missing
+    # After: every post, with `flagged` empty for those posts, as with `preload`
+    ```
+
+    Use `joins` to load only the records that have a match. If a SQL string or an
+    Arel node joins the scope to a table outside of it, such as the one of the
+    owner, the records without a match are still dropped.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `IN` subqueries on relations with
+    `eager_load`.
+
+    ```ruby
+    Comment.where(post_id: Post.eager_load(:author).where(published: true))
+    ```
+
+    ```sql
+    -- Before
+    SELECT comments.* FROM comments WHERE comments.post_id IN (
+      SELECT posts.id FROM posts LEFT OUTER JOIN authors ON ... WHERE posts.published = TRUE
+    )
+    -- After
+    SELECT comments.* FROM comments WHERE comments.post_id IN (
+      SELECT posts.id FROM posts WHERE posts.published = TRUE
+    )
+    ```
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `update_all` and `delete_all` on relations
+    with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).where(author_id: 1).delete_all
+    ```
+
+    ```sql
+    -- Before
+    DELETE FROM posts WHERE posts.id IN (
+      SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.author_id = 1
+    )
+    -- After
+    DELETE FROM posts WHERE posts.author_id = 1
+    ```
+
+    `update_all` keeps the joins if the updates have SQL, as it can refer to the
+    joined tables.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `maximum` and `minimum` on relations with
+    `eager_load` or `includes`.
+
+    ```ruby
+    Post.eager_load(:comments).maximum(:id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT MAX(posts.id) FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT MAX(posts.id) FROM posts
+    ```
+
+    *Ryuta Kamizono*
+
+*   Find a record by its primary key in one query on relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).find(1)
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts WHERE posts.id = 1 LIMIT 1
+    SELECT posts.*, comments.* FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1 AND posts.id = 1
+    -- After
+    SELECT posts.*, comments.* FROM posts LEFT OUTER JOIN comments ON ... WHERE posts.id = 1
+    ```
+
+    *Ryuta Kamizono*
+
+*   Read the ids of each batch in one query in `in_batches` on relations with
+    `eager_load` or `includes`, and leave unreferenced joins out of it.
+
+    ```ruby
+    Post.includes(:comments).where(published: true).in_batches { |posts| ... }
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts WHERE posts.published = TRUE ORDER BY posts.id LIMIT 1000
+    SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... WHERE ... AND posts.id IN (...) ORDER BY posts.id
+    -- After
+    SELECT posts.id FROM posts WHERE posts.published = TRUE ORDER BY posts.id LIMIT 1000
+    ```
+
+    This also fixes `in_batches` with a `limit`, which counted the joined rows. It
+    could stop before the limit, or raise an error for a negative `LIMIT`.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `count`, `size`, `many?` and `one?` on
+    relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).count
+    ```
+
+    ```sql
+    -- Before
+    SELECT COUNT(DISTINCT posts.id) FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT COUNT(*) FROM posts
+    ```
+
+    With a `limit`, this takes one query instead of two.
+
+    *Ryuta Kamizono*
+
+*   Keep the fractional seconds of `datetime` and `time` defaults in `schema.rb`.
+
+    A default of `"9999-12-31 23:59:59.999999"` was dumped as
+    `"9999-12-31 23:59:59"`, so databases created from the schema had a
+    different default.
+
+    *Mansur Akhmadi*
+
+*   Leave unreferenced joins out of `distinct.pluck` on relations with
+    `eager_load`, if only columns of the model's own table are plucked.
+
+    ```ruby
+    Post.eager_load(:comments).distinct.pluck(:author_id)
+    ```
+
+    ```sql
+    -- Before
+    SELECT DISTINCT posts.author_id FROM posts LEFT OUTER JOIN comments ON ...
+    -- After
+    SELECT DISTINCT posts.author_id FROM posts
+    ```
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `ids` on relations with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).order(:title).limit(20).ids
+    ```
+
+    ```sql
+    -- Before
+    SELECT posts.id FROM posts LEFT OUTER JOIN comments ON ... GROUP BY posts.id ORDER BY posts.title LIMIT 20
+    -- After
+    SELECT posts.id FROM posts ORDER BY posts.title LIMIT 20
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `eager_load` and `left_outer_joins` returning wrong records on MySQL if
+    the scope of the association has a subquery as a condition.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :flagged_posts, -> {
+        where(id: Comment.where(flagged: true).select(:post_id))
+      }, class_name: "Post"
+    end
+
+    Author.eager_load(:flagged_posts)
+    # Before: could also load posts whose comments are not flagged
+    # After:  loads only the posts with a flagged comment, like `preload`
+    ```
+
+    This works around a bug in MySQL, which can lose the conditions of a
+    subquery in the `ON` clause of an outer join. An `IN` subquery there now
+    gets the optimizer hint `NO_SEMIJOIN()`. `where.associated` with a block
+    uses `EXISTS`, which would get slow without an index, so add
+    `optimizer_hints("NO_SEMIJOIN()")` in the block if you need it there.
+
+    *Ryuta Kamizono*
+
+*   Leave unreferenced joins out of `exists?`, `any?` and `empty?` on relations
+    with `eager_load`.
+
+    ```ruby
+    Post.eager_load(:comments).limit(20).offset(20).any?
+    ```
+
+    ```sql
+    -- Before
+    SELECT DISTINCT posts.id FROM posts LEFT OUTER JOIN comments ON ... LIMIT 1 OFFSET 20
+    -- After
+    SELECT posts.id FROM posts LIMIT 1 OFFSET 20
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `merge`, `rewhere`, and `unscope(where:)` not recognizing the column of a
+    `where.not` condition with a range such as `1..2`, or with an array that
+    contains `nil` or a range.
+
+    ```ruby
+    Post.where.not(id: 1..2).rewhere(id: 1)
+    # Before: WHERE NOT (id BETWEEN 1 AND 2) AND id = 1
+    # After:  WHERE id = 1
+
+    Post.where(id: 1).merge(Post.where.not(id: [1, nil]))
+    # Before: WHERE id = 1 AND NOT (id = 1 OR id IS NULL)
+    # After:  WHERE NOT (id = 1 OR id IS NULL)
+    ```
+
+    This is already how `where.not(id: 1)` and `where.not(id: [1, 2])` behave.
+
+    *Naman Singh*
+
+*   Fix `exists?`, `any?` and `empty?` with an `offset` and an eager loaded
+    collection.
+
+    The offset was applied to the joined rows, so a page after the last record
+    could look like it had records:
+
+    ```ruby
+    # There are 2 posts with 3 comments each.
+    Post.eager_load(:comments).limit(2).offset(2).any? # => false (was true)
+    ```
+
+    *Tejas*
+
+*   Dump only the current environment's databases in `bin/rails db:prepare`.
+
+    In development, `db:prepare` also dumped the test database, overwriting the
+    development dump when both use the same schema file. It still creates and
+    migrates the test database, but no longer dumps it.
+
+    To update a schema file used only by the test environment, run
+    `RAILS_ENV=test bin/rails db:migrate`.
+
+    *Yasuo Honda*
+
+*   Fix loading a `has_many :through` when the scope of an association it goes
+    through joins the table of its source, and has a condition on that table.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :categorizations
+      has_many :categories, through: :categorizations
+    end
+
+    class Author < ActiveRecord::Base
+      has_many :general_posts, -> {
+        joins(:categories).where("categorizations.category_id": 1)
+      }, class_name: "Post"
+      has_many :general_post_categorizations, through: :general_posts, source: :categorizations
+    end
+
+    author.general_post_categorizations
+    ```
+
+    The condition was applied to the loaded records too, so this returned only
+    the categorizations in the category. It now returns every categorization of
+    the general posts, as with `preload` and `eager_load`.
+
+    *Ryuta Kamizono*
+
+*   Fix `eager_load` of a `has_many :through` with conditions on the `through`
+    table when the query already joins that table.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :categorizations
+      has_many :general_posts, -> { where(categorizations: { category_id: 1 }) },
+        through: :categorizations, source: :post
+    end
+
+    Author.joins(:categorizations).eager_load(:general_posts)
+    ```
+
+    The conditions were applied to the table of `joins`, so an author with a
+    post in the category had the posts of the other categories loaded too.
+
+    *Ryuta Kamizono*
+
+*   Keep the `AUTOINCREMENT` sequence when a SQLite table is altered.
+
+    Methods such as `change_column_default` and `remove_column` rebuild the
+    table, which lost the sequence, so the ids of deleted records were reused:
+
+    ```ruby
+    Post.create!.destroy # id: 1
+    change_column_default :posts, :title, "Untitled"
+    Post.create!.id # => 2 (was 1)
+    ```
+
+    *Victor Studios*
+
+*   Discard deferred association touches when their transaction is rolled back,
+    so they cannot overwrite timestamps on a later save, and restore the
+    timestamps they had written to the record.
+
+    *Masaki Ozawa*, *Ryuta Kamizono*
+
+*   Support a relation with a `limit` or `offset` as a condition on MySQL and
+    MariaDB.
+
+    ```ruby
+    Post.where(id: Post.order(:created_at).limit(20))
+    ```
+
+    This raised an error, as they do not support `LIMIT` in an `IN` subquery.
+    The subquery is now nested in a derived table.
+
+    On MariaDB and MySQL 5.7, such a subquery still cannot refer to a table of
+    the outer query.
+
+    *Ryuta Kamizono*
+
+*   Embed a relation with `eager_load` and a `limit` in a condition without
+    reading the ids of its records first.
+
+    ```ruby
+    Post.where(id: Post.eager_load(:comments).order(:created_at).limit(20))
+    ```
+
+    Building this relation ran a query for the ids of the 20 posts, and the
+    subquery joined `comments` for nothing. The subquery now has the `limit`
+    itself and reads `posts` alone.
+
+    This applies when the subquery selects, orders by and compares with values
+    only columns of the model's own table.
+
+    *Ryuta Kamizono*
+
+*   Skip unneeded joins when `eager_load` with a `limit` reads the ids of the
+    records.
+
+    ```ruby
+    Post.eager_load(:comments).where(author_id: 1).order("posts.created_at DESC").limit(20)
+    ```
+
+    This reads the ids of the 20 posts first, and then the posts with their
+    comments. The first query joined `comments` too, although it only made the
+    database read more rows. It now reads `posts` alone.
+
+    The joins are skipped if the conditions compare columns of the model's own
+    table with values, and the order is on such columns. Conditions in SQL
+    strings and orders by SQL expressions keep them.
+
+    *Ryuta Kamizono*
+
+*   Apply a `limit` with `eager_load` to records when the order names a column
+    of a `has_many` association.
+
+    On PostgreSQL and MySQL, the limit counted each distinct pair of a record
+    and an order value, so one record could use it up:
+
+    ```ruby
+    # The first post has the three oldest comments.
+    Post.eager_load(:comments).order("comments.id").limit(3)
+    # Returned only the first post, now returns three posts
+    ```
+
+    On SQLite, the limit counted records, but could pick the wrong ones, as with
+    `order("comments.id DESC")`.
+
+    A record is now placed by the first of its joined rows, and `limit` and
+    `offset` count records.
+
+    This needs a database that supports window functions. In an SQL expression,
+    the column has to be qualified with its table: `order("ABS(comments.score)")`
+    rather than `order("ABS(score)")`. Other queries are not changed.
+
+    Fixes #44776.
+
+    *Victor Studios*, *Ryuta Kamizono*
+
+*   Keep a serialized Hash as it is in a `store_accessor`.
+
+    A value read through an accessor is the stored value itself now, rather
+    than a copy of it with indifferent access, and a write keeps the key form
+    the Hash is stored under instead of rebuilding it as an
+    `ActiveSupport::HashWithIndifferentAccess`. A `json` or `hstore` column
+    already behaves this way.
+
+    ```ruby
+    class Record < ActiveRecord::Base
+      serialize :settings, coder: YAML
+      store_accessor :settings, :color, :nested
+    end
+
+    record.settings   # => { nested: { "x" => 1 } }
+    record.nested[:x] # => nil, was 1
+
+    record.color = "red"
+    record.settings   # => { nested: { "x" => 1 }, color: "red" }
+                      # was { "nested" => { "x" => 1 }, "color" => "red" }
+    ```
+
+    *Ryuta Kamizono*
+
+*   Dump a nested indifferent Hash in a YAML column too.
+
+    Safe YAML refuses to dump an `ActiveSupport::HashWithIndifferentAccess`, so
+    one handed to a `serialize` column is converted to a regular Hash first.
+    Only the top one was, and `accepts_nested_attributes_for` and strong
+    parameters both hand over a Hash that holds more of them:
+
+    ```ruby
+    record.settings = { "nested" => params.permit(:x).to_h }
+    record.save! # previously raised Psych::DisallowedClass
+    ```
+
+    *Ryuta Kamizono*
+
 *   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
 
     The generators used `bigserial` for references too. On PostgreSQL, such a
@@ -695,9 +1703,10 @@
     record it reads, as a `limit` of one or an `offset` does. A chain reaches
     no further than the records the link the owner is read by picks for it,
     be that the one record a `has_one` reads or the ones its own `limit`
-    keeps. Where the scope has none of these, or the `limit` is on the source
-    association or on a link further in, it goes on being ignored, and the
-    log says so once.
+    keeps, and its source association picks the records it reads for each
+    record in between. Where the scope has none of these, or the `limit`
+    belongs to a link or a source further in than those, it goes on being
+    ignored, and the log says so once.
 
     *Ryuta Kamizono*
 

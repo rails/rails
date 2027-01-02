@@ -98,12 +98,20 @@ module ActiveRecord
           pure_remote_dispatch(:supports_transaction_isolation?)
         end
 
+        def supports_values_table?
+          pure_remote_dispatch(:supports_values_table?)
+        end
+
         def supports_views?
           pure_remote_dispatch(:supports_views?)
         end
 
         def supports_virtual_columns?
           pure_remote_dispatch(:supports_virtual_columns?)
+        end
+
+        def materializes_nested_joins?
+          pure_remote_dispatch(:materializes_nested_joins?)
         end
 
         def supports_window_functions?

@@ -18,38 +18,38 @@ module ActiveJob
     extend ActiveSupport::Concern
 
     # Job arguments
-    attr_accessor :arguments
+    attr_accessor :arguments #: Array[top]
     attr_writer :serialized_arguments
 
     # Time when the job should be performed
     attr_accessor :scheduled_at
 
     # Job Identifier
-    attr_accessor :job_id
+    attr_accessor :job_id #: String
 
     # Queue in which the job will reside.
-    attr_writer :queue_name
+    attr_writer :queue_name #: String
 
     # Priority that the job will have (lower is more priority).
-    attr_writer :priority
+    attr_writer :priority #: Integer?
 
     # ID optionally provided by adapter
-    attr_accessor :provider_job_id
+    attr_accessor :provider_job_id #: top
 
     # Number of times this job has been executed (which increments on every retry, like after an exception).
-    attr_accessor :executions
+    attr_accessor :executions #: Integer
 
     # Hash that contains the number of times this job handled errors for each specific retry_on declaration.
     # Keys are the string representation of the exceptions listed in the retry_on declaration,
     # while its associated value holds the number of executions where the corresponding retry_on
     # declaration handled one of its listed exceptions.
-    attr_accessor :exception_executions
+    attr_accessor :exception_executions #: Hash[String, Integer]
 
     # I18n.locale to be used during the job.
-    attr_accessor :locale
+    attr_accessor :locale #: (String | Symbol)?
 
     # Timezone to be used during the job.
-    attr_accessor :timezone
+    attr_accessor :timezone #: String?
 
     # Track when a job was enqueued
     attr_accessor :enqueued_at
@@ -62,7 +62,7 @@ module ActiveJob
     end
 
     # Track any exceptions raised by the backend so callers can inspect the errors.
-    attr_accessor :enqueue_error
+    attr_accessor :enqueue_error #: ActiveJob::EnqueueError?
 
     # These methods will be included into any Active Job object, adding
     # helpers for de/serialization and creation of job instances.

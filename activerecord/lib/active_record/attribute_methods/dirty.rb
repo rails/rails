@@ -105,6 +105,8 @@ module ActiveRecord
       # attribute during the save that triggered the callbacks to run. It can be
       # invoked as `saved_change_to_name` instead of
       # `saved_change_to_attribute("name")`.
+      #
+      #: (String | Symbol) -> [ top, top ]?
       def saved_change_to_attribute(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_before_last_save.change_to_attribute(attr_name.to_s)
@@ -116,6 +118,8 @@ module ActiveRecord
       # attribute before the save that triggered the callbacks to run. It can be
       # invoked as `name_before_last_save` instead of
       # `attribute_before_last_save("name")`.
+      #
+      #: (String | Symbol) -> top
       def attribute_before_last_save(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_before_last_save.original_value(attr_name.to_s)
@@ -166,6 +170,8 @@ module ActiveRecord
       #
       # If the attribute will change, the result will be an array containing the
       # original value and the new value about to be saved.
+      #
+      #: (String | Symbol) -> [ top, top ]?
       def attribute_change_to_be_saved(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_from_database.change_to_attribute(attr_name.to_s)
@@ -179,6 +185,8 @@ module ActiveRecord
       # original value of an attribute prior to any changes about to be
       # saved. It can be invoked as `name_in_database` instead of
       # `attribute_in_database("name")`.
+      #
+      #: (String | Symbol) -> top
       def attribute_in_database(attr_name)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_from_database.original_value(attr_name.to_s)
@@ -236,47 +244,46 @@ module ActiveRecord
           super
           @mutations_before_last_save = nil
           @mutations_from_database = nil
-          @_touch_attr_names = nil
-          @_skip_dirty_tracking = nil
         end
 
         def _touch_row(attribute_names, time)
-          @_touch_attr_names = Set.new(attribute_names)
-
+          # Adds the locking column to `attribute_names` if it is incremented,
+          # and the columns the database returned.
           affected_rows = super
 
-          if @_skip_dirty_tracking ||= false
-            clear_attribute_changes(@_touch_attr_names)
+          if applying_deferred_touch?
+            clear_attribute_changes(attribute_names)
             return affected_rows
           end
 
           changes = {}
           @attributes.keys.each do |attr_name|
-            next if @_touch_attr_names.include?(attr_name)
+            next if attribute_names.include?(attr_name)
 
             if attribute_changed?(attr_name)
               changes[attr_name] = _read_attribute(attr_name)
-              _write_attribute(attr_name, attribute_was(attr_name))
+              @attributes.write_from_user(attr_name, attribute_was(attr_name))
               clear_attribute_change(attr_name)
             end
           end
 
+          log_write.replace_attributes(attribute_names)
           changes_applied
-          changes.each { |attr_name, value| _write_attribute(attr_name, value) }
+          changes.each { |attr_name, value| @attributes.write_from_user(attr_name, value) }
 
           affected_rows
-        ensure
-          @_touch_attr_names, @_skip_dirty_tracking = nil, nil
         end
 
         def _update_record(attribute_names = attribute_names_for_partial_updates)
           affected_rows = super
+          log_write.replace_attributes(attribute_names)
           changes_applied
           affected_rows
         end
 
         def _create_record(attribute_names = attribute_names_for_partial_inserts)
           id = super
+          log_write.replace_attributes(self.attribute_names)
           changes_applied
           id
         end

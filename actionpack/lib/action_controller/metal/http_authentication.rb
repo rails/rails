@@ -364,6 +364,8 @@ module ActionController
       end
 
       # Opaque based on digest of secret key
+      #
+      #: (String) -> String
       def opaque(secret_key)
         OpenSSL::Digest::MD5.hexdigest(secret_key)
       end
@@ -534,6 +536,7 @@ module ActionController
       #
       # *   `request` - ActionDispatch::Request instance with the current headers.
       #
+      #: (ActionDispatch::Request) -> [ String?, ActiveSupport::HashWithIndifferentAccess ]?
       def token_and_options(request)
         authorization_request = request.authorization.to_s
         if normalize_schemes(SCHEMES).include?(normalize_scheme(authorization_request[AUTH_SCHEME_REGEX, 1]))
@@ -546,11 +549,15 @@ module ActionController
       end
 
       # Takes `raw_params` and turns it into an array of parameters.
+      #
+      #: (Array[String]) -> Array[Array[String]]
       def params_array_from(raw_params)
         raw_params.map { |param| param.split %r/=(.+)?/ }
       end
 
       # This removes the `"` characters wrapping the value.
+      #
+      #: (Array[Array[String]]) -> Array[Array[String]]
       def rewrite_param_values(array_params)
         array_params.each { |param| (param[1] || +"").gsub! %r/^"|"$/, "" }
       end
@@ -558,6 +565,8 @@ module ActionController
       # This method takes an authorization body and splits up the key-value pairs by
       # the standardized `,`, `;`, or `\t` delimiters defined in
       # `AUTHN_PAIR_DELIMITERS`.
+      #
+      #: (String) -> Array[String]
       def raw_params(auth)
         _raw_params = auth.sub(AUTH_SCHEME_REGEX, "").split(AUTHN_PAIR_DELIMITERS).map(&:strip)
         _raw_params.reject!(&:empty?)

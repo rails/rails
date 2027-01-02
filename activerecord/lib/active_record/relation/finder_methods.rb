@@ -457,11 +457,16 @@ module ActiveRecord
       end
 
       if eager_loading?
-        relation = apply_join_dependency(eager_loading: false)
-        return relation.exists?(conditions)
-      end
+        # The joins can return several rows for a record, but the offset skips records.
+        records = spawn.reselect!(*primary_key).distinct! if offset_value && group_values.empty? && limits_records?
+        relation = construct_relation_for_exists(records || self, conditions)
 
-      relation = construct_relation_for_exists(conditions)
+        # Otherwise the offset skips joined rows, as a has_one can match several too.
+        own = relation.without_eager_load if records || !offset_value
+        relation = own || relation.apply_join_dependency(eager_loading: false)
+      else
+        relation = construct_relation_for_exists(self, conditions)
+      end
       return false if relation.where_clause.contradiction?
 
       skip_query_cache_if_necessary do
@@ -471,11 +476,13 @@ module ActiveRecord
       end
     end
 
-    # Returns true if the relation contains the given record or false otherwise.
+    # Returns `true` if the relation contains the given record or `false` otherwise.
     #
     # No query is performed if the relation is loaded; the given record is
     # compared to the records in memory. If the relation is unloaded, an
     # efficient existence query is performed, as in #exists?.
+    #
+    #: (top) -> bool
     def include?(record)
       # The existing implementation relies on receiving an Active Record instance as the input parameter named record.
       # Any non-Active Record object passed to this implementation is guaranteed to return `false`.
@@ -519,14 +526,78 @@ module ActiveRecord
       end
     end
 
+    protected
+      def distinct_relation_for_primary_key # :nodoc:
+        limited_ids = skip_query_cache_if_necessary do
+          model.with_connection do |conn|
+            order_source = order_columns_source
+
+            limited =
+              if own = without_removable_joins(order_source == :function ? :own : order_source)
+                own.select_values = Array(primary_key)
+                own
+              elsif order_source == :function
+                distinct_by_group
+              elsif order_source == :joined && conn.supports_window_functions?
+                distinct_by_row_number
+              else
+                primary_key_columns = Array(primary_key).map do |column|
+                  conn.visitor.compile(table[column])
+                end
+
+                orders = effective_order_values.map { |order| inline_order_binds(conn, order) }
+                values = conn.columns_for_distinct(primary_key_columns, orders)
+
+                relation = reselect(values).distinct!
+                relation.order_values = orders
+                relation
+              end
+
+            conn.select_rows(limited.arel, "SQL").map do |results|
+              results.last(Array(primary_key).length) # ignores order values for MySQL and PostgreSQL
+            end
+          end
+        end
+
+        relation = except(:limit, :offset)
+
+        if limited_ids.empty?
+          relation.none!
+        else
+          grouped_ids = limited_ids.group_by { |*prefix, _| prefix }.map { |prefix, ids| [*prefix, ids.map(&:last)] }
+          relation._where!(Array(primary_key) => grouped_ids)
+        end
+      end
+
+      def apply_join_dependency(eager_loading: group_values.empty?) # :nodoc:
+        join_dependency = construct_join_dependency(
+          eager_load_values | includes_values, Arel::Nodes::OuterJoin
+        )
+        relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
+
+        if eager_loading && limit_needs_distinct_records?(join_dependency)
+          if limited_to_one_record_by_primary_key?
+            relation.limit!(nil)
+          else
+            relation = relation.distinct_relation_for_primary_key
+          end
+        end
+
+        if block_given?
+          yield relation, join_dependency
+        else
+          relation
+        end
+      end
+
     private
-      def construct_relation_for_exists(conditions)
+      def construct_relation_for_exists(relation, conditions)
         conditions = sanitize_forbidden_attributes(conditions)
 
-        if distinct_value && offset_value
-          relation = except(:order, :fallback_order).limit!(1)
+        if relation.distinct_value && relation.offset_value
+          relation = relation.except(:order, :fallback_order).limit!(1)
         else
-          relation = except(:select, :distinct, :order, :fallback_order)._select!(ONE_AS_ONE_LITERAL).limit!(1)
+          relation = relation.except(:select, :distinct, :order, :fallback_order)._select!(ONE_AS_ONE_LITERAL).limit!(1)
         end
 
         case conditions
@@ -539,28 +610,88 @@ module ActiveRecord
         relation
       end
 
-      def apply_join_dependency(eager_loading: group_values.empty?)
-        join_dependency = construct_join_dependency(
-          eager_load_values | includes_values, Arel::Nodes::OuterJoin
-        )
-        relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
+      # The order is in the SELECT too, where PostgreSQL has to find the same
+      # expression. A bind parameter would get another number in each of them.
+      def inline_order_binds(conn, order)
+        case order
+        when String, Arel::Attributes::Attribute
+          order
+        when Arel::Nodes::Ordering
+          order.class.new(inline_order_binds(conn, order.expr))
+        else
+          Arel.sql(conn.unprepared_statement { conn.to_sql(order) })
+        end
+      end
 
+      # Merge the joined rows of each record before the order calls a function, as
+      # DISTINCT does not merge rows that got different values from RANDOM().
+      def distinct_by_group
+        order_columns = effective_order_values.flat_map do |order|
+          order = order.expr while order.is_a?(Arel::Nodes::Ordering)
+          next order if order.is_a?(Arel::Attributes::Attribute)
+
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          # Each term is a column or a function here, with an optional direction.
+          order.split(",").map { |term| term[/\A\s*([^\s(]+)(?:\s|\z)/, 1] }
+        end
+
+        except(:distinct).reselect!(*primary_key).group!(*primary_key, *order_columns.compact)
+      end
+
+      # Number the joined rows in the order of the relation and put each record
+      # at the position of its first row, so that the limit counts records.
+      def distinct_by_row_number
+        global_hints, local_hints = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
+
+        ast = except(:distinct, :limit, :offset, :optimizer_hints)
+          .reselect!(*primary_key).optimizer_hints!(*local_hints).arel.ast
+
+        window = Arel::Nodes::Window.new
+        window.orders = ast.orders
+        ast.orders = []
+        ast.cores.first.projections << window.row_number("__row_number")
+
+        # Not named after the table, as an alias can't be qualified with a schema.
+        joined_rows = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), "joined_rows")
+
+        Relation.create(model, table: joined_rows)._select!(*primary_key).group!(*primary_key)
+          .order!(joined_rows["__row_number"].minimum).limit!(limit_value).offset!(offset_value)
+          .optimizer_hints!(*global_hints)
+      end
+
+      # An `IN` subquery loads nothing from the joined tables, so unless it refers
+      # to them, it can do without them, and have the limit itself.
+      def subquery_without_joins
+        return unless own_columns?(select_values)
+
+        # Without a limit, the order doesn't change which records there are.
+        relation = has_limit_or_offset? ? self : except(:order, :fallback_order)
+        relation.without_eager_load
+      end
+
+      # With a value for the primary key, all the joined rows are of one record.
+      def limited_to_one_record_by_primary_key?
+        return false if offset_value || !limit_value.is_a?(Integer) || limit_value < 1
+
+        values = where_clause.to_h(table.name, equality_only: true)
+        primary_key && Array(primary_key).none? { |column| values[column].nil? }
+      end
+
+      def limit_needs_distinct_records?(join_dependency)
         # DISTINCT ON keeps one joined row per group, so the limit already counts records.
-        if eager_loading && has_limit_or_offset? && distinct_on_values.empty? && !(
+        has_limit_or_offset? && distinct_on_values.empty? && !(
           using_limitable_reflections?(join_dependency.reflections) && using_limitable_joins?
         )
-          relation = skip_query_cache_if_necessary do
-            model.with_connection do |c|
-              c.distinct_relation_for_primary_key(relation)
-            end
-          end
-        end
+      end
 
-        if block_given?
-          yield relation, join_dependency
-        else
-          relation
-        end
+      # With DISTINCT, a limit or an offset counts distinct values, unless it has
+      # to count the records of a joined collection.
+      def limits_distinct_values?
+        distinct_value && has_limit_or_offset? && !limits_records?
+      end
+
+      def limits_records?
+        apply_join_dependency(eager_loading: false) { |_, join_dependency| limit_needs_distinct_records?(join_dependency) }
       end
 
       def using_limitable_reflections?(reflections)

@@ -410,8 +410,10 @@ module ActiveRecord
 
       # Determines whether writes are currently being prevented.
       #
-      # Returns true if the connection is a replica or returns
+      # Returns `true` if the connection is a replica or returns
       # the value of `current_preventing_writes`.
+      #
+      #: () -> bool
       def preventing_writes?
         return true if replica?
         return false if connection_descriptor.nil?
@@ -473,6 +475,8 @@ module ActiveRecord
       end
 
       # this method must only be called while holding connection pool's mutex
+      #
+      #: () -> void
       def lease
         if in_use?
           msg = +"Cannot lease connection, "
@@ -500,12 +504,16 @@ module ActiveRecord
 
       # The role (e.g. `:writing`) for the current connection. In a
       # non-multi role application, `:writing` is returned.
+      #
+      #: () -> Symbol
       def role
         @pool.role
       end
 
       # The shard (e.g. `:default`) for the current connection. In
       # a non-sharded application, `:default` is returned.
+      #
+      #: () -> (Symbol | Integer)
       def shard
         @pool.shard
       end
@@ -598,11 +606,15 @@ module ActiveRecord
 
       # Returns the human-readable name of the adapter. Use mixed case - one
       # can always use downcase if needed.
+      #
+      #: () -> String
       def adapter_name
         self.class::ADAPTER_NAME
       end
 
       # Does the database for this adapter exist?
+      #
+      #: (Hash[String | Symbol, top]) -> bool
       def self.database_exists?(config)
         new(config).database_exists?
       end
@@ -870,11 +882,17 @@ module ActiveRecord
         false
       end
 
+      # Does the database read all of the rows of the joins nested in an outer
+      # join, even if only a few of them are looked for?
+      def materializes_nested_joins? # :nodoc:
+        false
+      end
+
       # Can this adapter write an Arel::Nodes::ValuesTable, a table of literal
       # rows for a query to join against?
       #
       #: () -> bool
-      def supports_values_table?
+      def supports_values_table? # :nodoc:
         false
       end
 
@@ -1006,11 +1024,15 @@ module ActiveRecord
       end
 
       # A list of extensions, to be filled in by adapters that support them.
+      #
+      #: () -> Array[String]
       def extensions
         []
       end
 
       # A list of index algorithms, to be filled by adapters that support them.
+      #
+      #: () -> Hash[Symbol, String]
       def index_algorithms
         {}
       end
@@ -1025,6 +1047,8 @@ module ActiveRecord
       # Override to check all foreign key constraints in a database.
       # The adapter should raise a `ActiveRecord::StatementInvalid` if foreign key
       # constraints are not met.
+      #
+      #: () -> void
       def check_all_foreign_keys_valid!
       end
 
@@ -1110,6 +1134,8 @@ module ActiveRecord
 
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
+      #
+      #: () -> void
       def disconnect!
         @lock.synchronize do
           clear_cache!(new_connection: true)
@@ -1128,6 +1154,8 @@ module ActiveRecord
       # After calling this method, the behavior of all other methods becomes
       # undefined. This is called internally just before a forked process gets
       # rid of a connection that belonged to its parent.
+      #
+      #: () -> void
       def discard!
         # This should be overridden by concrete adapters.
       end
@@ -1140,6 +1168,8 @@ module ActiveRecord
       # implementors may alias this to #reconnect!. Otherwise, implementors
       # should call super immediately after resetting the connection (and while
       # still holding @lock).
+      #
+      #: () -> void
       def reset!
         attempt_configure_connection do
           clear_cache!(new_connection: true)
@@ -1155,6 +1185,8 @@ module ActiveRecord
       end
 
       # Removes the connection from the pool and disconnect it.
+      #
+      #: () -> void
       def throw_away!
         # An interrupt between these steps would leave a connection no pool
         # has, connected, or one the pool has that refuses to reconnect.
@@ -1200,6 +1232,8 @@ module ActiveRecord
       # Checks whether the connection to the database is still active (i.e. not stale).
       # This is done under the hood by calling #active?. If the connection
       # is no longer active, then this method will reconnect to the database.
+      #
+      #: () -> void
       def verify!
         if @needs_reconnect || !active?
           @lock.synchronize do
@@ -1269,6 +1303,8 @@ module ActiveRecord
       # Active Record cannot track if the database is getting modified using
       # this client. If that is the case, generally you'll want to invalidate
       # the query cache using `ActiveRecord::Base.clear_query_cache`.
+      #
+      #: () -> top
       def raw_connection
         with_raw_connection do |conn|
           disable_lazy_transactions!
@@ -1297,6 +1333,8 @@ module ActiveRecord
       private :can_perform_case_insensitive_comparison_for?
 
       # Check the connection back in to the connection pool
+      #
+      #: () -> void
       def close
         pool.checkin self
       end
@@ -1332,6 +1370,8 @@ module ActiveRecord
       # the database. This is generally equal to the number of the highest-
       # numbered migration that has been executed, or 0 if no schema
       # information is present / the database is empty.
+      #
+      #: () -> Integer?
       def schema_version
         pool.migration_context.current_version
       end

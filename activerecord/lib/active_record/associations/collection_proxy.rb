@@ -419,6 +419,8 @@ module ActiveRecord
       # person.pets.replace(["doo", "ggie", "gaga"])
       # # => ActiveRecord::AssociationTypeMismatch: Pet expected, got String
       # ```
+      #
+      #: (Array[ActiveRecord::Base]) -> void
       def replace(other_array)
         @association.replace(other_array)
       end
@@ -773,7 +775,7 @@ module ActiveRecord
 
       #--
       def calculate(operation, column_name)
-        null_scope? ? scope.calculate(operation, column_name) : super
+        null_scope? || @association.disable_joins ? scope.calculate(operation, column_name) : super
       end
 
       def pluck(*column_names)
@@ -781,7 +783,14 @@ module ActiveRecord
           Base.strict_loading_violation!(owner: proxy_association.owner.class, reflection: proxy_association.reflection)
         end
 
-        null_scope? ? records.pluck(*column_names) : super
+        return @association.pluck_in_memory(*column_names) if null_scope?
+
+        # Its scope arranges the rows that its query returns.
+        @association.disable_joins && !loaded? ? scope.pluck(*column_names) : super
+      end
+
+      def ids # :nodoc:
+        @association.disable_joins && !loaded? && !null_scope? ? scope.ids : super
       end
 
       ##
@@ -1067,6 +1076,8 @@ module ActiveRecord
       # person.pets == other
       # # => true
       # ```
+      #
+      #: (top) -> bool
       def ==(other)
         load_target == other
       end
@@ -1115,6 +1126,28 @@ module ActiveRecord
 
       def records # :nodoc:
         load_target
+      end
+
+      def one?(*args) # :nodoc:
+        return super if args.present? || block_given?
+        @association.keep_empty_unloaded { super }
+      end
+
+      def many? # :nodoc:
+        return super if block_given?
+        @association.keep_empty_unloaded { super }
+      end
+
+      def pick(*) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
+      def compute_cache_version(*) # :nodoc:
+        @association.keep_empty_unloaded { super }
+      end
+
+      def in_batches(**) # :nodoc:
+        @association.keep_empty_unloaded { super }
       end
 
       # Adds one or more `records` to the collection by setting their foreign keys

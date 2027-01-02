@@ -122,14 +122,15 @@ module ActiveRecord
       # ```
       #
       # The block is evaluated on a relation of the associated model, so a scope
-      # of its own can be called in it.
+      # of its own can be called in it. `associated` and `missing` match with a
+      # subquery in it too, whether the config is enabled or not.
       def associated(*associations, &block)
         check_association_block(associations, &block)
 
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if block || ActiveRecord.where_association_uses_subquery
+          if block || association_uses_subquery?
             @scope.where!(semi_join(reflection, &block))
             next
           end
@@ -198,7 +199,7 @@ module ActiveRecord
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if block || ActiveRecord.where_association_uses_subquery
+          if block || association_uses_subquery?
             @scope._where!(anti_join(reflection, &block))
             next
           end
@@ -212,6 +213,12 @@ module ActiveRecord
       end
 
       private
+        # A block is new syntax, so nothing in it relies on the join that the
+        # config keeps for existing code.
+        def association_uses_subquery?
+          ActiveRecord.where_association_uses_subquery || @scope.where_association_uses_subquery_value
+        end
+
         # Matches the association with a correlated `EXISTS` subquery:
         #
         #   EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
@@ -227,13 +234,16 @@ module ActiveRecord
         end
 
         def association_subquery(reflection, &block)
-          # Unscoped so that a default scope joining another table doesn't put
-          # its own join first.
-          relation = @scope.model.unscoped.joins(reflection.name)
+          # Without the default scope, so that one joining another table doesn't
+          # put its own join first. The table is an alias in a block on an
+          # association that is itself joined under one.
+          relation = Relation.create(@scope.model, table: @scope.table).joins(reflection.name)
 
           if block
-            scope = Relation.create(reflection.klass)
+            scope = association_block_scope(relation, reflection)
+            scope.where_association_uses_subquery_value = true
             relation = relation.merge(scope.instance_exec(&block) || scope)
+            relation.drop_global_optimizer_hints!
           end
 
           arel = relation.arel
@@ -245,8 +255,23 @@ module ActiveRecord
           subquery.join_sources.concat(join_sources)
           subquery.where(join.right.expr)
           arel.constraints.each { |constraint| subquery.where(constraint) }
+          subquery.optimizer_hints(*relation.optimizer_hints_values)
 
           subquery
+        end
+
+        # An association to the table that the subquery is correlated to is
+        # joined under an alias, which the block has to read. Join it under the
+        # name of the association, as conditions on that name do.
+        def association_block_scope(relation, reflection)
+          table = reflection.klass.arel_table
+          return Relation.create(reflection.klass) if table.name != relation.table.name
+
+          name = reflection.name.to_s
+          name = reflection.alias_candidate(name) if name == table.name
+          relation.references!(Arel.sql(name, retryable: true))
+
+          Relation.create(reflection.klass, table: table.alias(name))
         end
 
         # The block narrows the subquery the association is matched with, so it
@@ -519,6 +544,8 @@ module ActiveRecord
     # ```
     # account.memberships.preload(:user).collect(&:user)
     # ```
+    #
+    #: (Symbol) -> Array[(ActiveRecord::Base | ActiveRecord::Associations::CollectionProxy)?]
     def extract_associated(association)
       preload(association).collect(&association)
     end
@@ -1482,6 +1509,8 @@ module ActiveRecord
     #
     # This is short-hand for `unscope(where: conditions.keys).where(conditions)`.
     # Note that unlike reorder, we're only unscoping the named conditions -- not the entire where statement.
+    #
+    #: ((Hash[String | Symbol | Array[String | Symbol], top] | ActionController::Parameters)?) -> ActiveRecord::Relation
     def rewhere(conditions)
       return unscope(:where) if conditions.nil?
 
@@ -1574,6 +1603,7 @@ module ActiveRecord
     # # SELECT `posts`.* FROM `posts` WHERE `posts`.`id` IN (1, 2) AND `posts`.`id` IN (2, 3)
     # ```
     #
+    #: (ActiveRecord::Relation) -> ActiveRecord::Relation
     def and(other)
       if other.is_a?(Relation)
         spawn.and!(other)
@@ -1608,6 +1638,7 @@ module ActiveRecord
     # # SELECT `posts`.* FROM `posts` WHERE (`posts`.`id` = 1 OR `posts`.`author_id` = 3)
     # ```
     #
+    #: (ActiveRecord::Relation) -> ActiveRecord::Relation
     def or(other)
       if other.is_a?(Relation)
         if @none
@@ -1658,6 +1689,8 @@ module ActiveRecord
     #
     # User.limit(10).limit(20) # generated SQL has 'LIMIT 20'
     # ```
+    #
+    #: ((Integer | String)?) -> ActiveRecord::Relation
     def limit(value)
       spawn.limit!(value)
     end
@@ -1679,6 +1712,8 @@ module ActiveRecord
     # ```
     # User.offset(10).order(name: :asc)
     # ```
+    #
+    #: ((Integer | String)?) -> ActiveRecord::Relation
     def offset(value)
       spawn.offset!(value)
     end
@@ -1834,6 +1869,8 @@ module ActiveRecord
     # users = users.create_with(nil)
     # users.new.name # => 'Oscar'
     # ```
+    #
+    #: ((Hash[String | Symbol, top] | ActionController::Parameters)?) -> ActiveRecord::Relation
     def create_with(value)
       spawn.create_with!(value)
     end
@@ -2054,6 +2091,16 @@ module ActiveRecord
       self
     end
 
+    # A global hint is read in a top-level `SELECT` alone, which a subquery is
+    # not: MySQL warns and leaves it be, so only the local ones go in one.
+    def drop_global_optimizer_hints! # :nodoc:
+      return self if optimizer_hints_values.empty?
+
+      _global, local = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
+      self.optimizer_hints_values = local
+      self
+    end
+
     # Reverse the existing order clause on the relation.
     #
     # ```
@@ -2187,8 +2234,8 @@ module ActiveRecord
     end
 
     # Returns the Arel object associated with the relation.
-    def arel(aliases = nil) # :nodoc:
-      @arel ||= build_arel(aliases)
+    def arel(aliases = nil, tables = nil) # :nodoc:
+      @arel ||= build_arel(aliases, tables)
     end
 
     def construct_join_dependency(associations, join_type) # :nodoc:
@@ -2366,11 +2413,11 @@ module ActiveRecord
         raise UnmodifiableRelation if @loaded || @arel
       end
 
-      def build_arel(aliases)
+      def build_arel(aliases, tables)
         arel = Arel::SelectManager.new(table)
 
         join_orders = []
-        build_joins(arel.join_sources, aliases, join_orders)
+        build_joins(arel.join_sources, aliases, join_orders, tables)
 
         arel.where(where_clause.ast) unless where_clause.empty?
         arel.having(having_clause.ast) unless having_clause.empty?
@@ -2527,7 +2574,7 @@ module ActiveRecord
         JoinBuckets.new(leading_joins, named_joins, stashed_joins, join_nodes, Arel::Nodes::InnerJoin)
       end
 
-      def build_joins(join_sources, aliases = nil, orders = nil)
+      def build_joins(join_sources, aliases = nil, orders = nil, tables = nil)
         return join_sources if joins_values.empty? && left_outer_joins_values.empty?
 
         buckets = build_join_buckets
@@ -2542,6 +2589,11 @@ module ActiveRecord
           join_dependency = construct_join_dependency(buckets.named_joins, buckets.join_type)
           join_sources.concat(join_dependency.join_constraints(buckets.stashed_joins, alias_tracker, references_values))
           orders&.concat(alias_tracker.orders)
+          if tables
+            # A name that a join written in the relation has is read from that join.
+            written_names = alias_tracker(leading_joins + join_nodes).aliases
+            tables.merge!(alias_tracker.tables.reject { |name, _| written_names[name] > 0 })
+          end
         end
 
         join_sources.concat(join_nodes) unless join_nodes.empty?
@@ -2715,10 +2767,15 @@ module ActiveRecord
         orders = effective_order_values
 
         # A `DISTINCT` query cannot order by a column it does not keep, and
-        # the numbers a join asks for are not ones to select.
-        orders += join_orders unless join_orders.empty? || distinct_value
+        # the numbers a join asks for are not ones to select. One row stands
+        # for many under an aggregate, which no order of a join's tells apart.
+        orders += join_orders unless join_orders.empty? || distinct_value || aggregate_select?
 
         arel.order(*orders) unless orders.empty?
+      end
+
+      def aggregate_select?
+        select_values.any? { |value| Arel::Nodes::Function === value }
       end
 
       VALID_DIRECTIONS = Set.new([:asc, :desc, :ASC, :DESC,
@@ -2869,7 +2926,7 @@ module ActiveRecord
               table, column = attr.split(".", 2)
               predicate_builder.resolve_arel_attribute(table, column)
             else
-              attr
+              model.attribute_aliases[attr] || attr
             end
           end
         end

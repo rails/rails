@@ -166,6 +166,24 @@ class ValidationsTest < ActiveRecord::TestCase
     assert_raises(ActiveModel::MissingAttributeError) { topic.valid? }
   end
 
+  def test_validates_column_when_the_model_defines_send
+    klass = Class.new(Topic) do
+      def self.model_name
+        ActiveModel::Name.new(self, nil, "Topic")
+      end
+      validates :title, presence: true
+
+      def send(recipient = nil)
+        :delivered
+      end
+    end
+    topic = klass.new
+
+    assert_not_predicate topic, :valid?
+    topic.title = "Hello"
+    assert_predicate topic, :valid?
+  end
+
   def test_errors_on_an_attribute_that_is_not_a_column
     topic = Topic.select(:id).first
     topic.errors.add(:foo_bar, :invalid)

@@ -41,6 +41,8 @@ module ActiveRecord
       autoload :AssociationScope
       autoload :DisableJoinsAssociationScope
       autoload :AliasTracker
+      autoload :RowNumbering
+      autoload :SourceLimit
 
       autoload :Deprecation
     end
@@ -1427,7 +1429,8 @@ module ActiveRecord
         #
         #   A <tt>has_many :through</tt> association takes the option too, where the <tt>limit</tt> picks each
         #   record's own associated records from across the whole chain, and so does a link of that chain,
-        #   which picks the records in between and lets the chain reach no further than them. Setting
+        #   which picks the records in between and lets the chain reach no further than them, and its source
+        #   association, which picks the records it reads for each record in between. Setting
         #   <tt>limits_per_record_by_default</tt> on a model applies it to every association it declares
         #   whose scope has a <tt>limit</tt> or an <tt>offset</tt>, which one leaves itself out of with
         #   <tt>limits_per_record: false</tt>.
@@ -1436,9 +1439,10 @@ module ActiveRecord
         #   subquery on PostgreSQL and MySQL 8.0.14+, and by numbering each record's own associated records
         #   with a window function elsewhere.
         #
-        #   The <tt>limit</tt> goes on covering the query as a whole, and the log says so once, where it
-        #   belongs to the association read as the source of a <tt>has_many :through</tt> chain, or to a link
-        #   that leaves itself out of the option or is read through another link rather than by the owner.
+        #   The <tt>limit</tt> goes on covering the query as a whole, and the log says so once, where the link
+        #   or the source it belongs to leaves itself out of the option, or where that association is further
+        #   in than the records the chain reaches: a link read through another link rather than by the owner,
+        #   or the source of a source.
         #   Without a +LATERAL+ subquery a scope can put the numbering out of reach as well: one that calls
         #   <tt>lock</tt> or <tt>distinct_on</tt>, one that is <tt>distinct</tt> and groups as well or orders
         #   by anything but a column it reads, or one whose <tt>select</tt> names an expression rather than

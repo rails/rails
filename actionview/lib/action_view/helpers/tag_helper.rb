@@ -19,16 +19,20 @@ module ActionView
       include OutputSafetyHelper
 
       BOOLEAN_ATTRIBUTES = %w(allowfullscreen allowpaymentrequest alpha async
-                              autofocus autoplay checked compact controls declare
-                              default defaultchecked defaultmuted defaultselected
-                              defer disabled enabled formnovalidate headingreset
-                              hidden indeterminate inert ismap itemscope loop
-                              multiple muted nohref nomodule noresize noshade
-                              novalidate nowrap open pauseonexit playsinline
-                              readonly required reversed scoped seamless selected
-                              shadowrootclonable shadowrootcustomelementregistry
+                              autofocus autoplay checked compact controls
+                              customelementregistry declare default
+                              defaultchecked defaultmuted defaultselected defer
+                              disabled disablepictureinpicture
+                              disableremoteplayback enabled formnovalidate
+                              headingreset hidden indeterminate inert ismap
+                              itemscope loop multiple muted nohref nomodule
+                              noresize noshade novalidate nowrap open
+                              pauseonexit playsinline readonly required reversed
+                              scoped seamless selected shadowrootclonable
+                              shadowrootcustomelementregistry
                               shadowrootdelegatesfocus shadowrootserializable
-                              sortable truespeed typemustmatch visible).to_set
+                              sortable switch truespeed typemustmatch visible
+                              webkitdirectory).to_set
 
       BOOLEAN_ATTRIBUTES.merge(BOOLEAN_ATTRIBUTES.map(&:to_sym))
       BOOLEAN_ATTRIBUTES.freeze
@@ -1863,6 +1867,8 @@ module ActionView
       # cdata_section("hello]]>world")
       # # => <![CDATA[hello]]]]><![CDATA[>world]]>
       # ```
+      #
+      #: (_ToS) -> ActiveSupport::SafeBuffer
       def cdata_section(content)
         splitted = content.to_s.gsub(/\]\]>/, "]]]]><![CDATA[>")
         "<![CDATA[#{splitted}]]>".html_safe
@@ -1877,6 +1883,8 @@ module ActionView
       # escape_once("&lt;&lt; Accept & Checkout")
       # # => "&lt;&lt; Accept &amp; Checkout"
       # ```
+      #
+      #: (_ToS) -> ActiveSupport::SafeBuffer
       def escape_once(html)
         ERB::Util.html_escape_once(html)
       end

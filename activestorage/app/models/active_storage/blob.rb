@@ -252,6 +252,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # blob.service_headers_for_direct_upload["x-amz-meta-optimized"]
   # => true
   # ```
+  #
+  #: (Hash[String | Symbol, top]) -> void
   def custom_metadata=(metadata)
     self[:metadata] = self[:metadata].merge(custom: metadata)
   end

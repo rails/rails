@@ -122,6 +122,8 @@ module ApplicationTests
         end
 
         class RailsConfigSystemTest < ActionDispatch::SystemTestCase
+          driven_by :rack_test
+
           test "the Inline Active Job adapter is used in system tests" do
             adapter = ActiveJob::Base.queue_adapter
             assert adapter.is_a?(ActiveJob::QueueAdapters::InlineAdapter), adapter
@@ -195,6 +197,8 @@ module ApplicationTests
         end
 
         class RailsConfigSystemTest < ActionDispatch::SystemTestCase
+          driven_by :rack_test
+
           test "the Test Active Job adapter is used in system tests" do
             adapter = ActiveJob::Base.queue_adapter
             assert adapter.is_a?(ActiveJob::QueueAdapters::TestAdapter), adapter

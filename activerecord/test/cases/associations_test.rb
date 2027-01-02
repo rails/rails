@@ -733,6 +733,129 @@ class AssociationProxyTest < ActiveRecord::TestCase
     assert_equal 0, member.favorite_memberships.size
     assert_equal 0, member.favorite_memberships.size
   end
+
+  def test_size_keeps_unsaved_changes_of_persisted_in_memory_records_when_loaded_records_are_empty
+    member = member_with_autosaved_favorite_memberships
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+
+    # The second call must not count the record that is kept in memory.
+    assert_equal 0, member.favorite_memberships.size
+    assert_equal 0, member.favorite_memberships.size
+
+    member.save!
+
+    assert_predicate membership.reload, :favorite?
+    assert_equal 1, member.favorite_memberships.size
+  end
+
+  def test_loading_keeps_unsaved_changes_of_persisted_in_memory_records_for_autosave
+    member = member_with_autosaved_favorite_memberships
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+
+    assert_empty member.favorite_memberships.to_a
+
+    member.save!
+
+    assert_predicate membership.reload, :favorite?
+    assert_equal [membership], member.favorite_memberships.reload.to_a
+  end
+
+  def test_loading_keeps_unsaved_changes_of_persisted_in_memory_records_for_a_nested_autosave
+    member = member_with_autosaved_favorite_memberships
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+    member.favorite_memberships.load
+
+    assert_predicate member, :changed_for_autosave?
+  end
+
+  def test_records_left_out_of_the_loaded_target_are_not_destroyed_with_the_owner
+    member = member_with_autosaved_favorite_memberships(dependent: :destroy)
+    favorite = member.favorite_memberships.create!
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+
+    member.destroy!
+
+    assert_not Membership.exists?(favorite.id)
+    assert Membership.exists?(membership.id)
+  end
+
+  def test_records_left_out_of_the_loaded_target_are_not_saved_after_the_collection_is_replaced
+    member = member_with_autosaved_favorite_memberships
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+
+    member.favorite_memberships = []
+    member.save!
+
+    assert_not_predicate membership.reload, :favorite?
+  end
+
+  def test_records_left_out_of_the_loaded_target_are_not_saved_after_they_are_deleted
+    member = member_with_autosaved_favorite_memberships
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+    member.favorite_memberships.load
+
+    member.favorite_memberships.delete(membership)
+    member.save!
+
+    assert_not_predicate membership.reload, :favorite?
+  end
+
+  def test_records_left_out_of_the_loaded_target_are_saved_once_after_they_are_added_again
+    member = member_with_autosaved_favorite_memberships
+    membership = member.favorite_memberships.create!(favorite: false)
+    membership.favorite = true
+    member.favorite_memberships.load
+    member.favorite_memberships << membership
+    membership.favorite = false
+
+    assert_called(membership, :save, returns: true, times: 1) do
+      member.save!
+    end
+  end
+
+  def test_records_left_out_of_the_loaded_target_are_not_inserted_again_after_a_rollback
+    member = member_with_autosaved_favorite_memberships
+
+    Member.transaction(requires_new: true) do
+      membership = member.favorite_memberships.create!(favorite: false)
+      membership.favorite = true
+      member.favorite_memberships.load
+      raise ActiveRecord::Rollback
+    end
+
+    assert_no_difference -> { Membership.count } do
+      member.save!
+    end
+  end
+
+  def test_records_built_while_the_records_of_a_new_owner_are_saved_are_saved_too
+    member = Member.new
+    membership = member.favorite_memberships.build
+    membership.define_singleton_method(:save) do |**options|
+      member.favorite_memberships.build
+      super(**options)
+    end
+
+    assert_difference -> { Membership.count }, 2 do
+      member.save!
+    end
+  end
+
+  private
+    def member_with_autosaved_favorite_memberships(**options)
+      member_class = Class.new(Member) do
+        def self.name; "Member"; end
+        has_many :favorite_memberships, -> { where(favorite: true) }, class_name: "Membership", autosave: true, **options
+      end
+
+      member_class.find(members(:blarpy_winkup).id)
+    end
 end
 
 class OverridingAssociationsTest < ActiveRecord::TestCase

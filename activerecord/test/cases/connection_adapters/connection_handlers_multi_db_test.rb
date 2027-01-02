@@ -136,14 +136,14 @@ module ActiveRecord
             assert_equal :reading, ActiveRecord::Base.current_role
             assert_true ActiveRecord::Base.connected_to?(role: :reading)
             assert_false ActiveRecord::Base.connected_to?(role: :writing)
-            assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+            assert_true ActiveRecord::Base.lease_connection.preventing_writes?
           end
 
           ActiveRecord::Base.connected_to(role: :writing) do
             assert_equal :writing, ActiveRecord::Base.current_role
             assert_true ActiveRecord::Base.connected_to?(role: :writing)
             assert_false ActiveRecord::Base.connected_to?(role: :reading)
-            assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+            assert_false ActiveRecord::Base.lease_connection.preventing_writes?
           end
         ensure
           ActiveRecord::Base.configurations = @prev_configs

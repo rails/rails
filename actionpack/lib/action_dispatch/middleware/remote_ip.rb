@@ -91,6 +91,8 @@ module ActionDispatch
     # calculating the IP to keep from slowing down the majority of requests. For
     # those requests that do need to know the IP, the GetIp#calculate_ip method will
     # calculate the memoized client IP address.
+    #
+    #: (Hash[String, top]) -> [ Integer, Hash[String, top], top ]
     def call(env)
       req = ActionDispatch::Request.new env
       req.remote_ip = GetIp.new(req, check_ip, proxies)

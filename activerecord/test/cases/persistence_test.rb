@@ -1224,12 +1224,61 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
+  def test_destroy_and_delete_ignore_mark_as_destroyed_of_the_model
+    klass = Class.new(Topic) do
+      def self.name; "Topic"; end
+      def mark_as_destroyed; end
+    end
+
+    destroyed = klass.create!
+    assert_same destroyed, destroyed.destroy
+    assert_predicate destroyed, :destroyed?
+    assert_predicate destroyed, :frozen?
+    assert_not Topic.exists?(destroyed.id)
+
+    deleted = klass.create!
+    assert_same deleted, deleted.delete
+    assert_predicate deleted, :destroyed?
+    assert_predicate deleted, :frozen?
+    assert_not Topic.exists?(deleted.id)
+  end
+
   def test_destroy_for_a_failed_to_destroy_cpk_record
     book = cpk_books(:cpk_great_author_first_book)
     book.fail_destroy = true
     assert_raises(ActiveRecord::RecordNotDestroyed, match: /Failed to destroy Cpk::Book with \["author_id", "id"\]=/) do
       book.destroy!
     end
+  end
+
+  def test_destroy_after_restart_parent_transaction_rollback
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
+  end
+
+  def test_destroy_after_savepoint_transaction_rollback
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.create!(title: "A title")
+
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
   end
 
   def test_find_raises_record_not_found_exception
@@ -1892,6 +1941,19 @@ class PersistenceTest < ActiveRecord::TestCase
 
     assert_equal 1, post[:wibble]
     assert_nil post.reload[:wibble]
+  end
+
+  def test_reload_clears_destroyed_when_the_row_exists
+    post = posts(:welcome)
+    post.delete
+    assert_predicate post, :destroyed?
+
+    Post.create!(id: post.id, title: "Recreated", body: "Recreated")
+    post.reload
+
+    assert_not_predicate post, :destroyed?
+    assert post.update(title: "Updated")
+    assert_equal "Updated", Post.find(post.id).title
   end
 
   def test_reload_preserves_custom_instance_variables

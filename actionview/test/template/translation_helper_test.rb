@@ -87,7 +87,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
   def test_returns_default_for_nil_key_with_default
     assert_equal "Foo", translate(nil, default: "Foo")
     assert_equal "Foo", translate(nil, default: :"translations.foo")
-    assert_predicate translate(nil, default: :"translations.html"), :html_safe?
+    assert_true translate(nil, default: :"translations.html").html_safe?
   end
 
   def test_returns_missing_translation_message_without_span_wrap
@@ -109,7 +109,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
   def test_returns_missing_translation_message_with_unescaped_interpolation
     expected = '<span class="translation_missing" title="translation missing: en.translations.missing, name: Kir, year: 2015, vulnerable: &amp;quot; onclick=&amp;quot;alert()&amp;quot;">Missing</span>'
     assert_equal expected, translate(:"translations.missing", name: "Kir", year: "2015", vulnerable: %{" onclick="alert()"})
-    assert_predicate translate(:"translations.missing"), :html_safe?
+    assert_true translate(:"translations.missing").html_safe?
   end
 
   def test_returns_missing_translation_message_does_filters_out_i18n_options
@@ -272,11 +272,11 @@ class TranslationHelperTest < ActiveSupport::TestCase
   end
 
   def test_translate_marks_translations_named_html_as_safe_html
-    assert_predicate translate(:'translations.html'), :html_safe?
+    assert_true translate(:'translations.html').html_safe?
   end
 
   def test_translate_marks_translations_with_a_html_suffix_as_safe_html
-    assert_predicate translate(:'translations.hello_html'), :html_safe?
+    assert_true translate(:'translations.hello_html').html_safe?
   end
 
   def test_translate_escapes_interpolations_in_translations_with_a_html_suffix
@@ -312,7 +312,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
   def test_translate_with_default_named_html_and_raise_false
     translation = translate(:"translations.missing", default: :"translations.hello_html", raise: false)
     assert_equal "<a>Hello World</a>", translation
-    assert_predicate translation, :html_safe?
+    assert_true translation.html_safe?
   end
 
   def test_translate_with_missing_default
@@ -356,7 +356,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
     untrusted_string = "<script>alert()</script>"
     translation = translate(:"translations.missing", default: [:"translations.missing_html", untrusted_string])
     assert_equal untrusted_string, translation
-    assert_not_predicate translation, :html_safe?
+    assert_false translation.html_safe?
   end
 
   def test_translate_with_string_default
@@ -429,7 +429,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
     translations = translate([:"translations.html", :"translations.hello_html"])
     assert_equal ["<a>Hello World</a>", "<a>Hello World</a>"], translations
     translations.each do |translation|
-      assert_predicate translation, :html_safe?
+      assert_true translation.html_safe?
     end
   end
 
@@ -437,7 +437,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
     translations = translate([:"translations.missing", :"translations.missing"], default: :"translations.html")
     assert_equal ["<a>Hello World</a>", "<a>Hello World</a>"], translations
     translations.each do |translation|
-      assert_predicate translation, :html_safe?
+      assert_true translation.html_safe?
     end
   end
 

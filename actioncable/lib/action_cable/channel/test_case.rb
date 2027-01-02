@@ -327,6 +327,7 @@ module ActionCable
         #       assert_has_stream 'messages'
         #     end
         #
+        #: (String | Symbol) -> void
         def assert_has_stream(stream)
           check_subscribed!
           stream = String(stream)
@@ -340,6 +341,7 @@ module ActionCable
         #       assert_has_stream_for User.find(42)
         #     end
         #
+        #: (top) -> void
         def assert_has_stream_for(object)
           assert_has_stream(broadcasting_for(object))
         end
@@ -351,6 +353,7 @@ module ActionCable
         #       assert_has_no_stream 'messages'
         #     end
         #
+        #: (String | Symbol) -> void
         def assert_has_no_stream(stream)
           check_subscribed!
           stream = String(stream)
@@ -364,6 +367,7 @@ module ActionCable
         #       assert_has_no_stream_for User.find(42)
         #     end
         #
+        #: (top) -> void
         def assert_has_no_stream_for(object)
           assert_has_no_stream(broadcasting_for(object))
         end

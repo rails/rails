@@ -6,9 +6,9 @@ module ActiveSupport
   class Deprecation
     module Reporting
       # Whether to print a message (silent mode)
-      attr_writer :silenced
+      attr_writer :silenced #: boolish
       # Name of gem where method is deprecated
-      attr_accessor :gem_name
+      attr_accessor :gem_name #: String
 
       # Outputs a deprecation warning to the output configured by
       # ActiveSupport::Deprecation#behavior.

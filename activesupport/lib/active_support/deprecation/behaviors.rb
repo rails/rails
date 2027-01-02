@@ -80,7 +80,7 @@ module ActiveSupport
     # For more information you can read the documentation of the #behavior= method.
     module Behavior
       # Whether to print a backtrace along with the warning.
-      attr_accessor :debug
+      attr_accessor :debug #: bool
 
       # Returns the current behavior or if one isn't set, defaults to `:stderr`.
       def behavior

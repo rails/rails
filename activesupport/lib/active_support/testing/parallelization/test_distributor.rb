@@ -23,18 +23,15 @@ module ActiveSupport
         end
 
         # Clear all pending work (called on interrupt).
+        #
+        #: () -> void
         def interrupt
           # Optional
         end
 
-        # Check if there is pending work.
-        #
-        #: () -> bool
-        def pending?
-          raise NotImplementedError
-        end
-
         # Close the distributor. No more work will be accepted.
+        #
+        #: () -> void
         def close
           # Optional
         end
@@ -58,11 +55,6 @@ module ActiveSupport
 
         def interrupt
           @queue.clear
-        end
-
-        #: () -> bool
-        def pending?
-          !@queue.empty?
         end
 
         def close
@@ -122,12 +114,6 @@ module ActiveSupport
             end
             @closed = true
             @cv.broadcast  # Wake all waiting workers
-          end
-        end
-
-        def pending?
-          @mutex.synchronize do
-            @queues&.any? { |q| !q.empty? }
           end
         end
 

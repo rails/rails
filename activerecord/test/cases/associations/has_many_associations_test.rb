@@ -1617,6 +1617,28 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal Client.where(firm_name: nil).order(:id).to_a, firm.clients_using_primary_key.order(:id).to_a
   end
 
+  def test_size_with_grouped_default_scope
+    tire = Class.new(ActiveRecord::Base) do
+      self.table_name = "tires"
+      default_scope { group(:id) }
+    end
+    model = Class.new(Car) do
+      def self.name = "Car"
+      has_many :grouped_tires, anonymous_class: tire, foreign_key: :car_id
+      has_many :limited_tires, -> { limit(1) }, anonymous_class: tire, foreign_key: :car_id
+    end
+    car = model.create!(name: "honda")
+    assert_equal 0, car.grouped_tires.size
+
+    2.times { tire.create!(car_id: car.id) }
+    car.reload
+    assert_equal 2, car.grouped_tires.size
+    assert_equal 1, car.limited_tires.size
+
+    car.grouped_tires.build
+    assert_equal 3, car.grouped_tires.size
+  end
+
   def test_size_without_selecting_the_cached_counter
     topic = Topic.select(:id).find(topics(:first).id)
 
@@ -1629,6 +1651,55 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     assert_not_predicate topic.replies, :loaded?
     assert_equal topics(:first).replies.to_a, topic.replies.to_a
+  end
+
+  def test_size_after_saving_a_built_record_with_cached_counter_and_no_inverse
+    topic = Topic.create!(title: "A topic")
+    replies = topic.approved_replies
+    assert_no_queries { assert_equal 0, replies.size }
+
+    replies.build(title: "A reply").save!
+    assert_equal 1, replies.size
+
+    replies.build(title: "Another reply")
+    topic.save!
+    assert_equal 2, replies.size
+  end
+
+  def test_size_after_destroying_a_record_with_cached_counter_and_no_inverse
+    replies = Topic.create!(title: "A topic").approved_replies
+    first, second, third = replies.create!([{ title: "1" }, { title: "2" }, { title: "3" }])
+
+    replies.destroy(first)
+    assert_equal 2, replies.size
+
+    second.destroy
+    assert_equal 1, replies.size
+
+    replies.destroy(third)
+    assert_equal 0, replies.size
+    assert_empty replies
+  end
+
+  def test_size_keeps_pending_changes_of_records_outside_of_the_scope
+    replies = Topic.create!(title: "A topic").approved_replies
+    reply = replies.create!(title: "A reply", approved: false)
+    reply.approved = true
+
+    assert_equal 0, replies.size
+    assert_includes replies.target, reply
+  end
+
+  def test_size_after_failing_to_create_a_record_with_cached_counter_and_no_inverse
+    model = Class.new(Topic) do
+      def self.name = "Topic"
+      has_many :wrong_replies, foreign_key: "parent_id", counter_cache: "replies_count"
+    end
+    topic = model.create!(title: "A topic")
+
+    assert_not_predicate topic.wrong_replies.create, :persisted?
+    assert_equal 0, topic.replies_count
+    assert_equal 1, topic.wrong_replies.size
   end
 
   def test_has_many_without_counter_cache_option
@@ -1922,6 +1993,15 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_difference "topic.reload.replies_count", -1 do
       topic.replies.clear
     end
+  end
+
+  def test_clearing_new_owner_with_counter_cache
+    topic = Topic.new(title: "New", replies: [topics(:second)])
+    topic.replies.clear
+    topic.save!
+
+    assert_equal 0, topic.reload.replies.count
+    assert_equal 0, topic.replies_count
   end
 
   def test_clearing_updates_counter_cache_when_inverse_counter_cache_is_a_symbol_with_dependent_destroy
@@ -2517,6 +2597,28 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal [], firm.clients.pluck(:name)
   end
 
+  def test_pluck_and_ids_on_new_record_keep_records_inserted_after_save_visible
+    [[:pluck, :name], [:ids]].each do |read|
+      firm = Firm.new(name: "Startup")
+      firm.clients.public_send(*read)
+      firm.save!
+      Client.insert!({ name: "Inserted", firm_id: firm.id, type: "Client" })
+
+      assert_equal ["Inserted"], firm.clients.map(&:name)
+    end
+  end
+
+  def test_ids_reader_on_new_record_keeps_records_inserted_after_save_visible
+    firm = Firm.new(name: "Startup")
+    assert_empty firm.client_ids
+    firm.save!
+    Client.insert!({ name: "Inserted", firm_id: firm.id, type: "Client" })
+
+    assert_equal 1, firm.clients.size
+    assert_not_empty firm.clients
+    assert_equal [Client.find_by!(name: "Inserted").id], firm.client_ids
+  end
+
   def test_ids_reader_cache_should_be_cleared_when_collection_is_deleted
     firm = companies(:first_firm)
     assert_equal [2, 3, 11], firm.client_ids
@@ -2527,6 +2629,43 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
   def test_get_ids_ignores_include_option
     assert_equal [readers(:michael_welcome).id], posts(:welcome).readers_with_person_ids
+  end
+
+  def test_get_ids_with_eager_load_returns_each_record_once
+    [
+      -> { eager_load(:comments).order(:id) },
+      -> { eager_load(:comments).order(:id).limit(2) },
+      -> { eager_load(:comments).where.not(comments: { id: nil }).order(:id) },
+      -> { eager_load(:comments).order("comments.id DESC") },
+      -> { includes(:comments).order(:id) },
+    ].each do |scope|
+      author_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "authors"
+        def self.name; "Author"; end
+        has_many :posts, scope, foreign_key: :author_id
+      end
+
+      author = author_class.find(authors(:david).id)
+      post_ids = author_class.find(author.id).posts.load.map(&:id)
+
+      assert_equal post_ids, author.post_ids
+      assert_equal post_ids.size, author.posts.size
+      assert_not_predicate author.posts, :loaded?
+    end
+  end
+
+  def test_get_ids_with_eager_load_leaves_out_unreferenced_joins
+    author_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+      def self.name; "Author"; end
+      has_many :posts, -> { eager_load(:comments) }, foreign_key: :author_id
+    end
+    author = author_class.find(authors(:david).id)
+
+    queries = capture_sql { author.post_ids }
+
+    assert_equal 1, queries.size
+    assert_no_match(/JOIN/, queries.first)
   end
 
   def test_get_ids_for_ordered_association
@@ -2891,28 +3030,18 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   end
 
   def test_defining_has_many_association_with_delete_all_dependency_lazily_evaluates_target_class
-    assert_not_called_on_instance_of(
-      ActiveRecord::Reflection::AssociationReflection,
-      :class_name,
-    ) do
-      class_eval(<<-EOF, __FILE__, __LINE__ + 1)
-        class DeleteAllModel < ActiveRecord::Base
-          has_many :nonentities, :dependent => :delete_all
-        end
-      EOF
+    model = Class.new(ActiveRecord::Base)
+
+    assert_not_called_on_instance_of(ActiveRecord::Reflection::AssociationReflection, :class_name) do
+      model.has_many :nonentities, dependent: :delete_all
     end
   end
 
   def test_defining_has_many_association_with_nullify_dependency_lazily_evaluates_target_class
-    assert_not_called_on_instance_of(
-      ActiveRecord::Reflection::AssociationReflection,
-      :class_name,
-    ) do
-      class_eval(<<-EOF, __FILE__, __LINE__ + 1)
-        class NullifyModel < ActiveRecord::Base
-          has_many :nonentities, :dependent => :nullify
-        end
-      EOF
+    model = Class.new(ActiveRecord::Base)
+
+    assert_not_called_on_instance_of(ActiveRecord::Reflection::AssociationReflection, :class_name) do
+      model.has_many :nonentities, dependent: :nullify
     end
   end
 

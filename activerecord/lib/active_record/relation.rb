@@ -73,7 +73,7 @@ module ActiveRecord
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value, :where_association_uses_subquery_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -100,6 +100,8 @@ module ActiveRecord
 
     def initialize_copy(other)
       @values = @values.dup
+      # #reset cancels the query, but the other relation still has to read it.
+      @future_result = nil
       reset
     end
 
@@ -362,6 +364,8 @@ module ActiveRecord
     end
 
     # Serializes the relation objects Array.
+    #
+    #: (Psych::Coder) -> void
     def encode_with(coder)
       coder.represent_seq(nil, records)
     end
@@ -502,28 +506,29 @@ module ActiveRecord
           timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
         end
       else
-        collection = if distinct_on_values.any?
+        query = if distinct_on_values.any?
           # The timestamp column doesn't have to be in a custom select, and
           # the select doesn't change which rows DISTINCT ON keeps.
           except(:select).distinct_on_subquery
         elsif eager_loading?
-          apply_join_dependency
+          subquery_without_joins || distinct_joined_records
         else
-          self
+          spawn
         end
+
+        query.order_values = query.fallback_order_values = [] unless query.has_limit_or_offset?
 
         with_connection do |c|
           column = c.visitor.compile(table[timestamp_column])
           select_values = "COUNT(*) AS #{model.adapter_class.quote_column_name("size")}, MAX(%s) AS timestamp"
 
-          if collection.has_limit_or_offset?
-            query = collection.select("#{column} AS collection_cache_key_timestamp")
-            query._select!(table[Arel.star]) if distinct_value && collection.select_values.empty?
+          if query.has_limit_or_offset? || distinct_merges_rows?(query)
+            query._select!(table[Arel.star]) if distinct_value && query.select_values.empty?
+            query._select!("#{column} AS collection_cache_key_timestamp")
             subquery_alias = "subquery_for_cache_key"
             subquery_column = "#{subquery_alias}.collection_cache_key_timestamp"
             arel = query.build_subquery(subquery_alias, select_values % subquery_column)
           else
-            query = collection.except(:order, :fallback_order)
             query.select_values = [select_values % column]
             arel = query.arel
           end
@@ -619,6 +624,8 @@ module ActiveRecord
     #
     #   # Update all books with 'Rails' in their title
     #   Book.where('title LIKE ?', '%Rails%').update_all(title: Arel.sql("title + ' - volume 1'"))
+    #
+    #: (String | Array[top] | Hash[String | Symbol, top]) -> Integer
     def update_all(updates)
       raise ArgumentError, "Empty list of attributes to change" if updates.blank?
 
@@ -644,7 +651,7 @@ module ActiveRecord
       end
 
       model.with_connection do |c|
-        arel = eager_loading? ? apply_join_dependency.arel : arel()
+        arel = arel_for_update_or_delete_all(updates)
         arel.source.left = table
 
         key = model.primary_key_definition.arel_columns(table)
@@ -1004,6 +1011,8 @@ module ActiveRecord
     #
     #   # For Posts by a given author increment the comment_count by 1.
     #   Post.where(author_id: author.id).update_counters(comment_count: 1)
+    #
+    #: (Hash[String | Symbol, top]) -> Integer
     def update_counters(counters)
       touch = counters.delete(:touch)
 
@@ -1099,7 +1108,7 @@ module ActiveRecord
       end
 
       model.with_connection do |c|
-        arel = eager_loading? ? apply_join_dependency.arel : arel()
+        arel = arel_for_update_or_delete_all
         arel.source.left = table
 
         key = model.primary_key_definition.arel_columns(table)
@@ -1127,6 +1136,8 @@ module ActiveRecord
     #
     #   # Delete multiple rows
     #   Todo.delete([2,3,4])
+    #
+    #: (top) -> Integer
     def delete(id_or_array)
       return 0 if id_or_array.nil? || (id_or_array.is_a?(Array) && id_or_array.empty?)
 
@@ -1157,6 +1168,8 @@ module ActiveRecord
     #   # Destroy multiple objects
     #   todos = [1,2,3]
     #   Todo.destroy(todos)
+    #
+    #: (top) -> (ActiveRecord::Base | Array[ActiveRecord::Base] | bool)?
     def destroy(id)
       if model.primary_key_definition.expects_multiple_ids?(id)
         find(id).each(&:destroy)
@@ -1344,6 +1357,8 @@ module ActiveRecord
     deprecate :joined_includes_values, deprecator: ActiveRecord.deprecator
 
     # Compares two relations for equality.
+    #
+    #: (top) -> bool
     def ==(other)
       case other
       when Associations::CollectionProxy, AssociationRelation
@@ -1352,6 +1367,8 @@ module ActiveRecord
         other.to_sql == to_sql
       when Array
         records == other
+      else
+        false
       end
     end
 
@@ -1400,13 +1417,106 @@ module ActiveRecord
       @values == model.unscoped.values
     end
 
+    def joins_tables? # :nodoc:
+      [joins_values, left_outer_joins_values, eager_load_values, includes_values].any?(&:any?)
+    end
+
+    # The table that the eager loaded association is joined as, maybe an alias.
+    def eager_loaded_table(name) # :nodoc:
+      apply_join_dependency(eager_loading: false) do |relation, join_dependency|
+        relation.arel
+        join_dependency.table_for(name)
+      end
+    end
+
     def has_limit_or_offset? # :nodoc:
       limit_value || offset_value
+    end
+
+    # Whether the order is on the relation's `:own` table alone or on a `:joined`
+    # one, where the rows of one record can have different values, so that DISTINCT
+    # does not merge them.
+    #
+    # It is `:function` if the order also calls a function without a column, such
+    # as RANDOM(). It can have another value for each joined row too, but reads
+    # none of them, so it can be left until the rows are merged.
+    #
+    # It is nil for an order it cannot tell, such as an SQL expression. That is
+    # left to DISTINCT with all of its joins, as MySQL raises an error for a
+    # window ordered only by RAND() or a position like 1.
+    def order_columns_source # :nodoc:
+      sources = effective_order_values.flat_map do |order|
+        column = order
+        column = column.expr while column.is_a?(Arel::Nodes::Ordering)
+
+        if column.is_a?(Arel::Attributes::Attribute)
+          column.relation == table ? :own : :joined
+        else
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          order.split(",").map { |term| order_term_source(term) }
+        end
+      end
+
+      if sources.include?(:joined)
+        :joined
+      elsif sources.all?(:own)
+        :own
+      elsif sources.all? { |source| source == :own || source == :function }
+        :function
+      end
+    end
+
+    def without_eager_load # :nodoc:
+      # For a statement that loads nothing from the eager loaded tables: one row per
+      # record, for a limit to count, or nil if it needs the joined rows. The joins
+      # are built to decide, as the scope of an association can add an inner join.
+      apply_join_dependency(eager_loading: false).without_removable_joins
+    end
+
+    # Returns nil if the relation needs its joins. Without them, there is one row
+    # per record already.
+    def without_removable_joins(order_source = order_columns_source) # :nodoc:
+      if order_source == :own && removable_joins?
+        except(:joins, :left_outer_joins, :distinct)
+      end
+    end
+
+    # The joins only repeat the values of the relation's own columns, and DISTINCT
+    # merges them again, also within each group. Returns self if it needs the joins.
+    def distinct_without_removable_joins(column_names) # :nodoc:
+      if own_columns?(column_names + group_values)
+        relation = except(:group).without_removable_joins&.distinct!
+        relation.group_values = group_values if relation
+      end
+
+      relation || self
+    end
+
+    def own_columns?(column_names) # :nodoc:
+      arel_columns(column_names, references: false).all? do |column|
+        column.is_a?(Arel::Attributes::Attribute) && column.relation == table
+      end
+    end
+
+    # Unlike #pluck, returns each record's key once, not once for each joined row.
+    def pluck_from_records(*column_names) # :nodoc:
+      relation = eager_loading? ? without_eager_load : except(:includes)
+      relation ? relation.pluck(*column_names) : pluck(*column_names).uniq
     end
 
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
       ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
         limits_per_record: !skip_limits_per_record_value)
+    end
+
+    # Joins given as SQL or Arel nodes, which keep the names written there.
+    def written_joins # :nodoc:
+      joins_values.filter_map do |join|
+        case join
+        when String then Arel::Nodes::StringJoin.new(Arel.sql(join.strip))
+        when Arel::Nodes::Join then join
+        end
+      end
     end
 
     class StrictLoadingScope # :nodoc:
@@ -1483,6 +1593,37 @@ module ActiveRecord
         if all_queries
           registry.set_global_current_scope(model, previous_global)
         end
+      end
+
+      def arel_for_update_or_delete_all(updates = {})
+        return arel unless eager_loading?
+
+        # SQL in the updates can refer to the joined tables.
+        if updates.is_a?(Hash) && updates.each_value.none? { |value| Arel.arel_node?(value) }
+          relation = without_eager_load
+        end
+
+        (relation || apply_join_dependency).arel
+      end
+
+      # Each row is distinct already if it is a whole record of the table.
+      def distinct_merges_rows?(relation)
+        return false if !relation.distinct_value || (group_values.any? && !eager_loading?)
+
+        primary_key.nil? || !relation.from_clause.empty? || relation.select_values.any? ||
+          relation.joins_values.any? || relation.left_outer_joins_values.any?
+      end
+
+      # The joined rows of a record are one record once loaded.
+      def distinct_joined_records
+        relation = apply_join_dependency
+
+        if primary_key && group_values.empty? && !relation.has_limit_or_offset?
+          relation.select_values = Array(primary_key)
+          relation.distinct!
+        end
+
+        relation
       end
 
       def _substitute_values(values)
@@ -1609,7 +1750,7 @@ module ActiveRecord
         referenced_tables = references_values.map(&:to_s) - [table.name.downcase]
         return false if referenced_tables.empty?
 
-        joined_tables = build_joins([]).flat_map do |join|
+        joined_tables = Associations::AliasTracker.unnest_joins(build_joins([])).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
             tables_in_string(join.string)
           else
@@ -1623,11 +1764,59 @@ module ActiveRecord
         !(referenced_tables - joined_tables).empty?
       end
 
+      # A term of an order that is only a column, with or without its table.
+      ORDER_COLUMN = /
+        \A\s*
+        (?:(?:["`\[]?(?<schema>[a-z_]\w*)["`\]]?\.)?["`\[]?(?<table>[a-z_]\w*)["`\]]?\.)?
+        ["`\[]?(?<column>[a-z_]\w*)["`\]]?
+        (?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?
+        \s*\z
+      /ix
+      private_constant :ORDER_COLUMN
+
+      # A term of an order that is only a function called without a column.
+      ORDER_FUNCTION = /\A\s*[a-z_]\w*\(\s*\d*\s*\)(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*\z/i
+      private_constant :ORDER_FUNCTION
+
+      def order_term_source(term)
+        table_name = table.name.downcase
+
+        if match = ORDER_COLUMN.match(term)
+          own =
+            if match[:schema]
+              table_name == "#{match[:schema]}.#{match[:table]}".downcase
+            elsif match[:table]
+              table_name.split(".").last == match[:table].downcase
+            else
+              model.column_names.any? { |name| name.casecmp?(match[:column]) }
+            end
+
+          own ? :own : :joined
+        elsif ORDER_FUNCTION.match?(term)
+          :function
+        elsif (tables_in_string(term) - [table_name, *table_name.split(".")]).any?
+          :joined
+        end
+      end
+
+      # Whether the joins can only repeat the rows of the relation's own table.
+      # It is all of the joins or none: with only some left out, the database
+      # can pick a worse plan for the others.
+      def removable_joins?
+        where_clause.references_only?(table) &&
+          # A FROM clause can repeat the records by itself.
+          from_clause.empty? &&
+          group_values.empty? && having_clause.empty? && distinct_on_values.empty? &&
+          # These are on the tables the query was written with.
+          !lock_value && optimizer_hints_values.empty? &&
+          build_joins([]).all?(Arel::Nodes::OuterJoin)
+      end
+
       def tables_in_string(string)
         return [] if string.blank?
         # always convert table names to downcase as in Oracle quoted table names are in uppercase
         # ignore raw_sql_ that is used by Oracle adapter as alias for limit/offset subqueries
-        string.scan(/[a-zA-Z_][.\w]+(?=.?\.)/).map!(&:downcase) - ["raw_sql_"]
+        string.scan(/[a-zA-Z_][.\w]*(?=.?\.)/).map!(&:downcase) - ["raw_sql_"]
       end
 
       def limited_count

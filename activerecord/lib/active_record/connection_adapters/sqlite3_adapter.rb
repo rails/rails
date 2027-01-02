@@ -261,6 +261,10 @@ module ActiveRecord
         true
       end
 
+      def materializes_nested_joins? # :nodoc:
+        true
+      end
+
       #: () -> bool
       def supports_window_functions?
         true
@@ -309,11 +313,14 @@ module ActiveRecord
 
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
+      #
+      #: () -> void
       def disconnect!
-        super
-
-        @raw_connection&.close rescue nil
-        @raw_connection = nil
+        @lock.synchronize do
+          super
+          @raw_connection&.close rescue nil
+          @raw_connection = nil
+        end
       end
 
       #: () -> bool
@@ -322,12 +329,19 @@ module ActiveRecord
       end
 
       # Returns the current database encoding format as a string, e.g. 'UTF-8'
+      #
+      #: () -> String
       def encoding
         any_raw_connection.encoding.to_s
       end
 
       #: () -> bool
       def supports_explain?
+        true
+      end
+
+      #: () -> bool
+      def supports_values_table? # :nodoc:
         true
       end
 
@@ -721,10 +735,22 @@ module ActiveRecord
 
           disable_referential_integrity do
             transaction do
+              last_sequence = last_autoincrement_sequence(table_name)
               move_table(table_name, altered_table_name, temporary: true)
               move_table(altered_table_name, table_name, &caller)
+              restore_autoincrement_sequence(table_name, last_sequence) if last_sequence
             end
           end
+        end
+
+        def last_autoincrement_sequence(table_name)
+          return unless query_value("SELECT 1 FROM main.sqlite_master WHERE name = 'sqlite_sequence'", materialize_transactions: true)
+
+          query_value("SELECT seq FROM main.sqlite_sequence WHERE name = #{quote(table_name)} COLLATE NOCASE")
+        end
+
+        def restore_autoincrement_sequence(table_name, sequence)
+          query_command("UPDATE main.sqlite_sequence SET seq = #{quote(sequence)} WHERE name = #{quote(table_name)} COLLATE NOCASE")
         end
 
         def move_table(from, to, options = {}, &block)

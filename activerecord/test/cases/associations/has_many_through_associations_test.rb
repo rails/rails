@@ -28,6 +28,7 @@ require "models/essay"
 require "models/category"
 require "models/categorization"
 require "models/member"
+require "models/member_detail"
 require "models/membership"
 require "models/club"
 require "models/program"
@@ -78,6 +79,24 @@ class NestedJoinCategorization < ActiveRecord::Base
   belongs_to :author, class_name: "NestedJoinAuthor", foreign_key: :author_id
   belongs_to :category
   has_many :author_categorizations, through: :author, source: :general_categorizations
+end
+
+class SourceTypeAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+
+  has_many :general_posts, -> { joins(:categories).where("categories.name": "General") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :general_taggings, through: :general_posts, source: :taggings
+  has_many :posts_of_general_taggings, through: :general_taggings, source: :taggable, source_type: "Post"
+
+  has_many :first_tagged_posts, -> { joins(:taggings).where("taggings.comment": "first") },
+    class_name: "Post", foreign_key: :author_id
+  has_many :first_taggings, through: :first_tagged_posts, source: :taggings
+  has_many :posts_of_first_taggings, through: :first_taggings, source: :taggable, source_type: "Post"
+
+  has_many :posts, foreign_key: :author_id
+  has_many :taggings_commented_first, through: :posts, source: :first_taggings
+  has_many :posts_of_taggings_commented_first, through: :taggings_commented_first, source: :taggable, source_type: "Post"
 end
 
 class CategoryWithThroughCounterCache < Category
@@ -174,6 +193,54 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))}/, sql)
 
     assert_equal [categories(:general)], authors(:david).nested_hash_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_reads_nested_strings_as_names
+    ["posts", ["posts"], [:categorizations, "posts"], [{ posts: "author" }, "categorizations"]].each do |nested|
+      author = Class.new(ActiveRecord::Base) do
+        def self.name = "Author"
+
+        has_many :welcome_categorizations, -> {
+          joins({ category: nested }, "INNER JOIN authors writers ON writers.id = categorizations.author_id")
+            .where("posts.title": "Welcome to the weblog").where("writers.name = 'David'")
+        }, class_name: "Categorization", foreign_key: :author_id
+        has_many :welcome_categories, through: :welcome_categorizations, source: :category
+      end.find(authors(:david).id)
+
+      assert_equal [categories(:general)], author.welcome_categories.uniq, nested.inspect
+    end
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_a_table
+    author = SourceTypeAuthor.find(authors(:david).id)
+    expected = [posts(:welcome), posts(:thinking)]
+
+    assert_equal expected, author.posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_general_taggings).find(author.id).posts_of_general_taggings.sort_by(&:id)
+    assert_equal [author] * 2, SourceTypeAuthor.joins(:posts_of_general_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_and_a_scope_that_joins_the_through_table
+    author = SourceTypeAuthor.find(authors(:bob).id)
+    # The scope picks the posts by one of their taggings, and all of them are read.
+    expected = [posts(:misc_by_bob)] * 3 + [posts(:other_by_bob)]
+
+    assert_equal expected, author.posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal expected.uniq, SourceTypeAuthor.eager_load(:posts_of_first_taggings).find(author.id).posts_of_first_taggings.sort_by(&:id)
+    assert_equal [author] * 4, SourceTypeAuthor.joins(:posts_of_first_taggings).where(id: author.id)
+  end
+
+  def test_nested_has_many_through_with_source_type_applies_the_scope_of_the_source_of_the_through_association
+    author = SourceTypeAuthor.find(authors(:mary).id)
+    # The tagging of `misc_by_mary` has no comment.
+    expected = [posts(:other_by_mary)]
+
+    assert_equal expected, author.posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.preload(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal expected, SourceTypeAuthor.eager_load(:posts_of_taggings_commented_first).find(author.id).posts_of_taggings_commented_first
+    assert_equal [author], SourceTypeAuthor.joins(:posts_of_taggings_commented_first).where(id: author.id)
   end
 
   def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
@@ -788,6 +855,22 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_size_with_counter_cache_shared_with_the_through_association
+    model = Class.new(Post) do
+      def self.name = "Post"
+      has_many :counted_tags, through: :taggings, source: :tag, counter_cache: :tags_count
+    end
+    general = tags(:general)
+    tags = model.create!(title: "title", body: "body").counted_tags
+    assert_no_queries { assert_equal 0, tags.size }
+
+    tags << general
+    assert_equal 1, tags.size
+
+    tags.destroy(general)
+    assert_equal 0, tags.size
+  end
+
   def test_update_counter_caches_on_destroy_with_indestructible_through_record
     post = posts(:welcome)
     tag  = post.indestructible_tags.create!(name: "doomed")
@@ -795,6 +878,39 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     assert_no_difference "post.reload.indestructible_tags_count" do
       posts(:welcome).indestructible_tags.destroy(tag)
+    end
+  end
+
+  def test_replacing_built_records_of_new_owner_with_counter_cache
+    post = Post.new(title: "Tagged", body: "Body")
+    post.taggings.build(tag: tags(:general))
+    post.tags = [tags(:misc)]
+    post.save!
+
+    assert_equal [tags(:misc)], post.reload.tags
+    assert_equal 1, post.tags_count
+  end
+
+  def test_removing_from_new_owner_with_counter_cache_incremented_in_memory
+    author = authors(:david)
+
+    [true, false].each do |partial_inserts|
+      Category.with(partial_inserts: partial_inserts) do
+        [
+          -> (category) { category.authors.clear },
+          -> (category) { category.authors.delete(author) },
+          -> (category) { category.authors = [] },
+        ].each do |remove|
+          category = CategoryWithThroughCounterCache.new(name: "New", authors: [author])
+          assert_equal 1, category.categorizations_count
+
+          remove.call(category)
+          category.save!
+
+          assert_empty category.reload.authors
+          assert_equal 0, category.categorizations_count.to_i
+        end
+      end
     end
   end
 
@@ -920,6 +1036,46 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     has_many :skimming_readers, -> { where(skimmer: [true, false]) }, class_name: "::Reader", foreign_key: :post_id
     has_many :skimming_people, through: :skimming_readers, source: :person, class_name: "::Person"
+
+    has_many :readers, class_name: "::Reader", foreign_key: :post_id
+    has_many :people_with_skimmer_set, -> { where(readers: { skimmer: [true, false] }) }, through: :readers, source: :person
+
+    has_many :second_readers, -> { order(:id).offset(1).limit(1) }, class_name: "::Reader", foreign_key: :post_id, limits_per_record: true
+    has_many :second_people_with_skimmer_set, -> { where(readers: { skimmer: [true, false] }) }, through: :second_readers, source: :person
+
+    has_many :offset_readers, -> { order(:id).offset(1).limit(1) }, class_name: "::Reader", foreign_key: :post_id, limits_per_record: false
+    has_many :offset_people_with_skimmer_set, -> { where(readers: { skimmer: [true, false] }) }, through: :offset_readers, source: :person
+
+    has_many :skimmers, -> { where(::Reader.arel_table[:skimmer].eq(true).and(::Reader.arel_table[:skimmer])) }, through: :readers, source: :person
+  end
+
+  class JoinConditionPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :readers, class_name: "::Reader", foreign_key: :post_id
+
+    first_post_id = ::Reader.arel_table[:first_post_id]
+    SCOPES = {
+      with_nil_in_list: -> { where(readers: { first_post_id: [1, nil] }) },
+      with_range: -> { where(readers: { first_post_id: 1..2 }) },
+      with_beginless_range: -> { where(readers: { first_post_id: ..2 }) },
+      with_not: -> { where.not(readers: { first_post_id: 3 }) },
+      with_not_in_list: -> { where.not(readers: { first_post_id: [3, 4] }) },
+      with_or: -> { where(readers: { first_post_id: 1 }).or(where(readers: { first_post_id: 2 })) },
+      with_target_condition: -> { where(first_post_id.lt(3).and(::Person.arel_table[:id].not_eq(nil))) },
+    }.freeze
+    SCOPES.each do |name, scope|
+      has_many :"people_#{name}", scope, through: :readers, source: :person
+    end
+  end
+
+  class ArrayWherePerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    belongs_to :number1_fan, class_name: name
+    has_many :agents, class_name: name, foreign_key: :primary_contact_id
+    has_many :fans_with_gender, -> { where(gender: ["M", "F"]) }, through: :agents, source: :number1_fan
   end
 
   def test_through_record_does_not_receive_array_where_values_from_through_scope
@@ -930,6 +1086,212 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     reader = Reader.where(post_id: post.id, person_id: person.id).last
     assert_not_nil reader
     assert_equal false, reader.skimmer
+  end
+
+  def test_delete_keeps_through_records_outside_array_where_values
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    post.readers.create!(person: person, skimmer: true)
+    other_reader = post.readers.create!(person: person, skimmer: nil)
+
+    post.people_with_skimmer_set.delete(person)
+
+    assert_equal [other_reader], post.readers.reload
+  end
+
+  JoinConditionPost::SCOPES.each_key do |name|
+    define_method(:"test_delete_keeps_through_records_outside_the_scope_#{name}") do
+      post = JoinConditionPost.create!(title: "title", body: "body")
+      person = people(:david)
+      post.readers.create!(person: person, first_post_id: 1)
+      other_reader = post.readers.create!(person: person, first_post_id: 3)
+
+      assert_equal [person], post.association(:"people_#{name}").reader
+      post.association(:"people_#{name}").reader.delete(person)
+
+      assert_equal [other_reader], post.readers.reload
+    end
+  end
+
+  def test_delete_with_array_where_values_through_an_offset
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    first_reader = post.readers.create!(person: person, skimmer: nil)
+    post.readers.create!(person: person, skimmer: true)
+
+    assert_equal [person], post.second_people_with_skimmer_set
+    post.second_people_with_skimmer_set.delete(person)
+
+    assert_equal [first_reader], post.readers.reload
+  end
+
+  def test_delete_with_array_where_values_through_an_offset_not_per_record
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    post.readers.create!(person: person, skimmer: true)
+    other_reader = post.readers.create!(person: person, skimmer: nil)
+
+    post.offset_people_with_skimmer_set.delete(person)
+
+    assert_includes post.readers.reload, other_reader
+  end
+
+  def test_delete_with_array_where_values_on_the_target_of_a_self_join
+    person = ArrayWherePerson.create!(first_name: "person")
+    fan = ArrayWherePerson.create!(first_name: "fan", gender: "F")
+    agent = person.agents.create!(first_name: "agent", number1_fan: fan)
+
+    assert_equal [fan], person.fans_with_gender
+    person.fans_with_gender.delete(fan)
+
+    assert_not ArrayWherePerson.exists?(agent.id)
+    assert ArrayWherePerson.exists?(fan.id)
+  end
+
+  def test_delete_with_an_attribute_as_a_condition_in_the_scope
+    post = ArrayWherePost.create!(title: "title", body: "body")
+    person = people(:david)
+    post.readers.create!(person: person, skimmer: true)
+    other_reader = post.readers.create!(person: person, skimmer: false)
+
+    post.skimmers.delete(person)
+
+    assert_equal [other_reader], post.readers.reload
+  end
+
+  class LimitedThroughPerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    with_options class_name: "::Reference", foreign_key: :person_id do
+      has_many :references
+      has_many :first_references, -> { order(:id).limit(2) }, limits_per_record: true
+      has_many :second_references, -> { order(:id).offset(1).limit(1) }, limits_per_record: true
+      has_one :last_reference, -> { order(id: :desc) }, limits_per_record: true
+    end
+
+    with_options source: :job do
+      has_many :first_jobs, through: :first_references
+      has_many :first_jobs_destroy, through: :first_references, dependent: :destroy
+      has_many :first_jobs_nullify, through: :first_references, dependent: :nullify
+      has_many :second_jobs, through: :second_references
+      has_many :last_jobs, through: :last_reference
+    end
+  end
+
+  def create_limited_through_person
+    person = LimitedThroughPerson.create!(first_name: "person")
+    person.references.create!([{ job: jobs(:unicyclist) }, { job: jobs(:magician) }, { job: jobs(:unicyclist) }])
+    person
+  end
+
+  def test_delete_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.delete(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_destroy_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_destroy = [jobs(:magician)]
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.delete(jobs(:unicyclist))
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_destroy_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify.destroy(jobs(:unicyclist))
+
+    assert_equal [jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_replace_with_dependent_nullify_keeps_a_through_record_the_limit_does_not_pick
+    person = create_limited_through_person
+
+    person.first_jobs_nullify = [jobs(:magician)]
+
+    assert_equal [nil, jobs(:magician).id, jobs(:unicyclist).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  def test_delete_through_an_offset_deletes_the_through_record_it_picks
+    person = create_limited_through_person
+
+    person.second_jobs.delete(jobs(:unicyclist))
+    assert_equal 3, person.references.count
+
+    person.second_jobs.delete(jobs(:magician))
+    assert_equal [jobs(:unicyclist).id] * 2, person.references.pluck(:job_id)
+  end
+
+  def test_delete_through_a_has_one_deletes_the_through_record_its_order_picks
+    person = create_limited_through_person
+
+    person.last_jobs.delete(jobs(:magician))
+    assert_equal 3, person.references.count
+
+    person.last_jobs.delete(jobs(:unicyclist))
+    assert_equal [jobs(:unicyclist).id, jobs(:magician).id], person.references.order(:id).pluck(:job_id)
+  end
+
+  class LimitedThroughOrder < Cpk::Order
+    has_many :first_books, -> { order(:id).limit(2) }, class_name: "Cpk::Book", foreign_key: [:shop_id, :order_id],
+      limits_per_record: true
+    has_many :first_authors, through: :first_books, source: :author
+  end
+
+  def test_delete_through_a_limit_on_a_composite_primary_key
+    order = LimitedThroughOrder.create!(id: [1, 2_000])
+    author, other_author = Cpk::Author.create!(name: "a"), Cpk::Author.create!(name: "b")
+    order.books.create!(id: [author.id, 2_001])
+    order.books.create!(id: [other_author.id, 2_002])
+    order.books.create!(id: [author.id, 2_003])
+
+    order.first_authors.delete(author)
+
+    assert_equal [2_002, 2_003], order.books.reload.map(&:id_value).sort
   end
 
   def test_associate_with_create_and_no_options
@@ -1433,6 +1795,159 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [person], post.people
   end
 
+  def test_has_many_through_reads_records_inserted_after_an_empty_read_on_new_owner
+    reads = [-> { _1.people.empty? }, -> { _1.people.include?(people(:michael)) }, -> { _1.person_ids }]
+    reads << -> { _1.people.pluck(:first_name) } << -> { _1.people.ids }
+    reads << -> { _1.people.one? } << -> { _1.people.many? } << -> { _1.people.pick(:first_name) }
+    reads << -> { _1.people.cache_key } << -> { _1.people.find_each { } }
+
+    reads.each do |read|
+      post = Post.new(title: "t", body: "b")
+      read.call(post)
+      post.save!
+      Reader.insert!({ post_id: post.id, person_id: people(:michael).id })
+
+      assert_equal [people(:michael)], post.people
+    end
+  end
+
+  def test_has_many_through_reads_records_inserted_after_checking_built_records_on_new_owner
+    [-> { _1.size }, -> { _1.empty? }, -> { _1.include?(people(:michael)) }].each do |read|
+      post = Post.new(title: "t", body: "b")
+      built = post.people.build(first_name: "Built")
+      read.call(post.people)
+      post.save!
+      Reader.insert!({ post_id: post.id, person_id: people(:michael).id })
+
+      assert_equal [built, people(:michael)].to_set, post.people.to_set
+    end
+  end
+
+  def test_has_many_through_keeps_through_records_built_after_it_was_loaded_on_new_owner
+    post = Post.new(title: "t", body: "b")
+    assert_empty post.people.to_a
+    post.readers.build(person: people(:michael))
+    assert_not_empty post.people
+    post.save!
+
+    assert_equal [people(:michael)], post.people
+  end
+
+  def test_has_many_through_keeps_built_records_when_read_while_the_new_owner_is_saved
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      def self.name = "Post"
+      after_create { categories.to_a }
+      has_and_belongs_to_many :categories
+    end
+
+    [:before, :after].each do |read|
+      post = post_class.new(title: "t", body: "b")
+      post.categories.to_a if read == :before
+      built = post.categories.build(name: "Built")
+      built.save!
+      post.categories.to_a if read == :after
+      post.save!
+
+      assert_equal [built], post.reload.categories, "read #{read} build"
+    end
+
+    [-> { _1.one? { true } }, -> { _1.one?(Category) }, -> { _1.many? { true } }].each do |read|
+      post = post_class.new(title: "t", body: "b")
+      read.call(post.categories)
+      built = post.categories.build(name: "Built")
+      built.save!
+      post.save!
+
+      assert_equal [built], post.reload.categories
+    end
+
+    post = post_class.new(title: "t", body: "b")
+    built = post.categories.build(name: "Built")
+    assert_equal ["Built"], post.categories.pluck(:name)
+    built.save!
+    post.save!
+
+    assert_equal [built], post.reload.categories
+  end
+
+  def test_has_many_through_does_not_read_source_records_of_cleared_foreign_keys
+    post = Post.new
+    reader = post.readers.build(person: people(:michael))
+    reader.person_id = nil
+
+    assert_empty post.people.to_a
+    assert_nil reader.person
+  end
+
+  def test_has_many_through_does_not_read_source_records_of_cleared_foreign_types
+    tag = Tag.new
+    tagging = tag.taggings.build(taggable: posts(:welcome))
+    tagging.taggable_type = nil
+
+    assert_empty tag.tagged_posts
+  end
+
+  def test_has_many_through_does_not_read_through_records_of_cleared_foreign_keys
+    organization = organizations(:nsa)
+    organization.member_details.create!
+    detail = MemberDetail.new(organization: organization)
+    detail.organization_id = nil
+
+    assert_empty detail.organization_member_details
+  end
+
+  def test_has_many_through_reads_nested_source_records_by_the_current_foreign_key
+    post_class = Class.new(Post) do
+      def self.name = "Post"
+      has_many :author_taggings, through: :categorizations, source: :post_taggings
+    end
+    post = post_class.new
+    categorization = post.categorizations.build(author_id: authors(:david).id)
+    assert_not_empty post.author_taggings
+    categorization.author_id = nil
+
+    assert_empty post.author_taggings
+  end
+
+  def test_has_many_through_does_not_keep_the_scope_of_a_changed_foreign_key
+    post = Post.new
+    reader = post.readers.build(person_id: people(:michael).id)
+
+    Person.all.scoping do
+      assert_equal [people(:michael)], post.people.to_a
+      reader.person_id = people(:david).id
+      assert_equal [people(:david)], post.people.to_a
+    end
+  end
+
+  def test_has_many_through_does_not_load_the_source_association_of_new_records
+    author_class = Class.new(Author) do
+      def self.name = "Author"
+      has_many :post_taggings, through: :posts, source: :tagging
+    end
+    author = author_class.new(name: "Jane")
+    post = author.posts.build(title: "t", body: "b")
+    comment = post.comments.build(body: "built")
+    assert_equal [comment], author.comments
+    assert_empty author.post_taggings
+    author.save!
+    Comment.insert!({ post_id: post.id, body: "inserted" })
+    tagging = Tagging.create!(tag: tags(:general), taggable_id: post.id, taggable_type: "Post")
+
+    assert_equal ["built", "inserted"], post.comments.map(&:body).sort
+    assert_equal tagging, post.tagging
+  end
+
+  def test_nested_has_many_through_does_not_load_the_through_association_of_new_owner
+    author = Author.new(name: "Jane")
+    assert_empty author.tagging_tags
+    author.save!
+    author.posts.create!(title: "t", body: "b").taggings.create!(tag: tags(:general))
+
+    assert_equal [tags(:general)], author.taggings.map(&:tag)
+  end
+
   def test_has_many_through_does_not_repeat_added_records_in_memory
     post = Post.new
     built = post.readers.build.build_person
@@ -1583,6 +2098,25 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal expected, categorizations(:david_welcome_general).general_essays_by_sql
     assert_equal expected, Categorization.preload(:general_essays_by_sql).find(1).general_essays_by_sql
     assert_equal expected, Categorization.eager_load(:general_essays_by_sql).find(1).general_essays_by_sql
+  end
+
+  def test_has_many_through_with_through_scope_comparing_own_column_with_joined_table
+    expected = [categories(:general)]
+    assert_equal expected, authors(:david).own_post_categories
+    assert_equal expected, Author.preload(:own_post_categories).find(1).own_post_categories
+    assert_equal expected, Author.eager_load(:own_post_categories).find(1).own_post_categories
+    assert_equal [authors(:david), authors(:bob)], Author.joins(:own_post_categories).order(:id).to_a
+
+    assert_empty authors(:mary).own_post_categories
+  end
+
+  def test_has_many_through_with_source_scope_comparing_own_column_with_joined_table
+    expected = [categorizations(:david_welcome_general)]
+    assert_equal expected, author_addresses(:david_address).own_post_categorizations
+    assert_equal expected, AuthorAddress.preload(:own_post_categorizations).find(1).own_post_categorizations
+    assert_equal expected, AuthorAddress.eager_load(:own_post_categorizations).find(1).own_post_categorizations
+
+    assert_empty author_addresses(:mary_address).own_post_categorizations
   end
 
   def test_duplicated_has_many_through_with_through_scope_with_joins

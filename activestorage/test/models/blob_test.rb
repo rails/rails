@@ -503,7 +503,7 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     blob = create_blob
 
     blob.purge
-    assert_not ActiveStorage::Blob.service.exist?(blob.key)
+    assert_false ActiveStorage::Blob.service.exist?(blob.key)
   end
 
   test "purge deletes variants from external service with the purge_later" do
@@ -518,7 +518,7 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     create_blob.tap do |blob|
       User.create! name: "DHH", avatar: blob
       assert_no_difference(-> { ActiveStorage::Blob.count }) { blob.purge }
-      assert ActiveStorage::Blob.service.exist?(blob.key)
+      assert_true ActiveStorage::Blob.service.exist?(blob.key)
     end
   end
 
@@ -550,6 +550,18 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
 
     assert_not blob.valid?
     assert_equal ["is invalid"], blob.errors[:service_name]
+  end
+
+  test "attaching to a blob whose metadata JSON was written by the database saves the attachment" do
+    blob = create_blob
+    ActiveStorage::Blob.where(id: blob.id).update_all("metadata = #{ActiveStorage::Blob.lease_connection.quote('{"identified": true, "analyzed": true}')}")
+    blob = ActiveStorage::Blob.find(blob.id)
+
+    assert_predicate blob, :analyzed?
+    assert_not_predicate blob, :changed?
+
+    blob.preview_image.attach(io: StringIO.new("preview"), filename: "preview.png", content_type: "image/png")
+    assert_predicate ActiveStorage::Blob.find(blob.id).preview_image, :attached?
   end
 
   test "sync_metadata uploads metadata to service" do

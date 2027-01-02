@@ -2019,7 +2019,9 @@ class HeaderOrLegacyTokenProtectionControllerTest < ActionController::TestCase
   test "logs warning when falling back to CSRF token" do
     initialize_csrf_token
     @controller.stub :form_authenticity_token, @token do
-      post :index, params: { custom_authenticity_token: @token }
+      assert_notification("csrf_token_fallback.action_controller", action: "index") do
+        post :index, params: { custom_authenticity_token: @token }
+      end
       assert_response :success
     end
   end
@@ -2055,6 +2057,44 @@ class HeaderOrLegacyTokenProtectionControllerTest < ActionController::TestCase
       ensure
         ActionController::Base.forgery_protection_origin_check = old_setting
       end
+    end
+end
+
+class RequestForgeryProtectionOutsideControllerTest < ActiveSupport::TestCase
+  class TokenVerifier
+    def self.config
+      @config ||= ActiveSupport::InheritableOptions.new
+    end
+
+    def config
+      self.class.config
+    end
+
+    include ActionController::RequestForgeryProtection
+
+    attr_accessor :request
+    delegate :params, :session, to: :request
+  end
+
+  test "falls back to the token in a class that is not a controller" do
+    token = Base64.urlsafe_encode64("railstestrailstestrailstestrails")
+    other_token = Base64.urlsafe_encode64("testrailstestrailstestrailstestr")
+
+    assert_notification("csrf_token_fallback.action_controller", action: nil) do
+      assert verified_request?(token, session_token: token)
+    end
+    assert_not verified_request?(other_token, session_token: token)
+  end
+
+  private
+    def verified_request?(token, session_token:)
+      verifier = TokenVerifier.new
+      verifier.request = ActionDispatch::TestRequest.create(
+        "REQUEST_METHOD" => "POST",
+        "rack.session" => { _csrf_token: session_token },
+        "action_dispatch.request.parameters" => { "authenticity_token" => token }.with_indifferent_access
+      )
+      verifier.send(:verified_request?)
     end
 end
 

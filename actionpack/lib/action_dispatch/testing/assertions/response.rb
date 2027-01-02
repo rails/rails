@@ -72,6 +72,8 @@ module ActionDispatch
       # Asserts that the given +text+ is present somewhere in the response body.
       #
       #     assert_in_body fixture(:name).description
+      #
+      #: (String) -> void
       def assert_in_body(text)
         assert_match(/#{Regexp.escape(text)}/, @response.body)
       end
@@ -79,6 +81,8 @@ module ActionDispatch
       # Asserts that the given +text+ is not present anywhere in the response body.
       #
       #     assert_not_in_body fixture(:name).description
+      #
+      #: (String) -> void
       def assert_not_in_body(text)
         assert_no_match(/#{Regexp.escape(text)}/, @response.body)
       end

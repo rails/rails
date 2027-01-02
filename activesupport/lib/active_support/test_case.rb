@@ -54,6 +54,8 @@ module ActiveSupport
       # * `:parallel` (to run tests in parallel)
       # * `:sorted`   (to run tests alphabetically by method name)
       # * `:alpha`    (equivalent to `:sorted`)
+      #
+      #: ((:random | :parallel | :sorted | :alpha)?) -> void
       def test_order=(new_order)
         ActiveSupport.test_order = new_order
       end

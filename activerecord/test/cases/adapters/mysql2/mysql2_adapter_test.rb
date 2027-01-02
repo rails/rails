@@ -37,6 +37,24 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
     connection&.disconnect!
   end
 
+  if Process.respond_to?(:fork)
+    def test_discarded_connection_does_not_break_a_new_connection_in_a_forked_child
+      assert_predicate @conn, :active?
+
+      pid = fork do
+        connection = ActiveRecord::Base.lease_connection
+        connection.connect!
+        GC.start
+        # Not a query, which would reconnect and hide the lost connection.
+        exit!(connection.active?)
+      end
+      _, status = Process.waitpid2(pid)
+
+      assert_predicate status, :success?
+      assert_predicate @conn, :active?
+    end
+  end
+
   def test_connection_error
     error = assert_raises ActiveRecord::ConnectionNotEstablished do
       ActiveRecord::ConnectionAdapters::Mysql2Adapter.new(socket: File::NULL, prepared_statements: false).connect!
@@ -166,13 +184,13 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
   def test_database_exists_returns_false_if_database_does_not_exist
     db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
     config = db_config.configuration_hash.merge(database: "inexistent_activerecord_unittest")
-    assert_not ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(config),
+    assert_false ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(config),
       "expected database to not exist"
   end
 
   def test_database_exists_returns_true_when_the_database_exists
     db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
-    assert ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(db_config.configuration_hash),
+    assert_true ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(db_config.configuration_hash),
       "expected database #{db_config.database} to exist"
   end
 
@@ -202,6 +220,26 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
   def test_columns_for_distinct_blank_not_nil_orders
     assert_equal "posts.created_at AS alias_0, posts.id",
       @conn.columns_for_distinct("posts.id", ["posts.created_at desc", "", "   "])
+  end
+
+  def test_columns_for_distinct_with_direction_in_string_literal
+    sql = "CASE WHEN posts.title = 'it''s a desc b' THEN 0 ELSE 1 END"
+    expected = "#{sql} AS alias_0, posts.id"
+
+    assert_equal expected, @conn.columns_for_distinct("posts.id", ["#{sql} DESC"])
+    assert_equal expected, @conn.columns_for_distinct("posts.id", [Arel.sql(sql).desc])
+  end
+
+  def test_columns_for_distinct_with_direction_or_apostrophe_in_other_quotes
+    [
+      %q{FIELD(posts.title, "it's")},
+      %q{FIELD(posts.title, "it's ""in desc order""")},
+      %q{FIELD(posts.title, "it's \"in desc order\"")},
+      "posts.`it's in desc order`",
+    ].each do |sql|
+      assert_equal "#{sql}, FIELD(posts.title, 'x') AS alias_0, posts.id",
+        @conn.columns_for_distinct("posts.id", ["#{sql} DESC, FIELD(posts.title, 'x') DESC"])
+    end
   end
 
   def test_columns_for_distinct_with_arel_order

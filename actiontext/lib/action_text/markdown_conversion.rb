@@ -28,6 +28,8 @@ module ActionText
     # NOTE: text inside `<action-text-markdown>` elements is emitted without escaping, so this
     # method is not safe for untrusted content. Convert user-supplied markup through
     # ActionText::Content, which strips those elements while canonicalizing.
+    #
+    #: (Nokogiri::XML::Node) -> String
     def node_to_markdown(node)
       BottomUpReducer.new(node).reduce do |n, child_values|
         markdown_for_node(n, child_values)
@@ -41,6 +43,8 @@ module ActionText
     # emits it without escaping. Only Action Text may do that, so ActionText::Content unwraps
     # the element while canonicalizing: anything carrying it at that point came from outside
     # the framework.
+    #
+    #: (ActionText::Fragment) -> ActionText::Fragment
     def fragment_by_unwrapping_raw_markdown_tags(fragment)
       ActionText::Fragment.wrap(fragment).update do |source|
         source.css(RAW_MARKDOWN_TAG_NAME).each do |node|
@@ -97,6 +101,8 @@ module ActionText
     # MarkdownConversion.escape_markdown_text("**Important**")
     # # => "\\*\\*Important\\*\\*"
     # ```
+    #
+    #: (String) -> String
     def escape_markdown_text(text)
       normalize_line_endings(text).gsub(MARKDOWN_METACHARACTERS) { |c| "\\#{c}" }
     end
@@ -253,12 +259,15 @@ module ActionText
       end
 
       def visit_tr(node, child_values)
+        # An empty row (e.g. `<tr></tr>`) renders as a header-less, separator-less
+        # `|  |` line, so skip it the way empty `<li>` elements are skipped.
+        return "" if node.element_children.empty?
+
         # lexxy does not emit `thead`, so we need to infer header rows from `tr` contents
         if node.element_children.all? { |cell| cell.name == "th" }
           visit__table_header_row(node, child_values)
         else
-          cells = child_values_for_elements(node, child_values).map { |v| stringify(v).strip }
-          "| #{cells.join(" | ")} |\n"
+          "| #{table_row_cells(node, child_values).join(" | ")} |\n"
         end
       end
 
@@ -316,10 +325,16 @@ module ActionText
       alias_method :visit_style, :visit__unsupported
 
       def visit__table_header_row(node, child_values)
-        cells = child_values_for_elements(node, child_values).map { |v| stringify(v).strip }
+        cells = table_row_cells(node, child_values)
         row = "| #{cells.join(" | ")} |\n"
         separator = "| #{Array.new(cells.size, "---").join(" | ")} |\n"
         "#{row}#{separator}"
+      end
+
+      # A raw newline inside a Markdown table row ends the row, so flatten inline
+      # breaks (e.g. `<br>`) to spaces to keep every cell on a single line.
+      def table_row_cells(node, child_values)
+        child_values_for_elements(node, child_values).map { |v| flatten_to_inline(stringify(v)).strip }
       end
 
       def list_item_lines(list_node, child_values, prefix:)

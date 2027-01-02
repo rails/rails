@@ -249,6 +249,8 @@ module ActionView # :nodoc:
       # `:herb`, or a class. With `:herb`, templates with the HTML
       # format compile through Herb and every other format compiles through Erubi.
       # Defaults to Erubi.
+      #
+      #: (:erubi | :herb | Class) -> void
       def erb_implementation=(implementation)
         ActionView::Template::Handlers::ERB.erb_implementation =
           case implementation
@@ -302,6 +304,8 @@ module ActionView # :nodoc:
 
     # The view's config copy is built on first read: most requests never
     # touch it, and the copy would otherwise be allocated per rendering.
+    #
+    #: () -> ActiveSupport::InheritableOptions
     def config
       @_config ||= if (controller = @_controller) && controller.respond_to?(:config)
         controller.config.inheritable_copy

@@ -71,6 +71,15 @@ class Author < ActiveRecord::Base
     source: :comments,
     disable_joins: true
 
+  has_many :ratings_of_comments_of_posts_ordered_by_default,
+    through: :comments_of_posts_ordered_by_default,
+    source: :ratings
+
+  has_many :no_joins_ratings_of_comments_of_posts_ordered_by_default,
+    through: :comments_of_posts_ordered_by_default,
+    source: :ratings,
+    disable_joins: true
+
   has_many :scoped_comments,
     -> { select(:id, :post_id, :body).includes(:ratings).order(id: :desc).limit(2).readonly.strict_loading },
     through: :posts,
@@ -84,6 +93,17 @@ class Author < ActiveRecord::Base
 
   has_many :no_joins_scoped_comments_of_posts_ordered_by_default,
     -> { select(:id, :body).includes(:ratings).readonly.strict_loading },
+    through: :posts_ordered_by_default,
+    source: :comments,
+    disable_joins: true
+
+  has_many :limited_comments_of_posts_ordered_by_default,
+    -> { offset(1).limit(2) },
+    through: :posts_ordered_by_default,
+    source: :comments
+
+  has_many :no_joins_limited_comments_of_posts_ordered_by_default,
+    -> { offset(1).limit(2) },
     through: :posts_ordered_by_default,
     source: :comments,
     disable_joins: true
@@ -187,6 +207,20 @@ class Author < ActiveRecord::Base
   has_many :hello_post_comments, through: :hello_posts, source: :comments
   has_many :posts_with_no_comments, -> { where("comments.id" => nil).includes(:comments) }, class_name: "Post"
   has_many :posts_with_no_comments_2, -> { left_joins(:comments).where("comments.id": nil) }, class_name: "Post"
+  has_many :posts_missing_comments, -> { where.missing(:comments) }, class_name: "Post"
+  has_many :posts_with_no_comments_by_string_joins, -> {
+    joins("LEFT OUTER JOIN comments ON comments.post_id = posts.id").where("comments.id": nil)
+  }, class_name: "Post"
+  has_many :posts_with_no_comments_by_arel_joins, -> {
+    comments = Comment.arel_table
+    on = comments.create_on(comments[:post_id].eq(Post.arel_table[:id]))
+    joins(comments.create_join(comments, on, Arel::Nodes::OuterJoin)).where("comments.id": nil)
+  }, class_name: "Post"
+  has_many :tags_of_posts_missing_comments, through: :posts_missing_comments, source: :tags
+  # The join of the scope is on a table of the chain.
+  has_many :comments_without_post_author_essays, -> {
+    joins("LEFT OUTER JOIN essays ON essays.writer_id = posts.title").where("essays.id": nil)
+  }, through: :posts, source: :comments
 
   has_many :hello_posts_with_hash_conditions, -> { where(body: "hello") }, class_name: "Post"
   has_many :hello_post_comments_with_hash_conditions, through: :hello_posts_with_hash_conditions, source: :comments
@@ -234,6 +268,11 @@ class Author < ActiveRecord::Base
 
   has_many :posted_categorizations, -> { joins(:category, :post).where("posts.title": "Welcome to the weblog") }, class_name: "Categorization"
   has_many :posted_categories, through: :posted_categorizations, source: :category
+
+  has_many :own_post_categorizations, -> {
+    joins(:post).where(Categorization.arel_table[:author_id].eq(Post.arel_table[:author_id]))
+  }, class_name: "Categorization"
+  has_many :own_post_categories, through: :own_post_categorizations, source: :category
 
   has_many :special_categories_with_conditions, -> { where(categorizations: { special: true }) }, through: :categorizations, source: :category
   has_many :nonspecial_categories_with_conditions, -> { where(categorizations: { special: false }) }, through: :categorizations, source: :category
@@ -408,6 +447,7 @@ end
 
 class AuthorAddress < ActiveRecord::Base
   has_one :author
+  has_many :own_post_categorizations, through: :author
 
   def self.destroyed_author_address_ids
     @destroyed_author_address_ids ||= []

@@ -32,13 +32,18 @@ module Arel # :nodoc: all
       Lateral
       Limit
       Lock
-      Not
       Offset
       On
       OptimizerHints
       RollUp
     }.each do |name|
       const_set(name, Class.new(Unary))
+    end
+
+    class Not < Unary
+      def fetch_attribute(&)
+        Arel.fetch_attribute(expr, &)
+      end
     end
   end
 end

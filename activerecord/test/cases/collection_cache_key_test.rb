@@ -3,11 +3,13 @@
 require "cases/helper"
 require "models/computer"
 require "models/developer"
+require "models/mentor"
 require "models/project"
 require "models/topic"
 require "models/post"
 require "models/comment"
 require "models/ship"
+require "models/cpk"
 
 module ActiveRecord
   class CollectionCacheKeyTest < ActiveRecord::TestCase
@@ -104,6 +106,93 @@ module ActiveRecord
     test "cache_key for loaded relation with includes" do
       comments = Comment.includes(:post).where("posts.type": "Post").load
       assert_match(/\Acomments\/query-(\h+)-(\d+)-(\d+)\z/, comments.cache_key)
+    end
+
+    test "cache_key with eager_load counts each record once" do
+      developers = Developer.eager_load(:projects)
+      with_projects = developers.where("projects.name": ["Active Record", "Active Controller"])
+
+      [
+        developers,
+        developers.order("projects.name"),
+        developers.order(:id).limit(2),
+        with_projects,
+        with_projects.order("projects.name", :id).limit(2),
+      ].each do |relation|
+        assert_equal relation.spawn.load.cache_key, relation.cache_key
+      end
+    end
+
+    test "cache_key with eager_load and a composite primary key counts each record once" do
+      order = Cpk::Order.create!(shop_id: 1)
+      order.books.create!(id: [1, 100], title: "a")
+      order.books.create!(id: [1, 101], title: "b")
+
+      orders = Cpk::Order.eager_load(:books).where("cpk_books.title": ["a", "b"])
+
+      assert_equal orders.spawn.load.cache_key, orders.cache_key
+    end
+
+    test "cache_key with eager_load leaves out unreferenced joins" do
+      developers = Developer.eager_load(:projects)
+
+      with_collection_cache_versioning do
+        [developers, developers.order(:id).limit(2)].each do |relation|
+          queries = capture_sql { relation.cache_version }
+
+          assert_equal 1, queries.size
+          assert_no_match(/JOIN/, queries.first)
+        end
+      end
+    end
+
+    test "cache_version with eager_load, distinct and a limit is the same before and after loading" do
+      developers = Developer.eager_load(:mentor).distinct.order(:salary).limit(10)
+
+      with_collection_cache_versioning do
+        [:salary, "salary", "developers.salary"].each do |column|
+          relation = developers.select(column, :mentor_id, :updated_at)
+
+          assert_equal relation.spawn.load.cache_version, relation.cache_version
+        end
+      end
+    end
+
+    test "cache_key with joins and distinct counts each record once" do
+      developers = Developer.joins(:projects).distinct
+
+      [
+        developers,
+        developers.order(:name),
+        developers.select("developers.*", "projects.name AS project_name"),
+        developers.eager_load(:projects),
+      ].each do |relation|
+        assert_equal relation.spawn.load.cache_key, relation.cache_key
+      end
+    end
+
+    test "cache_key with distinct and an order on a joined table" do
+      developers = Developer.joins(:projects).distinct
+
+      assert_equal developers.cache_key[/-\d+-\d+\z/], developers.order("projects.name").cache_key[/-\d+-\d+\z/]
+    end
+
+    test "cache_key with distinct and without joins doesn't need a subquery" do
+      with_collection_cache_versioning do
+        [Developer.distinct, Developer.distinct.includes(:projects)].each do |relation|
+          queries = capture_sql { relation.cache_version }
+
+          assert_equal 1, queries.size
+          assert_no_match(/subquery_for_cache_key/, queries.first)
+          assert_equal relation.spawn.load.cache_version, relation.cache_version
+        end
+      end
+    end
+
+    test "cache_key with distinct and group" do
+      developers = Developer.select(:salary).group(:salary).distinct
+
+      assert_match(/\Adevelopers\/query-(\h+)-(\d+)-(\d+)\z/, developers.cache_key)
     end
 
     test "insert_all will update cache_key" do

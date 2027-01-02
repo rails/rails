@@ -30,6 +30,8 @@ module ActiveRecord
 
       # Sets the primary key column's value. If the primary key is composite,
       # raises TypeError when the set value not enumerable.
+      #
+      #: (top) -> void
       def id=(value)
         _write_attribute(@primary_key, value)
       end
@@ -162,17 +164,15 @@ module ActiveRecord
           #   self.primary_key = 'sysid'
           # end
           # ```
+          #
+          #: (String | Symbol | Array[String | Symbol]) -> void
           def primary_key=(value)
             definition = ActiveRecord::Key.for(value)
             @primary_key_definition = definition
             include CompositePrimaryKey if definition.composite?
             reload_schema_from_cache
             # Regenerate so the id_value reader is replaced by an alias.
-            if definition.composite?
-              ([self] + descendants).each do |model|
-                model.undefine_attribute_methods if model.attribute_methods_generated?
-              end
-            end
+            expire_attribute_methods if definition.composite?
           end
 
           def primary_key_from_prefix(base_name) # :nodoc:

@@ -16,19 +16,19 @@ module ActiveRecord
       end
 
       # The cursor column value from which the BatchEnumerator starts, inclusive of the value.
-      attr_reader :start
+      attr_reader :start #: top
 
       # The cursor column value at which the BatchEnumerator ends, inclusive of the value.
-      attr_reader :finish
+      attr_reader :finish #: top
 
       # The relation from which the BatchEnumerator yields batches.
-      attr_reader :relation
+      attr_reader :relation #: ActiveRecord::Relation
 
       # The column to use for batching.
-      attr_reader :cursor
+      attr_reader :cursor #: String | Symbol | Array[String | Symbol]
 
       # The cursor column order.
-      attr_reader :order
+      attr_reader :order #: :asc | :desc | Array[:asc | :desc]
 
       # Specifies whether to use range iteration (id >= x AND id <= y).
       attr_reader :use_ranges
@@ -93,6 +93,8 @@ module ActiveRecord
       # ```
       #
       # See Relation#update_all for details of how each batch is updated.
+      #
+      #: (String | Array[top] | Hash[String | Symbol, top]) -> Integer
       def update_all(updates)
         sum do |relation|
           relation.update_all(updates)

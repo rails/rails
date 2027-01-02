@@ -277,6 +277,191 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal relation.sort_by(&:id), Comment.where(id: relation).sort_by(&:id)
   end
 
+  def test_finding_with_limited_subquery
+    ids = Post.order(:id).ids
+
+    [
+      [Post.order(:id).limit(3), ids.first(3)],
+      [Post.order(id: :desc).limit(2).offset(1), ids.last(3).first(2)],
+      [Post.order(:id).offset(2), ids.drop(2)],
+      [Post.where(author_id: 1).order(:id).limit(2).select(:id), Post.where(author_id: 1).order(:id).limit(2).ids],
+      [Post.joins(:comments).order("comments.id").limit(1), Comment.order(:id).limit(1).pluck(:post_id)],
+    ].each do |subquery, expected|
+      assert_equal expected, Post.where(id: subquery).order(:id).ids
+      assert_equal ids - expected, Post.where.not(id: subquery).order(:id).ids
+    end
+  end
+
+  def test_updating_and_deleting_with_limited_subquery
+    ids = Comment.order(:id).limit(2).ids
+
+    assert_equal 2, Comment.where(id: Comment.order(:id).limit(2)).update_all(body: "limited")
+    assert_equal ids, Comment.where(body: "limited").order(:id).ids
+
+    assert_equal 2, Comment.where(id: Comment.order(:id).limit(2)).delete_all
+    assert_empty Comment.where(id: ids)
+  end
+
+  def test_subquery_with_eager_loading_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments).where(author_id: 1)
+    ids = Post.where(author_id: 1).ids.sort
+
+    [
+      posts,
+      posts.select(:id).distinct,
+      posts.order(:title),
+      posts.order("comments.id"),
+      Post.includes(:comments).references(:comments).where(author_id: 1),
+    ].each do |subquery|
+      queries = capture_sql { assert_equal ids, Post.where(id: subquery).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/JOIN/, queries.first)
+      assert_equal Post.where.not(id: ids).ids.sort, Post.where.not(id: subquery).ids.sort
+    end
+  end
+
+  def test_subquery_with_eager_loading_keeps_joins_that_it_refers_to
+    posts = Post.eager_load(:comments)
+    ids = Comment.distinct.pluck(:post_id).sort
+
+    [
+      posts.where("comments.id > 0"),
+      posts.where.not(comments: { id: nil }),
+      posts.select("comments.post_id"),
+      Post.eager_load(:author).joins(:comments),
+    ].each do |subquery|
+      queries = capture_sql { assert_equal ids, Post.where(id: subquery).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_limited_eager_loading_does_not_read_the_ids_first
+    limited = Post.eager_load(:comments, :taggings).where(author_id: 1).order(id: :desc)
+    expected = Post.where(author_id: 1).order(id: :desc)
+
+    [
+      [limited.limit(2), expected.limit(2).ids],
+      [limited.limit(2).offset(1), expected.limit(2).offset(1).ids],
+      [limited.limit(2).select(:id), expected.limit(2).ids],
+      [limited.limit(2).select(Post.arel_table[:id]).distinct, expected.limit(2).ids],
+      [limited.limit(0), []],
+    ].each do |subquery, ids|
+      relation = nil
+      assert_no_queries { relation = Post.where(id: subquery) }
+
+      queries = capture_sql { assert_equal ids.sort, relation.map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/JOIN/, queries.first)
+      assert_equal Post.where.not(id: ids).ids.sort, Post.where.not(id: subquery).ids.sort
+    end
+  end
+
+  def test_subquery_with_limited_eager_loading_of_singular_associations_leaves_out_the_joins
+    # The first post has two comments, which would take two rows of the limit.
+    ids = Post.order(:id).limit(3).ids
+
+    [
+      Post.eager_load(:author),
+      Post.eager_load(:last_comment),
+      Post.includes(:author).references(:authors),
+    ].each do |posts|
+      relation = Post.where(id: posts.order(:id).limit(3))
+
+      queries = capture_sql { assert_equal ids, relation.map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_limited_eager_loading_limits_records_before_distinct_values
+    subquery = Post.eager_load(:comments).order(:id).limit(3).select(:author_id).distinct
+    author_ids = Post.order(:id).limit(3).map(&:author_id).uniq
+
+    relation = assert_no_queries { Post.where(author_id: subquery) }
+
+    assert_equal Post.where(author_id: author_ids).ids.sort, relation.ids.sort
+  end
+
+  def test_subquery_with_limited_eager_loading_of_singular_associations_limits_distinct_values
+    author_ids = Post.distinct.order(:author_id).pluck(:author_id)
+    subquery = Post.eager_load(:author).select(:author_id).distinct.order(:author_id)
+
+    {
+      subquery.limit(3) => author_ids.first(3),
+      subquery.offset(2).limit(1) => [author_ids.third],
+    }.each do |limited, expected|
+      queries = capture_sql do
+        assert_equal expected, Post.where(author_id: limited).map(&:author_id).uniq.sort
+      end
+
+      assert_equal 1, queries.size
+      assert_match(/SELECT DISTINCT/, queries.first)
+      assert_no_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_limited_eager_loading_of_singular_associations_leaves_out_distinct_for_the_primary_key
+    posts = Post.eager_load(:author).distinct.order(:author_id, :id).limit(3)
+    ids = Post.order(:author_id, :id).limit(3).ids
+
+    [:id, "id", Post.arel_table[:id]].each do |column|
+      queries = capture_sql { assert_equal ids.sort, Post.where(id: posts.select(column)).map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/DISTINCT|JOIN/, queries.first)
+    end
+  end
+
+  def test_subquery_with_eager_loading_leaves_out_unreferenced_joins_however_the_column_is_written
+    # The first post has two comments, which would take two rows of the offset.
+    bodies = Post.order(:id).offset(2).limit(2).map(&:body)
+    expected = Post.where(body: bodies).ids.sort
+
+    [:body, "body", "posts.body", :text, "text", Post.arel_table[:body]].each do |column|
+      [:author, :last_comment, :comments].each do |association|
+        posts = Post.eager_load(association).select(column)
+        relation = assert_no_queries { Post.where(body: posts.order(:id).offset(2).limit(2)) }
+
+        queries = capture_sql { assert_equal expected, relation.map(&:id).sort, "#{association}: #{column}" }
+
+        assert_equal 1, queries.size
+        assert_no_match(/JOIN/, queries.first)
+
+        # Without a limit, the order doesn't matter, so its table doesn't have to be joined.
+        assert_equal Post.ids.sort, Post.where(body: posts.order("categories.name")).map(&:id).sort
+      end
+    end
+  end
+
+  def test_subquery_with_eager_loading_can_be_a_relation_that_was_used_already
+    posts = Post.eager_load(:comments).select("posts.id")
+    posts.arel
+
+    assert_equal Post.ids.sort, Post.where(id: posts).map(&:id).sort
+  end
+
+  def test_subquery_with_limited_eager_loading_reads_the_ids_first_when_it_needs_the_joins
+    posts = Post.eager_load(:comments).order(:id).limit(2)
+
+    [
+      posts.where(comments: { body: "Thank you for the welcome" }),
+      posts.where("comments.id IS NOT NULL"),
+      posts.reorder(Comment.arel_table[:id].desc),
+      posts.select("comments.post_id"),
+      posts.joins(:author),
+    ].each do |subquery|
+      relation = nil
+      assert_queries_count(1) { relation = Post.where(id: subquery) }
+
+      assert_equal subquery.except(:select).map(&:id).sort, relation.map(&:id).sort
+    end
+  end
+
   def test_finding_with_conditions
     assert_equal ["David"], Author.where(name: "David").map(&:name)
     assert_equal ["Mary"],  Author.where(["name = ?", "Mary"]).map(&:name)
@@ -2032,6 +2217,15 @@ class RelationTest < ActiveRecord::TestCase
     assert_true scope.references(:posts, :authors).eager_loading?
   end
 
+  def test_references_to_a_table_alias_in_a_string_join_does_not_trigger_eager_loading
+    ["c", "cs"].each do |name|
+      scope = Post.includes(:author).joins("LEFT JOIN comments #{name} ON #{name}.post_id = posts.id")
+
+      assert_false scope.references(name).eager_loading?
+      assert_true scope.references(name, :authors).eager_loading?
+    end
+  end
+
   def test_references_doesnt_trigger_eager_loading_if_reference_not_included
     scope = Post.references(:comments)
     assert_false scope.eager_loading?
@@ -2306,6 +2500,28 @@ class RelationTest < ActiveRecord::TestCase
       assert Post.order(:title).reorder(nil).take
     end
     assert sql_log.all? { |sql| !/order by/i.match?(sql) }, "ORDER BY was used in the query: #{sql_log}"
+  end
+
+  def test_equality
+    author = authors(:david)
+    posts = Post.where(author_id: author.id).order(:id)
+
+    assert_true posts == Post.where(author_id: author.id).order(:id)
+    assert_true posts == posts.to_a
+    assert_true posts == author.posts.order(:id)
+
+    assert_false posts == Post.order(:id)
+    assert_false posts == []
+  end
+
+  def test_equality_with_unrelated_objects
+    posts = Post.all
+
+    assert_no_queries do
+      assert_false posts == nil
+      assert_false posts == Post
+      assert_false posts == "posts"
+    end
   end
 
   def test_presence
@@ -2703,6 +2919,13 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal posts(:eager_other, :misc_by_mary, :other_by_mary), posts
   end
 
+  def test_unscope_with_unqualified_aliased_column
+    relation = Post.where(author: authors(:mary), text: "hullo").order(:id)
+    expected = posts(:eager_other, :misc_by_mary, :other_by_mary)
+
+    assert_equal expected, relation.unscope(where: :text)
+  end
+
   def test_unscope_with_table_name_qualified_column
     comments = Comment.joins(:post).where("posts.id": posts(:thinking))
     assert_equal [comments(:does_it_hurt)], comments
@@ -2758,6 +2981,29 @@ class RelationTest < ActiveRecord::TestCase
 
     assert_equal 2, posts.count
     assert_equal Post.count, posts.unscope(where: :id).count
+  end
+
+  def test_unscope_with_where_not_range
+    [1..2, 1...3].each do |range|
+      posts = Post.where.not(id: range)
+
+      assert_equal Post.count - 2, posts.count
+      assert_equal Post.count, posts.unscope(where: :id).count
+    end
+  end
+
+  def test_unscope_with_where_not_array_containing_nil
+    posts = Post.where.not(id: [1, 2, nil])
+
+    assert_equal Post.count - 2, posts.count
+    assert_equal Post.count, posts.unscope(where: :id).count
+  end
+
+  def test_unscope_with_where_not_on_several_columns
+    posts = Post.where.not(id: 1, title: "Welcome to the weblog")
+
+    assert_equal Post.count - 1, posts.count
+    assert_equal Post.count, posts.unscope(where: [:id, :title]).count
   end
 
   def test_locked_should_not_build_arel

@@ -102,6 +102,65 @@ class ActiveRecord::Encryption::EncryptionSchemesTest < ActiveRecord::Encryption
     end
   end
 
+  test "the oldest scheme serializes through the attribute's own type" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = false
+
+    encrypted_book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+
+      serialize :original_name, coder: JSON
+      encrypts :original_name, deterministic: true, previous: { deterministic: true, key: "old key" }
+    end
+
+    book = encrypted_book_class.create!(original_name: { "a" => 1 })
+
+    assert_equal({ "a" => 1 }, book.reload.original_name)
+  end
+
+  test "the oldest scheme skips the encryption of an earlier encrypts that supports unencrypted data" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = true
+
+    oldest_scheme_class = declare_encrypted_book_class do
+      encrypts :format, deterministic: true, key: "old key"
+    end
+    encrypted_twice_class = declare_encrypted_book_class do
+      encrypts :format, deterministic: true, downcase: true
+      encrypts :format, deterministic: true, previous: { deterministic: true, key: "old key" }
+    end
+
+    book = oldest_scheme_class.create!(format: "Dune")
+    assert_equal book.id, encrypted_twice_class.find_by!(format: "Dune").id
+    assert_equal "Dune", encrypted_twice_class.find(book.id).format
+
+    book = encrypted_twice_class.create!(format: "Emma")
+    assert_equal "Emma", oldest_scheme_class.find(book.id).format
+  end
+
+  test "the oldest scheme keeps the encryption of an earlier encrypts that doesn't support unencrypted data" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = false
+
+    encrypted_twice_class = declare_encrypted_book_class do
+      encrypts :format, deterministic: true
+      encrypts :format, deterministic: true, previous: { deterministic: true, key: "old key" }
+    end
+
+    book = encrypted_twice_class.create!(format: "Dune")
+    assert_equal "Dune", book.reload.format
+    assert_equal book, encrypted_twice_class.find_by(format: "Dune")
+  end
+
+  test "the oldest scheme keeps the encryption of an earlier encrypts of binary data" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = true
+
+    encrypted_twice_class = declare_encrypted_book_class do
+      encrypts :logo
+      encrypts :logo, deterministic: true, previous: { deterministic: true, key: "old key" }
+    end
+
+    type = encrypted_twice_class.type_for_attribute(:logo)
+    assert_equal "\xFF\x00".b, type.deserialize(type.serialize("\xFF\x00".b))
+  end
+
   test "deterministic encryption is fixed by default: it will always use the oldest scheme to encrypt data" do
     ActiveRecord::Encryption.config.support_unencrypted_data = false
     ActiveRecord::Encryption.config.deterministic_key = "12345"
@@ -225,6 +284,13 @@ class ActiveRecord::Encryption::EncryptionSchemesTest < ActiveRecord::Encryption
         author.update!(name: value_encrypted_with_old_type)
       end
       author
+    end
+
+    def declare_encrypted_book_class(&declarations)
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "encrypted_books"
+        class_exec(&declarations)
+      end
     end
 
     def declare_class_with_global_previous_encryption_schemes(*previous_schemes)

@@ -300,6 +300,121 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal(expected_comment.blog_post, blog_posts.first)
   end
 
+  def test_joins_with_scope_comparing_own_column_with_joined_table
+    assert_equal [authors(:david), authors(:bob)], Author.joins(:own_post_categorizations).order(:id).to_a
+  end
+
+  def test_joins_with_scope_leaves_out_joins_its_conditions_do_not_reference
+    author = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+
+      def self.name
+        "Author"
+      end
+
+      categorizations = Categorization.arel_table
+
+      has_many :categorizations_by_subquery, -> { joins(:post).where(post_id: Post.where(author_id: 1)) },
+        class_name: "Categorization", foreign_key: :author_id
+      has_many :categorizations_by_owner, -> { joins(:post).where(categorizations[:post_id].gteq(Author.arel_table[:id])) },
+        class_name: "Categorization", foreign_key: :author_id
+      has_many :categorizations_by_negation, -> { joins(:post).where.not(post_id: 100..200) },
+        class_name: "Categorization", foreign_key: :author_id
+    end
+
+    [:categorizations_by_subquery, :categorizations_by_owner, :categorizations_by_negation].each do |association|
+      relation = author.joins(association)
+
+      assert_equal 1, relation.to_sql.scan("JOIN").size
+      assert_not_empty relation.to_a
+    end
+  end
+
+  def test_joins_with_scope_filtering_on_its_own_outer_joins
+    authors(:david).posts_missing_comments.each { |post| post.comments.create!(body: "Now with a comment") }
+
+    expected = Author.order(:id).select { |author| author.posts_with_no_comments_2.any? }.map(&:id)
+    assert_not_empty expected
+    assert_operator expected.size, :<, Author.joins(:posts).distinct.count
+
+    [
+      :posts_with_no_comments,
+      :posts_with_no_comments_2,
+      :posts_missing_comments,
+      :posts_with_no_comments_by_string_joins,
+      :posts_with_no_comments_by_arel_joins,
+    ].each do |association|
+      assert_equal expected, Author.joins(association).distinct.order(:id).pluck(:id), association
+    end
+
+    [:posts_with_no_comments, :posts_with_no_comments_2, :posts_missing_comments].each do |association|
+      assert_equal expected, Author.where.associated(association).distinct.order(:id).pluck(:id), association
+      assert_equal expected, Author.order(:id).pluck(:id) - Author.where.missing(association).pluck(:id), association
+    end
+  end
+
+  def test_joins_with_scope_filtering_on_its_own_outer_joins_leaves_their_tables_in_reach
+    assert_equal Author.joins(:posts_missing_comments).pluck("posts.id").sort,
+      Author.joins(:posts_missing_comments).where(comments: { id: nil }).pluck("posts.id").sort
+
+    # The tables count as joined ones, so this does not turn into an `eager_load`.
+    assert_not_predicate Author.joins(:posts_missing_comments).includes(:books).references(:comments), :eager_loading?
+  end
+
+  def test_joins_with_scope_filtering_on_an_outer_join_with_the_table_of_the_chain
+    author = authors(:david)
+    expected = author.comments_without_post_author_essays.map(&:id).sort
+    assert_not_empty expected
+
+    assert_equal expected, Author.where(id: author).joins(:comments_without_post_author_essays).pluck("comments.id").sort
+  end
+
+  def test_joins_with_scope_filtering_on_an_outer_join_with_the_table_of_the_owner
+    author = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+
+      def self.name
+        "Author"
+      end
+
+      has_many :posts_joining_essays_of_owner, -> {
+        essays = Essay.arel_table
+        on = essays.create_on(essays[:writer_id].eq(Author.arel_table[:name]))
+        joins(essays.create_join(essays, on, Arel::Nodes::OuterJoin)).where("essays.id": nil)
+      }, class_name: "Post", foreign_key: :author_id
+    end
+
+    # The owner's table is out of reach in a nested join.
+    assert_equal Post.where(author_id: Author.ids).count, author.joins(:posts_joining_essays_of_owner).count
+  end
+
+  def test_joins_through_association_reusing_a_join_of_a_scope_with_outer_joins
+    author = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+
+      def self.name
+        "Author"
+      end
+
+      has_many :postless_categorizations, -> { joins(:category).where.missing(:post).where.not("categories.name": nil) },
+        class_name: "Categorization", foreign_key: :author_id
+      has_many :postless_categories, through: :postless_categorizations, source: :category
+      has_many :general_postless_categories, -> { where(name: "General") }, through: :postless_categorizations, source: :category
+      has_many :postless_categories_by_owner, -> { where("authors.id > 0") }, through: :postless_categorizations, source: :category
+    end
+    general, technology = categories(:general), categories(:technology)
+    Categorization.create!(author_id: 1, category: general)
+    Categorization.create!(author_id: 2, category: technology)
+
+    all = [[1, general.id], [2, technology.id]]
+    { postless_categories: all, general_postless_categories: all.first(1), postless_categories_by_owner: all }.each do |association, expected|
+      relation = author.joins(association)
+      assert_equal expected, relation.order("authors.id").pluck("authors.id", "categories.id"), association
+      assert_equal 1, relation.to_sql.scan(/JOIN #{Regexp.escape(quote_table_name("categories"))}/).size
+      assert_equal Author.count, author.left_joins(association).distinct.count, association
+    end
+  end
+
   def test_inner_joins_includes_all_nested_associations
     sql, = capture_sql { Friendship.joins(:friend_favorite_reference_job, :follower_favorite_reference_job).to_a }
 

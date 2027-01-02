@@ -42,6 +42,22 @@ class ParallelizationDeadWorkerTest < ActiveSupport::TestCase
   end
 end
 
+class ParallelizationWaitingTest < ActiveSupport::TestCase
+  class_attribute :stopped_path
+
+  # Run only by the workers that ParallelizationTest starts.
+  def self.runnable_methods
+    []
+  end
+
+  test "waits for the other worker" do
+    Timeout.timeout(5, Minitest::Assertion, "Expected the other worker to stop") do
+      sleep 0.01 until File.exist?(stopped_path)
+    end
+    assert true
+  end
+end
+
 class ParallelizationBrokenReporter < Minitest::CompositeReporter
   def record(result)
     raise "reporter broke" if result.name == "test_breaks_the_reporter"
@@ -122,9 +138,8 @@ class ParallelizationTest < ActiveSupport::TestCase
   end
 
   test "shutdown handles workers that die during server shutdown" do
-    # Regression test: workers that exit without calling stop_worker AFTER
-    # the initial WNOHANG sweep in Parallelization#shutdown must still be
-    # detected inside Server#shutdown's wait_for_active_workers loop.
+    # Regression test: workers that exit without calling stop_worker while
+    # Server#shutdown waits for them must still be detected.
     parallelization = ActiveSupport::Testing::Parallelization.new(1)
     server = parallelization.instance_variable_get(:@queue_server)
     url = parallelization.instance_variable_get(:@url)
@@ -146,8 +161,7 @@ class ParallelizationTest < ActiveSupport::TestCase
     sleep 0.25
     assert_true server.active_workers?
 
-    # Schedule the kill AFTER shutdown begins, so the initial WNOHANG sweep
-    # in Parallelization#shutdown finds the worker still alive
+    # Schedule the kill AFTER shutdown begins, so it finds the worker still alive
     Thread.new do
       sleep 0.5
       Process.kill("KILL", worker_pid)
@@ -197,8 +211,21 @@ class ParallelizationTest < ActiveSupport::TestCase
   test "shutdown runs the tests of living workers when another worker dies with work stealing" do
     skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
 
-    # Worker 1 also steals the test left in the dead worker 0's queue.
-    assert_shutdown_reports_test_of_dead_worker(workers: 2, work_stealing: true, passes: 2)
+    IO.pipe do |reader, writer|
+      # Worker 1 could steal test_dies, so it reads until every writer is closed.
+      # Worker 0 never closes its writer, so that takes until it has died.
+      wait_for_worker_0_to_die = ->(number) do
+        if number == 1
+          writer.close
+          reader.read
+        end
+      end
+
+      with_after_fork_hook(wait_for_worker_0_to_die) do
+        # Worker 1 also steals the test left in the dead worker 0's queue.
+        assert_shutdown_reports_test_of_dead_worker(workers: 2, work_stealing: true, passes: 2) { writer.close }
+      end
+    end
   end
 
   test "shutdown handles workers that die before start_worker" do
@@ -664,6 +691,31 @@ class ParallelizationTest < ActiveSupport::TestCase
     ActiveSupport::Testing::Parallelization.class_variable_get(:@@run_cleanup_hooks).pop
   end
 
+  test "a worker without tests left stops while another worker still has tests" do
+    summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
+    reporter = Minitest::CompositeReporter.new(summary_reporter)
+
+    Dir.mktmpdir do |dir|
+      stopped = File.join(dir, "stopped")
+      ActiveSupport::Testing::Parallelization.run_cleanup_hook { |number| FileUtils.touch(stopped) if number == 1 }
+
+      ParallelizationWaitingTest.with(stopped_path: stopped) do
+        with_parallelization(2) do |parallelization|
+          parallelization.start
+          # Round-robin assignment gives worker 0 the first and the last test.
+          parallelization << [ParallelizationWaitingTest, "test_waits_for_the_other_worker", reporter]
+          parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
+          parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
+        end
+      end
+    end
+
+    assert_equal 3, summary_reporter.count
+    assert_empty summary_reporter.results
+  ensure
+    ActiveSupport::Testing::Parallelization.class_variable_get(:@@run_cleanup_hooks).pop
+  end
+
   private
     def assert_shutdown_reports_test_of_dead_worker(workers: 1, work_stealing: false, passes: 0)
       summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
@@ -675,6 +727,8 @@ class ParallelizationTest < ActiveSupport::TestCase
       workers.times do
         parallelization << [ParallelizationDeadWorkerTest, "test_stranded", reporter]
       end
+
+      yield if block_given?
 
       Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
 

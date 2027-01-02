@@ -46,6 +46,8 @@ module ActiveSupport
         end
 
         def freeze
+          return self if frozen?
+
           build_pattern
           @members.each(&:freeze)
           @members.freeze
@@ -197,6 +199,8 @@ module ActiveSupport
       # underscore 'McDonald' # => 'mcdonald'
       # camelize 'mcdonald'   # => 'McDonald'
       # ```
+      #
+      #: (String) -> void
       def acronym(word)
         @acronyms[word.downcase] = word
         define_acronym_regex_patterns

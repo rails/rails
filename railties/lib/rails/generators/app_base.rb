@@ -209,6 +209,7 @@ module Rails
         skip_active_job:     [:skip_action_mailer, :skip_active_storage],
         skip_active_record:  [:skip_active_storage, :skip_solid],
         skip_active_storage: [:skip_action_mailbox, :skip_action_text],
+        skip_dev_gems:       [:skip_kamal],
         skip_javascript:     [:skip_hotwire],
       }.freeze
 
@@ -695,7 +696,7 @@ module Rails
       def cable_gemfile_entry
         if !options[:skip_action_cable] && options[:skip_solid]
           comment = "Use Redis adapter to run Action Cable in production"
-          GemfileEntry.new("redis", ">= 4.0.1", comment, {}, true)
+          GemfileEntry.new("redis-client", ">= 0.28.0", comment, {}, true)
         end
       end
 

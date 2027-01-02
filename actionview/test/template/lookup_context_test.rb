@@ -18,6 +18,14 @@ class LookupContextTest < ActiveSupport::TestCase
     I18n.locale = :en
   end
 
+  def with_i18n_proxy_and_copy
+    original_config = I18n.config
+    I18n.config = proxy = ActionView::I18nProxy.new(original_config, @lookup_context)
+    yield proxy, proxy.dup
+  ensure
+    I18n.config = original_config
+  end
+
   test "allows to override default_formats with ActionView::Base.default_formats" do
     formats = ActionView::Base.default_formats
     ActionView::Base.default_formats = [:foo, :bar]
@@ -143,6 +151,77 @@ class LookupContextTest < ActiveSupport::TestCase
     assert_equal :pt, copy.locale
     assert_equal :en, original_config.locale
     assert_equal :en, @lookup_context.locale
+  end
+
+  test "a copy of the I18n proxy finds templates in its own locale" do
+    with_i18n_proxy_and_copy do |proxy, copy|
+      copy.locale = :da
+
+      I18n.config = copy
+      copy_digest_cache = @lookup_context.digest_cache
+      assert_equal "Hey verden", @lookup_context.find("hello_world", %w(test)).source
+      assert_equal :da, @lookup_context.locale
+
+      I18n.config = proxy
+      assert_equal "Hello world!", @lookup_context.find("hello_world", %w(test)).source
+      assert_equal :en, @lookup_context.locale
+      assert_not_same copy_digest_cache, @lookup_context.digest_cache
+    end
+  end
+
+  test "a copy of a copy of the I18n proxy finds templates in its own locale" do
+    with_i18n_proxy_and_copy do |_, copy|
+      copy.locale = :da
+      copy_of_copy = copy.dup
+
+      I18n.config = copy_of_copy
+      assert_equal "Hey verden", @lookup_context.find("hello_world", %w(test)).source
+
+      copy_of_copy.locale = :en
+      assert_equal "Hello world!", @lookup_context.find("hello_world", %w(test)).source
+
+      I18n.config = copy
+      assert_equal "Hey verden", @lookup_context.find("hello_world", %w(test)).source
+    end
+  end
+
+  test "a copy of the I18n proxy keeps its locale when the locale of the request changes" do
+    with_i18n_proxy_and_copy do |_, copy|
+      I18n.locale = :da
+      assert_equal "Hey verden", @lookup_context.find("hello_world", %w(test)).source
+
+      I18n.config = copy
+      assert_equal :en, I18n.locale
+      assert_equal "Hello world!", @lookup_context.find("hello_world", %w(test)).source
+    end
+  end
+
+  test "changing lookup_context locale under a copy of the I18n proxy does not change the locale of the request" do
+    with_i18n_proxy_and_copy do |proxy, copy|
+      I18n.config = copy
+      @lookup_context.locale = :da
+      assert_equal :da, I18n.locale
+      assert_equal :da, @lookup_context.locale
+
+      I18n.config = proxy
+      assert_equal :en, I18n.locale
+      assert_equal :en, @lookup_context.locale
+    end
+  end
+
+  test "setting the locale of a copy of the I18n proxy to nil keeps its locale" do
+    with_i18n_proxy_and_copy do |_, copy|
+      I18n.config = copy
+      I18n.locale = :da
+
+      I18n.locale = nil
+      assert_equal :da, I18n.locale
+      assert_equal :da, @lookup_context.locale
+
+      @lookup_context.locale = nil
+      assert_equal :da, I18n.locale
+      assert_equal :da, @lookup_context.locale
+    end
   end
 
   test "find_template returns the template, or raises when there is none" do

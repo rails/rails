@@ -25,6 +25,8 @@ module ActionDispatch
       # Then the following will return the Route for the `show` action:
       #
       #   Rails.application.routes.from_requirements(controller: "posts", action: "show")
+      #
+      #: (Hash[Symbol, top]) -> ActionDispatch::Journey::Route?
       def from_requirements(requirements)
         routes.find { |route| route.requirements == requirements }
       end

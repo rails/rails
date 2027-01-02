@@ -453,12 +453,12 @@ class StringInflectionsTest < ActiveSupport::TestCase
   end
 
   def test_truncate_should_not_be_html_safe
-    assert_not_predicate "Hello World!".truncate(12), :html_safe?
+    assert_false "Hello World!".truncate(12).html_safe?
   end
 
   def test_truncate_of_html_safe_string_should_not_be_html_safe
-    assert_not_predicate "Hello World!".html_safe.truncate(8), :html_safe?
-    assert_not_predicate "<b>Hello</b> World!".html_safe.truncate(8), :html_safe?
+    assert_false "Hello World!".html_safe.truncate(8).html_safe?
+    assert_false "<b>Hello</b> World!".html_safe.truncate(8).html_safe?
   end
 
   def test_truncate_bytes_of_html_safe_string_should_not_escape_or_be_html_safe
@@ -466,7 +466,7 @@ class StringInflectionsTest < ActiveSupport::TestCase
 
     assert_equal "<b>hell…", truncated
     assert_operator truncated.bytesize, :<=, 10
-    assert_not_predicate truncated, :html_safe?
+    assert_false truncated.html_safe?
   end
 
   def test_remove
@@ -867,12 +867,12 @@ class OutputSafetyTest < ActiveSupport::TestCase
   end
 
   test "A string is unsafe by default" do
-    assert_not_predicate @string, :html_safe?
+    assert_false @string.html_safe?
   end
 
   test "A string can be marked safe" do
     string = @string.html_safe
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Marking a string safe returns the string" do
@@ -880,15 +880,15 @@ class OutputSafetyTest < ActiveSupport::TestCase
   end
 
   test "An integer is safe by default" do
-    assert_predicate 5, :html_safe?
+    assert_true 5.html_safe?
   end
 
   test "a float is safe by default" do
-    assert_predicate 5.7, :html_safe?
+    assert_true 5.7.html_safe?
   end
 
   test "An object is unsafe by default" do
-    assert_not_predicate @object, :html_safe?
+    assert_false @object.html_safe?
   end
 
   test "Adding an object not responding to `#to_str` to a safe string is deprecated" do
@@ -903,7 +903,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string << @object
 
     assert_equal "helloother", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Adding a safe string to another safe string returns a safe string" do
@@ -912,7 +912,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     @combination = @other_string + string
 
     assert_equal "otherhello", @combination
-    assert_predicate @combination, :html_safe?
+    assert_true @combination.html_safe?
   end
 
   test "Adding an unsafe string to a safe string escapes it and returns a safe string" do
@@ -923,20 +923,20 @@ class OutputSafetyTest < ActiveSupport::TestCase
     assert_equal "other&lt;foo&gt;", @combination
     assert_equal "hello<foo>", @other_combination
 
-    assert_predicate @combination, :html_safe?
-    assert_not_predicate @other_combination, :html_safe?
+    assert_true @combination.html_safe?
+    assert_false @other_combination.html_safe?
   end
 
   test "Prepending safe onto unsafe yields unsafe" do
     @string.prepend "other".html_safe
-    assert_not_predicate @string, :html_safe?
+    assert_false @string.html_safe?
     assert_equal "otherhello", @string
   end
 
   test "Prepending unsafe onto safe yields escaped safe" do
     other = "other".html_safe
     other.prepend "<foo>"
-    assert_predicate other, :html_safe?
+    assert_true other.html_safe?
     assert_equal "&lt;foo&gt;other", other
   end
 
@@ -945,14 +945,14 @@ class OutputSafetyTest < ActiveSupport::TestCase
 
     string = @string.html_safe
     @other_string.concat(string)
-    assert_not_predicate @other_string, :html_safe?
+    assert_false @other_string.html_safe?
   end
 
   test "Concatting unsafe onto safe yields escaped safe" do
     @other_string = "other".html_safe
     string = @other_string.concat("<foo>")
     assert_equal "other&lt;foo&gt;", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Concatting safe onto safe yields safe" do
@@ -960,7 +960,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @string.html_safe
 
     @other_string.concat(string)
-    assert_predicate @other_string, :html_safe?
+    assert_true @other_string.html_safe?
   end
 
   test "Concatting safe onto unsafe with << yields unsafe" do
@@ -968,14 +968,14 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @string.html_safe
 
     @other_string << string
-    assert_not_predicate @other_string, :html_safe?
+    assert_false @other_string.html_safe?
   end
 
   test "Concatting unsafe onto safe with << yields escaped safe" do
     @other_string = "other".html_safe
     string = @other_string << "<foo>"
     assert_equal "other&lt;foo&gt;", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Concatting safe onto safe with << yields safe" do
@@ -983,7 +983,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @string.html_safe
 
     @other_string << string
-    assert_predicate @other_string, :html_safe?
+    assert_true @other_string.html_safe?
   end
 
   test "Concatting safe onto unsafe with % yields unsafe" do
@@ -991,7 +991,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @string.html_safe
 
     @other_string = @other_string % string
-    assert_not_predicate @other_string, :html_safe?
+    assert_false @other_string.html_safe?
   end
 
   test "% method explicitly cast the argument to string" do
@@ -1004,7 +1004,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @other_string % "<foo>"
 
     assert_equal "other&lt;foo&gt;", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Concatting safe onto safe with % yields safe" do
@@ -1012,7 +1012,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @string.html_safe
 
     @other_string = @other_string % string
-    assert_predicate @other_string, :html_safe?
+    assert_true @other_string.html_safe?
   end
 
   test "Concatting with % doesn't modify a string" do
@@ -1026,7 +1026,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string = @string.html_safe
     string = string.concat(13)
     assert_equal (+"hello").concat(13), string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Inserting safe into safe yields safe" do
@@ -1034,7 +1034,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string.insert(0, "<b>".html_safe)
 
     assert_equal "<b>foo", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Inserting unsafe into safe yields escaped safe" do
@@ -1042,7 +1042,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string.insert(0, "<b>")
 
     assert_equal "&lt;b&gt;foo", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Replacing safe with safe yields safe" do
@@ -1050,7 +1050,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string.replace("<b>".html_safe)
 
     assert_equal "<b>", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Replacing safe with unsafe yields escaped safe" do
@@ -1058,7 +1058,7 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string.replace("<b>")
 
     assert_equal "&lt;b&gt;", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Replacing index of safe with safe yields safe" do
@@ -1066,13 +1066,13 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string[0] = "<b>".html_safe
 
     assert_equal "<b>oo", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
 
     string = "foo".html_safe
     string[0, 2] = "<b>".html_safe
 
     assert_equal "<b>o", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   test "Replacing index of safe with unsafe yields escaped safe" do
@@ -1080,13 +1080,13 @@ class OutputSafetyTest < ActiveSupport::TestCase
     string[0] = "<b>"
 
     assert_equal "&lt;b&gt;oo", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
 
     string = "foo".html_safe
     string[1, 1] = "<b>"
 
     assert_equal "f&lt;b&gt;o", string
-    assert_predicate string, :html_safe?
+    assert_true string.html_safe?
   end
 
   if "".respond_to?(:bytesplice)
@@ -1095,13 +1095,13 @@ class OutputSafetyTest < ActiveSupport::TestCase
       string.bytesplice(0, 0, "<b>".html_safe)
 
       assert_equal "<b>hello", string
-      assert_predicate string, :html_safe?
+      assert_true string.html_safe?
 
       string = "hello".html_safe
       string.bytesplice(0..1, "<b>".html_safe)
 
       assert_equal "<b>llo", string
-      assert_predicate string, :html_safe?
+      assert_true string.html_safe?
     end
 
     test "Bytesplicing unsafe into safe yields escaped safe" do
@@ -1109,13 +1109,13 @@ class OutputSafetyTest < ActiveSupport::TestCase
       string.bytesplice(1, 0, "<b>")
 
       assert_equal "h&lt;b&gt;ello", string
-      assert_predicate string, :html_safe?
+      assert_true string.html_safe?
 
       string = "hello".html_safe
       string.bytesplice(1..2, "<b>")
 
       assert_equal "h&lt;b&gt;lo", string
-      assert_predicate string, :html_safe?
+      assert_true string.html_safe?
     end
   end
 
@@ -1125,18 +1125,18 @@ class OutputSafetyTest < ActiveSupport::TestCase
 
   test "call to_param returns a normal string" do
     string = @string.html_safe
-    assert_predicate string, :html_safe?
-    assert_not_predicate string.to_param, :html_safe?
+    assert_true string.html_safe?
+    assert_false string.to_param.html_safe?
   end
 
   test "as_json returns a normal string" do
     string = @string.html_safe
-    assert_not_predicate string.as_json, :html_safe?
+    assert_false string.as_json.html_safe?
   end
 
   test "as_json accepts options" do
     hash = { string: @string.html_safe }
-    assert_not_predicate hash.as_json(only: :string).fetch("string"), :html_safe?
+    assert_false hash.as_json(only: :string).fetch("string").html_safe?
   end
 
   test "ERB::Util.html_escape should escape unsafe characters" do

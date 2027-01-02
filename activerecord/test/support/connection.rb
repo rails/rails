@@ -48,6 +48,10 @@ module ARTest
 
   def self.connect
     ActiveRecord.async_query_executor = :global_thread_pool
+    ActiveSupport::ForkTracker.after_fork do
+      executor = ActiveRecord.global_thread_pool_async_query_executor
+      executor.post { } if executor.scheduled_task_count != executor.completed_task_count
+    end
     ActiveRecord::Base.singleton_class.prepend(RactorProxy) if ractor_proxy?
     puts "Using #{connection_name}#{ " with prepared statements" if ENV["MYSQL_PREPARED_STATEMENTS"]}"
 

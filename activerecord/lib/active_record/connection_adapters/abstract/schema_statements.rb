@@ -18,29 +18,40 @@ module ActiveRecord
       # Returns a hash of mappings from the abstract data types to the native
       # database types. See TableDefinition#column for details on the recognized
       # abstract data types.
+      #
+      #: () -> Hash[Symbol, String | Hash[Symbol, String | Integer]]
       def native_database_types
         {}
       end
 
       # Returns the options the given table was created with, or a Hash of them
       # keyed by table name when given an Array of tables.
+      #
+      #: (String | Symbol) -> Hash[Symbol, (String | true)?]?
+      #: (Array[String | Symbol]) -> Hash[String, Hash[Symbol, (String | true)?]?]
       def table_options(table_name)
         result = fetch_table_options(Array(table_name).map(&:to_s))
         table_name.is_a?(Array) ? result : result[table_name.to_s]
       end
 
       # Returns the table comment that's stored in database metadata.
+      #
+      #: (String | Symbol) -> String?
       def table_comment(table_name)
         nil
       end
 
       # Truncates a table alias according to the limits of the current adapter.
+      #
+      #: (String) -> String
       def table_alias_for(table_name)
         table_name[0...table_alias_length].tr(".", "_")
       end
 
       # Returns the relation names usable to back Active Record models.
       # For most adapters this means all #tables and #views.
+      #
+      #: () -> Array[String]
       def data_sources
         query_values(data_source_sql)
       rescue NotImplementedError
@@ -58,6 +69,8 @@ module ActiveRecord
       end
 
       # Returns an array of table names defined in the database.
+      #
+      #: () -> Array[String]
       def tables
         query_values(data_source_sql(type: "BASE TABLE"))
       end
@@ -73,6 +86,8 @@ module ActiveRecord
       end
 
       # Returns an array of view names defined in the database.
+      #
+      #: () -> Array[String]
       def views
         query_values(data_source_sql(type: "VIEW"))
       end
@@ -89,6 +104,9 @@ module ActiveRecord
 
       # Returns an array of indexes for the given table, or a Hash of them keyed by
       # table name when given an Array of tables.
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::IndexDefinition]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::IndexDefinition]]
       def indexes(table_name)
         raise NotImplementedError, "#indexes is not implemented"
       end
@@ -117,7 +135,9 @@ module ActiveRecord
 
       # Returns an array of +Column+ objects for the given table, or a Hash of them
       # keyed by table name when given an Array of tables.
-      #: (String | Symbol | Array[String | Symbol]) -> (Array[ActiveRecord::ConnectionAdapters::Column] | Hash[String, Array[ActiveRecord::ConnectionAdapters::Column]])
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::Column]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::Column]]
       def columns(table_name)
         result = fetch_column_definitions(Array(table_name).map(&:to_s)).to_h do |table, definitions|
           [table, definitions.each_with_index.map { |field, slot| new_column_from_field(table, field, definitions, slot) }]
@@ -157,6 +177,8 @@ module ActiveRecord
       end
 
       # Returns just a table's primary key
+      #
+      #: (String | Symbol) -> (String | Array[String])?
       def primary_key(table_name)
         pk = primary_keys(table_name)
         pk = pk.first unless pk.size > 1
@@ -1240,6 +1262,9 @@ module ActiveRecord
       # Returns an array of foreign keys for the given table, or a Hash of them keyed
       # by table name when given an Array of tables.
       # The foreign keys are represented as ForeignKeyDefinition objects.
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::ForeignKeyDefinition]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::ForeignKeyDefinition]]
       def foreign_keys(table_name)
         raise NotImplementedError, "foreign_keys is not implemented"
       end
@@ -1444,6 +1469,9 @@ module ActiveRecord
       # Returns an array of check constraints for the given table, or a Hash of them
       # keyed by table name when given an Array of tables.
       # The check constraints are represented as CheckConstraintDefinition objects.
+      #
+      #: (String | Symbol) -> Array[ActiveRecord::ConnectionAdapters::CheckConstraintDefinition]
+      #: (Array[String | Symbol]) -> Hash[String, Array[ActiveRecord::ConnectionAdapters::CheckConstraintDefinition]]
       def check_constraints(table_name)
         raise NotImplementedError
       end
@@ -1622,32 +1650,6 @@ module ActiveRecord
         columns
       end
 
-      def distinct_relation_for_primary_key(relation) # :nodoc:
-        primary_key_columns = Array(relation.primary_key).map do |column|
-          visitor.compile(relation.table[column])
-        end
-
-        values = columns_for_distinct(
-          primary_key_columns,
-          relation.effective_order_values
-        )
-
-        limited = relation.reselect(values).distinct!
-        limited_ids = select_rows(limited.arel, "SQL").map do |results|
-          results.last(Array(relation.primary_key).length) # ignores order values for MySQL and PostgreSQL
-        end
-
-        if limited_ids.empty?
-          relation.none!
-        else
-          grouped_ids = limited_ids.group_by { |*prefix, _| prefix }.map { |prefix, ids| [*prefix, ids.map(&:last)] }
-          relation._where!(Array(relation.primary_key) => grouped_ids)
-        end
-
-        relation.limit_value = relation.offset_value = nil
-        relation
-      end
-
       # Adds timestamps (+created_at+ and +updated_at+) columns to +table_name+.
       # Additional options (like +:null+) are forwarded to #add_column.
       #
@@ -1792,6 +1794,8 @@ module ActiveRecord
       end
 
       # Returns the maximum length of an index name in bytes.
+      #
+      #: () -> Integer
       def max_index_name_size
         62
       end

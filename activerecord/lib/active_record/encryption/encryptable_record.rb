@@ -13,6 +13,15 @@ module ActiveRecord
         validate :cant_modify_encrypted_attributes_when_frozen, if: -> { has_encrypted_attributes? && ActiveRecord::Encryption.context.frozen_encryption? }
       end
 
+      # The serializer or JSON type that an attribute had before +encrypts+. Hides which one it is, so that a +serialize+
+      # declared after +encrypts+ adds its coder to it, instead of replacing the serializer or rejecting the JSON type.
+      class TypeBeforeEncryption < ActiveSupport::Delegation::DelegateClass(Type::Serialized) # :nodoc:
+        # Queries ask this to find a serializer declared after +encrypts+.
+        def serialized?
+          false
+        end
+      end
+
       # Builds the type of an encrypted attribute. It's an object rather than a block, so that it can be shared between
       # Ractors. Freezing it on the main Ractor builds the scheme, because the digests that derive its keys can't be
       # used on other Ractors.
@@ -100,6 +109,8 @@ module ActiveRecord
         end
 
         # Given an attribute name, it returns the name of the source attribute when it's a preserved one.
+        #
+        #: (String | Symbol) -> String?
         def source_attribute_from_preserved_attribute(attribute_name)
           attribute_name.to_s.sub(ORIGINAL_ATTRIBUTE_PREFIX, "") if attribute_name.start_with?(ORIGINAL_ATTRIBUTE_PREFIX)
         end
@@ -150,10 +161,11 @@ module ActiveRecord
 
             # Encryption stays the outermost decoration, so that an enum, serializer or normalizer declared after
             # +encrypts+ still transforms the value before it's encrypted. An attribute encrypted again keeps
-            # encrypting with each scheme in order.
+            # encrypting with each scheme in order, unless its type was declared again in between.
             scheme_options = { key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data,
               downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties }
-            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: true)
+            decorate_attributes([name]) { |_name, type| TypeBeforeEncryption.new(type) if type.serialized? || Type::Json === type }
+            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: :encryption)
 
             preserve_original_encrypted(name) if ignore_case
             ActiveRecord::Encryption.encrypted_attribute_was_declared(self, name)
@@ -221,6 +233,8 @@ module ActiveRecord
       end
 
       # Returns the ciphertext for `attribute_name`.
+      #
+      #: (String | Symbol) -> String?
       def ciphertext_for(attribute_name)
         if encrypted_attribute?(attribute_name)
           read_attribute_before_type_cast(attribute_name)

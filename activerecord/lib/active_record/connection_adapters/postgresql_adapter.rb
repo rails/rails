@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-gem "pg", "~> 1.1"
+gem "pg", "~> 1.3"
 require "pg"
 
 require "active_support/core_ext/object/try"
@@ -667,7 +667,7 @@ module ActiveRecord
       end
 
       #: () -> bool
-      def supports_values_table?
+      def supports_values_table? # :nodoc:
         true
       end
 
@@ -886,6 +886,8 @@ module ActiveRecord
       end
 
       # Set the authorized user for this session
+      #
+      #: (String) -> void
       def session_auth=(user)
         clear_cache!
         user = user.to_s

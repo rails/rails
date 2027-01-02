@@ -130,16 +130,16 @@ module ActiveModel
     end
 
     # The object which the error belongs to
-    attr_reader :base
+    attr_reader :base #: top
     # The attribute of `base` which the error belongs to
-    attr_reader :attribute
+    attr_reader :attribute #: Symbol
     # The type of error, defaults to `:invalid` unless specified
-    attr_reader :type
+    attr_reader :type #: Symbol | String
     # The raw value provided as the second parameter when calling
     # `errors#add`
-    attr_reader :raw_type
+    attr_reader :raw_type #: (Symbol | String)?
     # The options provided when calling `errors#add`
-    attr_reader :options
+    attr_reader :options #: Hash[Symbol, top]
 
     # Returns the error message.
     #

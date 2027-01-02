@@ -223,23 +223,30 @@ module ActiveRecord
           seed = true if database_initialized && db_config.seeds?
         end
 
-        each_current_environment(env) do |environment|
-          db_configs_with_versions(environment).sort.each do |version, db_configs|
-            dump_db_configs |= db_configs
+        begin
+          each_current_environment(env) do |environment|
+            migrated_db_configs = []
 
-            db_configs.each do |db_config|
-              with_temporary_pool(db_config) do
-                migrate(version)
+            db_configs_with_versions(environment).sort.each do |version, db_configs|
+              migrated_db_configs |= db_configs
+
+              db_configs.each do |db_config|
+                with_temporary_pool(db_config) do
+                  migrate(version)
+                end
               end
             end
-          end
-        end
 
-        # Dump schema for databases that were migrated.
-        if ActiveRecord.dump_schema_after_migration
-          dump_db_configs.each do |db_config|
-            with_temporary_pool(db_config) do
-              dump_schema(db_config)
+            dump_db_configs = migrated_db_configs if environment == env
+          end
+        ensure
+          # Dump schema for the current environment's databases that were migrated,
+          # even if migrating the test databases failed.
+          if ActiveRecord.dump_schema_after_migration
+            dump_db_configs.each do |db_config|
+              with_temporary_pool(db_config) do
+                dump_schema(db_config)
+              end
             end
           end
         end

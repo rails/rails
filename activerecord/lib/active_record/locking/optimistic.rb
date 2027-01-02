@@ -66,8 +66,8 @@ module ActiveRecord
       # exited.
       module DeferredTouch # :nodoc:
         def touch_later(*)
-          if Optimistic.preserving_lock_version_on_touch?
-            @_skip_locking_column_on_touch = true
+          if Optimistic.preserving_lock_version_on_touch? && !_deferred_touch_preserves_lock_version?
+            @_lock_version_preserved_in = self.class.with_connection(&:current_transaction).state
           end
           super
         end
@@ -116,20 +116,19 @@ module ActiveRecord
           # updated, otherwise it would drift from the database value.
           if affected_rows > 0 && locking_enabled?
             locking_column = self.class.locking_column
+            lock_attribute_was = @attributes[locking_column]
             self[locking_column] += 1
             clear_attribute_change(locking_column)
+            log_write.replace_lock_attribute(locking_column, lock_attribute_was)
           end
 
           affected_rows
         end
 
         def _touch_row(attribute_names, time)
-          if locking_enabled? && !_skip_locking_column_on_touch?
-            @_touch_attr_names << self.class.locking_column
-          end
           super
         ensure
-          @_skip_locking_column_on_touch = nil
+          @_lock_version_preserved_in = nil
         end
 
         def _update_row(attribute_names, attempted_action = "update")
@@ -160,6 +159,8 @@ module ActiveRecord
               raise ActiveRecord::StaleObjectError.new(self, attempted_action)
             end
 
+            log_write.replace_lock_attribute(locking_column, lock_attribute_was)
+
             affected_rows
 
           # If something went wrong, revert the locking_column value.
@@ -170,7 +171,11 @@ module ActiveRecord
         end
 
         def _skip_locking_column_on_touch?
-          @_skip_locking_column_on_touch || Optimistic.preserving_lock_version_on_touch?
+          _deferred_touch_preserves_lock_version? || Optimistic.preserving_lock_version_on_touch?
+        end
+
+        def _deferred_touch_preserves_lock_version?
+          @_lock_version_preserved_in && !@_lock_version_preserved_in.rolledback?
         end
 
         def destroy_row
@@ -214,13 +219,15 @@ module ActiveRecord
           end
 
           # Set the column to use for optimistic locking. Defaults to `lock_version`.
+          #
+          #: (String | Symbol) -> void
           def locking_column=(value)
             reload_schema_from_cache
             @locking_column = value.to_s
           end
 
           # The version column used for optimistic locking. Defaults to `lock_version`.
-          attr_reader :locking_column
+          attr_reader :locking_column #: String
 
           # Reset the column used for optimistic locking back to the `lock_version` default.
           #

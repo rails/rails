@@ -310,6 +310,15 @@ module ActiveRecord
       end
     end
 
+    protected
+      # Unlike `pluck`, returns each record once, so that the limit counts records.
+      def pluck_cursor(cursor) # :nodoc:
+        return pluck(*cursor) if group_values.any? || !has_include?(cursor.first)
+
+        relation = without_eager_load || (limits_records? ? distinct : self).apply_join_dependency(eager_loading: false)
+        relation.pluck(*cursor)
+      end
+
     private
       def ensure_valid_options_for_batching!(cursor, start, finish, order)
         cursor = Array(cursor).map(&:to_s)
@@ -523,12 +532,12 @@ module ActiveRecord
           if use_ranges
             # Efficiently peek at the last value for the next batch using offset and limit.
             values_size = remaining ? [batch_limit, remaining].min : batch_limit
-            values_last = batch_relation.offset(values_size - 1).pick(*cursor)
+            values_last = batch_relation.offset(values_size - 1).limit(1).pluck_cursor(cursor).first
 
             # If the last value is not found using offset, there is at most one more batch of size < batch_limit.
             # Retry by getting the whole list of remaining values so that we have the exact size and last value.
             unless values_last
-              values = batch_relation.pluck(*cursor)
+              values = batch_relation.pluck_cursor(cursor)
               values_size = values.size
               values_last = values.last
             end
@@ -537,7 +546,7 @@ module ActiveRecord
             yielded_relation = build_range_batch_relation(batch_relation, values_last, batch_directions, batch_predicate) if values_last
           else
             records = batch_relation.records if load
-            values = load ? records.pluck(*cursor) : batch_relation.pluck(*cursor)
+            values = load ? records.pluck(*cursor) : batch_relation.pluck_cursor(cursor)
             values_size = values.size
             values_last = values.last
             yielded_relation = yielded_scope.rewhere(cursor => values)

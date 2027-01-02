@@ -42,7 +42,8 @@ module ActionView
       # * `path` - If a String is provided, it gets converted into
       #   the default view path. You may also provide a custom view path
       #   (see ActionView::PathSet for more information)
-      #: ((String | Array[String])) -> ActionView::PathSet
+      #
+      #: (ActionView::PathSet | String | Pathname | ActionView::Resolver | Array[String | Pathname | ActionView::Resolver]) -> ActionView::PathSet
       def append_view_path(path)
         self._view_paths = view_paths + _build_view_paths(path)
       end
@@ -54,6 +55,8 @@ module ActionView
       # * `path` - If a String is provided, it gets converted into
       #   the default view path. You may also provide a custom view path
       #   (see ActionView::PathSet for more information)
+      #
+      #: (ActionView::PathSet | String | Pathname | ActionView::Resolver | Array[String | Pathname | ActionView::Resolver]) -> ActionView::PathSet
       def prepend_view_path(path)
         self._view_paths = _build_view_paths(path) + view_paths
       end
@@ -71,6 +74,8 @@ module ActionView
       #
       # * `paths` - If a PathSet is provided, use that;
       #   otherwise, process the parameter into a PathSet.
+      #
+      #: (ActionView::PathSet | String | Pathname | ActionView::Resolver | Array[String | Pathname | ActionView::Resolver]) -> void
       def view_paths=(paths)
         self._view_paths = _build_view_paths(paths)
       end
@@ -114,6 +119,8 @@ module ActionView
     # * `path` - If a String is provided, it gets converted into
     #   the default view path. You may also provide a custom view path
     #   (see ActionView::PathSet for more information)
+    #
+    #: (ActionView::PathSet | String | Pathname | ActionView::Resolver | Array[String | Pathname | ActionView::Resolver]) -> ActionView::PathSet
     def append_view_path(path)
       lookup_context.append_view_paths(self.class._build_view_paths(path))
     end
@@ -125,6 +132,8 @@ module ActionView
     # * `path` - If a String is provided, it gets converted into
     #   the default view path. You may also provide a custom view path
     #   (see ActionView::PathSet for more information)
+    #
+    #: (ActionView::PathSet | String | Pathname | ActionView::Resolver | Array[String | Pathname | ActionView::Resolver]) -> ActionView::PathSet
     def prepend_view_path(path)
       lookup_context.prepend_view_paths(self.class._build_view_paths(path))
     end

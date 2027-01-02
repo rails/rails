@@ -150,6 +150,8 @@ module ActiveRecord
       end
 
       # Determines whether the SQL statement is a write query.
+      #
+      #: (String) -> bool
       def write_query?(sql)
         raise NotImplementedError
       end
@@ -596,6 +598,8 @@ module ActiveRecord
       end
 
       # Begins the transaction (and turns off auto-committing).
+      #
+      #: () -> void
       def begin_db_transaction()    end
 
       def begin_deferred_transaction(isolation_level = nil) # :nodoc:
@@ -621,6 +625,8 @@ module ActiveRecord
       # Begins the transaction with the isolation level set. Raises an error by
       # default; adapters that support setting the isolation level should implement
       # this method.
+      #
+      #: (Symbol) -> void
       def begin_isolated_db_transaction(isolation)
         raise ActiveRecord::TransactionIsolationError, "adapter does not support setting transaction isolation"
       end
@@ -631,14 +637,20 @@ module ActiveRecord
       # level is set on a per transaction basis.
       # But some databases like SQLite set it on a per connection level
       # and need to explicitly reset it after commit or rollback.
+      #
+      #: () -> void
       def reset_isolation_level
       end
 
       # Commits the transaction (and turns on auto-committing).
+      #
+      #: () -> void
       def commit_db_transaction()   end
 
       # Rolls back the transaction (and turns on auto-committing). Must be
       # done if the transaction block raises an exception or returns false.
+      #
+      #: () -> void
       def rollback_db_transaction
         exec_rollback_db_transaction
       rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed
@@ -664,10 +676,9 @@ module ActiveRecord
       end
 
       def begin_savepoint_transaction(name) # :nodoc:
-        # A transaction's own SAVEPOINT is transaction control: it must not dirty the
-        # transaction, or reconnect! could not restore it again if the SAVEPOINT is lost.
+        # Adapters whose database has another syntax override create_savepoint.
         materialize_transactions
-        query_command("SAVEPOINT #{name}", "TRANSACTION", materialize_transactions: false)
+        create_savepoint(Savepoints::TransactionSavepointName.new(name))
       end
 
       def commit_savepoint_transaction(name) # :nodoc:
@@ -736,6 +747,8 @@ module ActiveRecord
       #
       # Adapters supporting datetime with precision should override this to
       # provide as much precision as is available.
+      #
+      #: () -> Arel::Nodes::SqlLiteral
       def high_precision_current_timestamp
         HIGH_PRECISION_CURRENT_TIMESTAMP
       end

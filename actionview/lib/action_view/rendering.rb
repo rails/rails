@@ -9,6 +9,9 @@ module ActionView
   class I18nProxy < ::I18n::Config # :nodoc:
     attr_reader :original_config, :lookup_context
 
+    # The locales a copy looks up templates with, nil for the proxy of the request.
+    attr_reader :locales
+
     def initialize(original_config, lookup_context)
       original_config = original_config.original_config if original_config.respond_to?(:original_config)
       @original_config = original_config
@@ -19,17 +22,20 @@ module ActionView
       @original_config.locale
     end
 
+    # Since i18n 1.15, a thread or fiber started during a request gets a copy of its proxy.
+    # It shares the lookup context with the request, so its locales are kept in the copy.
     def initialize_copy(other)
       super
       @original_config = @original_config.dup
-      @lookup_context = nil
+      @locales ||= @lookup_context.share_locales
     end
 
     def locale=(value)
-      if @lookup_context
-        @lookup_context.locale = value
+      if @locales
+        @original_config.locale = value if value
+        @locales = LookupContext.locales_for(@original_config.locale)
       else
-        @original_config.locale = value
+        @lookup_context.locale = value
       end
     end
   end

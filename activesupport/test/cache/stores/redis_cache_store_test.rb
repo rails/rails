@@ -247,7 +247,7 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     end
 
     def lookup_store(options = {})
-      ActiveSupport::Cache.lookup_store(:redis_cache_store, { url: REDIS_URL, timeout: 0.1, namespace: @namespace, pool: false, error_handler: ->(method:, returning:, exception:) { raise exception } }.merge(options))
+      ActiveSupport::Cache.lookup_store(:redis_cache_store, { url: REDIS_URL, namespace: @namespace, pool: false, error_handler: ->(method:, returning:, exception:) { raise exception } }.merge(options))
     end
 
     teardown do
@@ -813,7 +813,7 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     test "clear all cache key with RedisClient::HashRing" do
       cache = ActiveSupport::Cache::RedisCacheStore.new(
         url: REDIS_URLS,
-        timeout: 0.1, namespace: @namespace, expires_in: 60)
+        namespace: @namespace, expires_in: 60)
       cache.write("foo", "bar")
       cache.write("fu", "baz")
       cache.clear

@@ -91,6 +91,8 @@ module Rails
     # ```
     # Rails.env = "staging" # => "staging"
     # ```
+    #
+    #: (String) -> void
     def env=(environment)
       @_env = ActiveSupport::EnvironmentInquirer.new(environment)
     end

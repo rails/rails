@@ -25,7 +25,7 @@ module ActiveRecord
       def insert_record(record, validate = true, raise = false)
         ensure_not_nested
 
-        if record.changed_for_autosave?
+        if needs_save?(record)
           return unless super
         end
 
@@ -34,11 +34,15 @@ module ActiveRecord
         record
       end
 
-      # Records found in memory aren't kept in `@target`, since autosave would
-      # build a second through record for each of them.
       def records
         super
-        return target unless target_in_memory?
+        records_in_memory
+      end
+
+      # Records found in memory aren't kept in `@target`, since autosave would
+      # build a second through record for each of them.
+      def records_in_memory
+        return super unless target_in_memory?
 
         records = difference(find_target_in_memory, target)
         return target if records.empty?
@@ -55,15 +59,11 @@ module ActiveRecord
       end
 
       def size
-        target_in_memory? ? records.size : super
+        target_in_memory? ? records_in_memory.size : super
       end
 
       def include?(record)
-        target_in_memory? ? records.include?(record) : super
-      end
-
-      def ids_reader
-        target_in_memory? ? records.pluck(*reflection.association_primary_key) : super
+        target_in_memory? ? records_in_memory.include?(record) : super
       end
 
       private
@@ -74,6 +74,7 @@ module ActiveRecord
 
         def find_target_in_memory
           association = owner.association(reflection.through_reflection.name)
+          association.reader if association.stale_target?
           # Don't mark the through association as loaded, unless it has to be
           # read through another one itself.
           through_records = association.is_a?(ThroughAssociation) ? read_records(association) : association.target
@@ -101,6 +102,14 @@ module ActiveRecord
         end
 
         def read_records(association)
+          association.reader if association.stale_target?
+
+          # Loading an association of a new record would hide rows inserted after the save.
+          if association.null_scope?
+            return association.records_in_memory if association.reflection.collection?
+            return association.target if association.instance_of?(HasOneAssociation)
+          end
+
           association.reflection.collection? ? association.records : association.load_target
         end
 
@@ -116,6 +125,15 @@ module ActiveRecord
           end
 
           records
+        end
+
+        # Without autosave, changes nested in the record are not a reason to save it.
+        def needs_save?(record)
+          if options[:autosave]
+            record.changed_for_autosave?
+          else
+            record.new_record? || record.has_changes_to_save?
+          end
         end
 
         # The through record (built with build_record) is temporarily cached
@@ -147,6 +165,32 @@ module ActiveRecord
             through_association.reflection.klass.inheritance_column
           ]
           attributes.except!(*except_keys)
+        end
+
+        # Conditions other than equality aren't attributes for a new join record, but
+        # they still restrict which join records to delete.
+        def through_scope_conditions(through_records)
+          through_klass = through_association.reflection.klass
+          # In a self-join, the conditions are on the target.
+          return Relation::WhereClause.empty if through_klass.table_name == klass.table_name
+
+          (through_scope || scope).where_clause.only_on(through_klass.arel_table) - through_records.where_clause
+        end
+
+        # The through association picks its records before they are filtered, or
+        # the filter could make it pick others.
+        def pick_through_records(through_records)
+          return unless through_reflection.limits_per_record? && through_records.has_limit_or_offset?
+          # Without an order, a `has_one` reads whichever record the join reaches.
+          return unless through_reflection.collection? || through_records.effective_order_values.any?
+
+          keys = through_reflection.key_columns
+          return if keys.empty?
+
+          table = through_records.table
+          picked = through_records.reselect(keys.map { |key| table[key] })
+          through_records.unscope!(:limit, :offset)
+          through_records.where!(through_reflection.key_value(table).in(picked.arel))
         end
 
         def save_through_record(record)
@@ -217,9 +261,11 @@ module ActiveRecord
           if records.empty?
             scope.none!
           else
+            pick_through_records(scope)
             scope.where! construct_join_attributes(*records, query: true)
           end
           scope = scope.where(through_scope_attributes)
+          scope.where_clause += through_scope_conditions(scope)
 
           case method
           when :destroy

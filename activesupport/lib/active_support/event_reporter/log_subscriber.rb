@@ -75,6 +75,8 @@ module ActiveSupport
       # the event reporter can skip building events this subscriber would
       # discard. Deliberately not memoized: the answer changes with the
       # logger's level.
+      #
+      #: (String) -> bool
       def consumes?(name)
         return false unless logger
 

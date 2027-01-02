@@ -581,13 +581,13 @@ module ActiveRecord
 
       def test_database_exists_returns_false_when_the_database_does_not_exist
         config = { database: "non_extant_database", adapter: "postgresql" }
-        assert_not ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(config),
+        assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(config),
           "expected database #{config[:database]} to not exist"
       end
 
       def test_database_exists_returns_true_when_the_database_exists
         db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
-        assert ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(db_config.configuration_hash),
+        assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(db_config.configuration_hash),
           "expected database #{db_config.database} to exist"
       end
 
@@ -978,6 +978,14 @@ module ActiveRecord
       def test_columns_for_distinct_blank_not_nil_orders
         assert_equal "posts.created_at AS alias_0, posts.id",
           @connection.columns_for_distinct("posts.id", ["posts.created_at desc", "", "   "])
+      end
+
+      def test_columns_for_distinct_with_direction_in_string_literal
+        sql = "CASE WHEN posts.title = 'it''s a desc b' THEN 0 ELSE 1 END"
+        expected = "#{sql} AS alias_0, posts.id"
+
+        assert_equal expected, @connection.columns_for_distinct("posts.id", ["#{sql} DESC"])
+        assert_equal expected, @connection.columns_for_distinct("posts.id", [Arel.sql(sql).desc])
       end
 
       def test_columns_for_distinct_with_arel_order

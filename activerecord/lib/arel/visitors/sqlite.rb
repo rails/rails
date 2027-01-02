@@ -62,6 +62,19 @@ module Arel # :nodoc: all
           visit Nodes::Or.new(groups), collector
         end
 
+        # SQLite names the columns of a `VALUES` itself, and takes no names for them.
+        def visit_Arel_Nodes_ValuesTable(o, collector)
+          collector << "(SELECT "
+          o.columns.each_with_index do |name, i|
+            collector << ", " unless i == 0
+            collector << "column#{i + 1} AS #{quote_column_name(name)}"
+          end
+          collector << " FROM (VALUES "
+          collector = values_table_rows(o, collector)
+          collector << ")) AS "
+          collector << quote_table_name(o.name)
+        end
+
         # Locks are not supported in SQLite
         def visit_Arel_Nodes_Lock(o, collector)
           collector
