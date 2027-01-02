@@ -64,8 +64,26 @@ module ActiveModel
         def cast_value(value)
           return apply_seconds_precision(value) unless value.is_a?(::String)
           return if value.empty?
+          return if invalid_calendar_date?(value)
 
           fast_string_to_time(value) || fallback_string_to_time(value)
+        end
+
+        # Ruby's Time rolls a nonexistent day such as February 30 over into
+        # the next month. The Date type casts such strings to nil, so do
+        # the same here instead of silently changing the date.
+        def invalid_calendar_date?(string)
+          parts = begin
+            ::Date._parse(string)
+          rescue ArgumentError
+            return false
+          end
+
+          year, mon, mday = parts.values_at(:year, :mon, :mday)
+          return false unless year && mon && mday
+          return false if year == 0 && mon == 0 && mday == 0
+
+          !::Date.valid_date?(year, mon, mday)
         end
 
         # '0.123456' -> 123456
