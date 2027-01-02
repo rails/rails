@@ -693,6 +693,23 @@ module ActiveRecord
       end
     end
 
+    # Called after a query that set the columns of `reference` to `NULL` in the row, if it had
+    # these values. Unsaved changes of them are kept.
+    def reference_nullified(reference) # :nodoc:
+      names = reference.keys.select { |name| _has_attribute?(name) }
+      return if frozen? || names.any? { |name| attribute_in_database(name) != reference[name] }
+
+      changed = names.any? { |name| will_save_change_to_attribute?(name) }
+      write = _log_write
+      names.each do |name|
+        value = _read_attribute(name)
+        write.replace_nullified_attribute(name)
+        @attributes.write_cast_value(name, nil)
+        clear_attribute_change(name)
+        _write_attribute(name, value) if changed
+      end
+    end
+
     # Initializes `attribute` to zero if `nil` and adds the value passed as `by` (default is 1).
     # The increment is performed directly on the underlying attribute, no setter is invoked.
     # Only makes sense for number-based attributes. Returns `self`.

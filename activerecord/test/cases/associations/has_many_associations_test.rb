@@ -1920,6 +1920,176 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal 0, companies(:first_firm).clients_of_firm.reload.size
   end
 
+  def test_adding_records_again_after_removing_them
+    removals = {
+      "clear" => ->(parts) { parts.clear },
+      "delete" => ->(parts) { parts.delete(*parts.to_a) },
+      "replace" => ->(parts) { parts.replace([]) },
+      "delete_all" => ->(parts) { parts.delete_all(:nullify) },
+    }
+
+    removals.each do |name, remove|
+      ship = Ship.create!(name: "Nights Dirty Lightning")
+      ship.parts.create!(name: "Mast")
+      ship.parts.create!(name: "Deck")
+      parts = ship.parts.to_a
+
+      remove.call(ship.parts)
+      assert_equal [nil, nil], parts.map(&:ship_id), name
+      assert_not parts.any?(&:changed?), name
+
+      ship.parts << parts
+      assert_equal parts.sort_by(&:id), Ship.find(ship.id).parts.sort_by(&:id), name
+    end
+  end
+
+  def test_assigning_the_owner_again_after_deleting_the_record_from_the_collection
+    ship = Ship.create!(name: "Nights Dirty Lightning")
+    part = ship.parts.create!(name: "Mast")
+
+    ship.parts.delete(part)
+    assert_nil part.ship
+
+    part.update!(ship: ship)
+    assert_equal ship.id, ShipPart.find(part.id).ship_id
+  end
+
+  def test_adding_a_polymorphic_record_again_after_deleting_it
+    person = PersonWithPolymorphicDependentNullifyComments.create!(first_name: "Michael")
+    comment = comments(:greetings)
+    person.comments << comment
+
+    person.comments.delete(comment)
+    assert_nil comment.author_id
+    assert_nil comment.author_type
+
+    person.comments << comment
+    assert_equal [comment], PersonWithPolymorphicDependentNullifyComments.find(person.id).comments
+  end
+
+  def test_deleting_a_polymorphic_record_keeps_an_unsaved_owner_of_the_same_type
+    person = PersonWithPolymorphicDependentNullifyComments.create!(first_name: "Michael")
+    other = PersonWithPolymorphicDependentNullifyComments.create!(first_name: "David")
+    comment = comments(:greetings)
+    person.comments << comment
+    comment.author = other
+
+    person.comments.delete(comment)
+    assert_equal other, comment.author
+
+    comment.save!
+    assert_equal [comment], PersonWithPolymorphicDependentNullifyComments.find(other.id).comments
+  end
+
+  def test_adding_a_record_with_a_composite_foreign_key_again_after_deleting_it
+    order = Cpk::Order.create!(id: [1, 2])
+    book = Cpk::Book.create!(id: [1, 3], title: "Cpk", order: order)
+
+    order.books.delete(book)
+    assert_equal [nil, nil], [book.shop_id, book.order_id]
+
+    order.books << book
+    assert_equal [book], Cpk::Order.find(order.id).books
+  end
+
+  def test_deleting_a_record_keeps_an_unsaved_change_of_its_foreign_key
+    ship = Ship.create!(name: "Nights Dirty Lightning")
+    other = Ship.create!(name: "Black Pearl")
+    part = ship.parts.create!(name: "Mast")
+    part.ship_id = other.id
+
+    ship.parts.delete(part)
+    part.save!
+    assert_equal other.id, ShipPart.find(part.id).ship_id
+  end
+
+  def test_adding_a_record_again_whose_foreign_key_was_set_to_nil_before_deleting_it
+    ship = Ship.create!(name: "Nights Dirty Lightning")
+    part = ship.parts.create!(name: "Mast")
+    part.ship_id = nil
+
+    ship.parts.delete(part)
+    assert_not_predicate part, :changed?
+
+    ship.parts << part
+    assert_equal ship.id, ShipPart.find(part.id).ship_id
+  end
+
+  def test_after_remove_callbacks_see_the_foreign_key_of_the_removed_record
+    ids = []
+    ship_class = Class.new(Ship) do
+      self.table_name = "ships"
+      has_many :parts, class_name: "ShipPart", foreign_key: :ship_id, after_remove: ->(_, part) { ids << part.ship_id }
+      def self.name; "Ship"; end
+    end
+    ship = ship_class.create!(name: "Nights Dirty Lightning")
+    part = ship.parts.create!(name: "Mast")
+
+    ship.parts.delete(part)
+    assert_equal [ship.id], ids
+    assert_nil part.ship_id
+  end
+
+  def test_clearing_a_scoped_association_keeps_the_foreign_key_of_records_that_it_does_not_match
+    ship_class = Class.new(Ship) do
+      self.table_name = "ships"
+      has_many :masts, -> { where(name: "Mast") }, class_name: "ShipPart", foreign_key: :ship_id
+      def self.name; "Ship"; end
+    end
+    ship = ship_class.create!(name: "Nights Dirty Lightning")
+    deck = ShipPart.create!(name: "Deck")
+    mast = ship.masts.create!
+
+    ship = ship_class.find(ship.id)
+    ship.masts << deck
+    ship.masts.clear
+
+    assert_nil mast.reload.ship_id
+    assert_equal ship.id, deck.ship_id
+    assert_equal ship.id, ShipPart.find(deck.id).ship_id
+  end
+
+  def test_rolling_back_keeps_the_owner_assigned_after_deleting_a_record
+    ship = Ship.create!(name: "Nights Dirty Lightning")
+    other = Ship.create!(name: "Black Pearl")
+    part = ship.parts.create!(name: "Mast")
+
+    Ship.transaction do
+      ship.parts.delete(part)
+      part.update!(ship: other)
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal other.id, part.ship_id
+    part.save!
+    assert_equal other.id, ShipPart.find(part.id).ship_id
+  end
+
+  def test_deleting_a_record_keeps_its_foreign_key_if_the_transaction_is_rolled_back
+    ship = Ship.create!(name: "Nights Dirty Lightning")
+    part = ship.parts.create!(name: "Mast")
+
+    Ship.transaction do
+      ship.parts.delete(part)
+      assert_nil part.ship_id
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal ship.id, part.ship_id
+    assert_not_predicate part, :changed?
+
+    Ship.transaction do
+      Ship.transaction(requires_new: true) { ship.parts.delete(part) }
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal ship.id, part.ship_id
+    assert_not_predicate part, :changed?
+
+    part.update!(ship_id: nil)
+    assert_nil ShipPart.find(part.id).ship_id
+  end
+
   def test_delete_all
     force_signal37_to_load_all_clients_of_firm
 

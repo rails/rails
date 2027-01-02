@@ -1,3 +1,18 @@
+*   Fix records that were removed from a `has_many` association and added again
+    not being saved.
+
+    Removing them sets their foreign key to `NULL` in the database, but it kept its
+    value in the records, so adding them to the same owner was not a change.
+
+    ```ruby
+    songs = playlist.songs.to_a
+    playlist.songs.clear
+    playlist.songs << songs
+    playlist.reload.songs # Before: [], after: the songs
+    ```
+
+    *Naman Singh*
+
 *   Fix the counter cache of the source association when deleting several records
     from a `has_many :through`, or a record that is in it more than once.
 

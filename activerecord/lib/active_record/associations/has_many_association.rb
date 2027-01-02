@@ -119,7 +119,12 @@ module ActiveRecord
 
         def remove_records(...)
           @records_removed = true
-          super
+          # A callback can remove other records.
+          nullified_records_were, @nullified_records = @nullified_records, []
+          # The callbacks may still read the key.
+          super.tap { @nullified_records.each { |record| nullify_reference_in_memory(record) } }
+        ensure
+          @nullified_records = nullified_records_were
         end
 
         def update_counter(difference, reflection = reflection())
@@ -147,9 +152,33 @@ module ActiveRecord
         end
 
         def delete_or_nullify_all_records(method)
+          records = target.select(&:persisted?)
           count = delete_count(method, scope)
+          if method != :delete_all && nullified_all?(records, count)
+            records.each { |record| nullify_reference_in_memory(record) }
+          end
           update_counter(-count)
           count
+        end
+
+        # A scope can leave out records that were added although they don't match it.
+        def nullified_all?(records, count)
+          if reflection.scope || klass.default_scopes?
+            loaded? && records.size == count
+          else
+            true
+          end
+        end
+
+        # Otherwise the record still has the key of the owner, and adding it to the owner
+        # again isn't a change to save.
+        def nullify_reference_in_memory(record)
+          route = reflection.association_route(origin_class: owner.class, destination_class: klass)
+          reference = route.destination_attributes(owner).to_h do |name, value|
+            [klass.resolve_alias(name.to_s), klass.type_for_attribute(name.to_s).cast(value)]
+          end
+
+          record.reference_nullified(reference)
         end
 
         # Deletes the records according to the `:dependent` option.
@@ -161,7 +190,11 @@ module ActiveRecord
             query_constraints = reflection.klass.composite_query_constraints_list
             values = records.map { |r| query_constraints.map { |col| r.read_attr(col) } }
             scope = self.scope.where(query_constraints => values)
-            update_counter(-delete_count(method, scope))
+            count = delete_count(method, scope)
+            if method != :delete_all && count == records.uniq.size
+              @nullified_records.concat(records)
+            end
+            update_counter(-count)
           end
         end
 
