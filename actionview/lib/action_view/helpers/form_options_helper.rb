@@ -372,7 +372,7 @@ module ActionView
         return container if String === container
 
         selected, disabled = extract_selected_and_disabled(selected).map do |r|
-          Array(r).map(&:to_s)
+          Array(r).map(&:to_s).to_set
         end
 
         output = +""
@@ -845,7 +845,7 @@ module ActionView
         end
 
         def option_value_selected?(value, selected)
-          Array(selected).include? value
+          selected.include?(value)
         end
 
         # Appends the same markup as <tt>tag.option(text, selected:, disabled:, value:)</tt>
