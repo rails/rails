@@ -64,7 +64,6 @@ module Rails
           end
 
           middleware.use ::ActionDispatch::ShowExceptions, show_exceptions_app
-          middleware.use ::Rails::Rack::Logger, config.log_tags
           middleware.use ::ActionDispatch::DebugExceptions, app, config.debug_exception_response_format
 
           if config.consider_all_requests_local
@@ -111,6 +110,8 @@ module Rails
               middleware.use ::ActiveRecord::Middleware::ShardSelector, shard_resolver, options
             end
           end
+
+          middleware.use ::Rails::Rack::Logger, config.log_tags
         end
       end
 

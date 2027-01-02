@@ -87,5 +87,42 @@ module ApplicationTests
         assert_match(/rescue_from handled TestController::SpecialException \(Oops\) - (?!#{app_path}\/)app\/controllers\/test_controller.rb.*with_rescued_exception/, logs)
       end
     end
+
+    class LoggerShardTest < ActiveSupport::TestCase
+      include ActiveSupport::Testing::Isolation
+      include Rack::Test::Methods
+
+      def setup
+        build_app
+        add_to_config <<-RUBY
+          config.active_record.shard_resolver = ->(request) { :dogs }
+          config.log_tags = [->(request) { ActiveRecord::Base.current_shard }]
+        RUBY
+        app_file "app/controllers/test_controller.rb", <<-RUBY
+          class TestController < ApplicationController
+            def index
+              head :ok
+            end
+          end
+        RUBY
+        app_file "config/routes.rb", <<-RUBY
+          Rails.application.routes.draw do
+            get "/test", to: "test#index"
+          end
+        RUBY
+        require "#{app_path}/config/environment"
+      end
+
+      def teardown
+        teardown_app
+      end
+
+      test "logger tags see the shard chosen by the shard resolver" do
+        get "/test"
+        assert_equal 200, last_response.status
+        Rails.logger.flush if Rails.logger.respond_to?(:flush)
+        assert_match "[dogs] Started GET", File.read("#{app_path}/log/development.log")
+      end
+    end
   end
 end

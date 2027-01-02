@@ -37,7 +37,6 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "ActionDispatch::RequestId",
       "ActionDispatch::RemoteIp",
       "ActionDispatch::ShowExceptions",
-      "Rails::Rack::Logger",
       "ActionDispatch::DebugExceptions",
       "ActionDispatch::Reloader",
       "ActionDispatch::Callbacks",
@@ -49,7 +48,8 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "Rack::Head",
       "Rack::ConditionalGet",
       "Rack::ETag",
-      "Rack::TempfileReaper"
+      "Rack::TempfileReaper",
+      "Rails::Rack::Logger"
     ], middleware
   end
 
@@ -72,7 +72,6 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "ActionDispatch::RequestId",
       "ActionDispatch::RemoteIp",
       "ActionDispatch::ShowExceptions",
-      "Rails::Rack::Logger",
       "ActionDispatch::DebugExceptions",
       "ActionDispatch::ActionableExceptions",
       "ActionDispatch::Reloader",
@@ -85,7 +84,8 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "Rack::Head",
       "Rack::ConditionalGet",
       "Rack::ETag",
-      "Rack::TempfileReaper"
+      "Rack::TempfileReaper",
+      "Rails::Rack::Logger"
     ], middleware
   end
 
@@ -104,13 +104,13 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "ActionDispatch::RequestId",
       "ActionDispatch::RemoteIp",
       "ActionDispatch::ShowExceptions",
-      "Rails::Rack::Logger",
       "ActionDispatch::DebugExceptions",
       "ActionDispatch::Reloader",
       "ActionDispatch::Callbacks",
       "Rack::Head",
       "Rack::ConditionalGet",
-      "Rack::ETag"
+      "Rack::ETag",
+      "Rails::Rack::Logger"
     ], middleware
   end
 
