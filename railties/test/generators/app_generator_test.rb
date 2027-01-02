@@ -986,6 +986,17 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_no_file ".kamal/secrets"
   end
 
+  def test_kamal_files_are_skipped_if_dev_gems_are_skipped
+    generator [destination_root], ["--skip-dev-gems"]
+    run_generator_instance
+
+    assert_not_includes @bundle_commands, "binstubs kamal"
+    assert_not_includes @bundle_commands, "exec kamal init"
+
+    assert_no_file "config/deploy.yml"
+    assert_no_file ".kamal/secrets"
+  end
+
   def test_database_yml_skip_kamal
     run_generator [destination_root, "--skip-kamal"]
 
