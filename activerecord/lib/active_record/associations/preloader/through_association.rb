@@ -338,12 +338,22 @@ module ActiveRecord
           def reset_filtered_sources
             return if source_reflection.belongs_to?
             return if !through_scope_filters_source? || through_scope_skipped?
+            return unless own_scope_filters_source?
             # The owners had the association loaded already.
             return unless through_preloaders.all?(&:run?)
 
             through_preloaders.flat_map(&:preloaded_records).each do |record|
               record.association(source_reflection.name).reset
             end
+          end
+
+          # Conditions only on the records in between leave all of the source
+          # records on the ones that meet them.
+          def own_scope_filters_source?
+            return false if !reflection.scope || source_scope_applies_separately?
+
+            own_scope.joins_values.any? ||
+              !own_scope.where_clause.references_only?(through_reflection.klass.arel_table)
           end
 
           def middle_records

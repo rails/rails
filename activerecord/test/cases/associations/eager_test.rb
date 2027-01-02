@@ -2950,6 +2950,18 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal post.comments.ids.sort, comment.post.comments.map(&:id).sort
   end
 
+  test "preloading a through association with conditions only on the records in between keeps the source records on them" do
+    [Author.all, Author.strict_loading].each do |relation|
+      author = relation.preload(:comments_with_preload).find(authors(:david).id)
+      comments = author.comments_with_preload.select { |comment| comment.post_id == posts(:welcome).id }
+      assert_not_empty comments
+
+      assert_no_queries do
+        comments.each { |comment| assert_equal comments.sort_by(&:id), comment.post.comments.sort_by(&:id) }
+      end
+    end
+  end
+
   test "preloading a nested scoped through association keeps the source records preloaded on the records in between" do
     author = Author.preload(:good_welcome_post_ratings, welcome_post_comments: :ratings).find(authors(:david).id)
 
