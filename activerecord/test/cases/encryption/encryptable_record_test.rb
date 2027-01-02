@@ -183,6 +183,22 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal [book.id], klass.where(id: book.id, format: {}).ids
   end
 
+  test "saves an equal value that serializes differently when serialize is declared after encrypts" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format
+      serialize :format, coder: JSON
+    end
+
+    book = klass.find(klass.create!(format: { "price" => 1 }).id)
+    assert_equal({ "price" => 1 }, book.format)
+    assert_not_predicate book, :changed?
+
+    book.format["price"] = 1.0
+    book.save!
+    assert_instance_of Float, book.reload.format["price"]
+  end
+
   test "reading a NULL serialized attribute doesn't mark the record changed, whichever is declared first" do
     [EncryptedTrafficLight, EncryptedFirstTrafficLight].each do |klass|
       traffic_light = klass.create!(long_state: ["green"]).reload
