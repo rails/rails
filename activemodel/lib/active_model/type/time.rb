@@ -81,7 +81,7 @@ module ActiveModel
 
           dummy_time_value = value.sub(/\A\d{4}-\d\d-\d\d(?:T|\s)|/, "2000-01-01 ")
 
-          fast_string_to_time(dummy_time_value) || begin
+          time = fast_string_to_time(dummy_time_value) || begin
             time_hash = begin
               ::Date._parse(dummy_time_value)
             rescue ArgumentError
@@ -90,6 +90,8 @@ module ActiveModel
             return if time_hash.nil? || time_hash[:hour].nil?
             new_time(*time_hash.values_at(:year, :mon, :mday, :hour, :min, :sec, :sec_fraction, :offset))
           end
+
+          apply_seconds_precision(time)
         end
     end
   end

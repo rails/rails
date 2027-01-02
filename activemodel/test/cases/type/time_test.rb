@@ -37,6 +37,19 @@ module ActiveModel
         end
       end
 
+      test "casting a string applies the precision" do
+        expected = ::Time.utc(2000, 1, 1, 3, 4, 5, 987000)
+        type = Type::Time.new(precision: 3)
+
+        assert_equal expected, type.cast("03:04:05.987654")
+        assert_equal expected, type.cast("2024-01-02 03:04:05.987654")
+        assert_equal ::Time.utc(2000, 1, 1, 3, 4, 5), Type::Time.new(precision: 0).cast("03:04:05.987654")
+      end
+
+      test "casting a string without precision keeps the fractional seconds" do
+        assert_equal ::Time.utc(2000, 1, 1, 3, 4, 5, 987654), Type::Time.new.cast("03:04:05.987654")
+      end
+
       test "serialize_cast_value is equivalent to serialize after cast" do
         type = Type::Time.new(precision: 1)
         value = type.cast("1999-12-31T12:34:56.789-10:00")
