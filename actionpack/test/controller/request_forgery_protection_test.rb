@@ -631,6 +631,23 @@ module RequestForgeryProtectionTests
     end
   end
 
+  def test_csrf_warnings_respect_the_controller_setting
+    logger = ActiveSupport::LogSubscriber::TestHelper::MockLogger.new
+    ActionController::LogSubscriber.with(logger: logger) do
+      @controller.log_warning_on_csrf_failure = false
+      assert_blocked { post :index }
+      assert_cross_origin_blocked { get :same_origin_js }
+      assert_empty logger.logged(:warn)
+
+      ActionController::Base.with(log_warning_on_csrf_failure: false) do
+        @controller.log_warning_on_csrf_failure = true
+        assert_blocked { post :index }
+        assert_cross_origin_blocked { get :same_origin_js }
+        assert_equal 3, logger.logged(:warn).size
+      end
+    end
+  end
+
   def test_should_only_allow_same_origin_js_get_with_xhr_header
     assert_cross_origin_blocked { get :same_origin_js }
     assert_cross_origin_blocked { get :same_origin_js, format: "js" }

@@ -693,6 +693,7 @@ module ActionController # :nodoc:
           controller: self.class.name,
           action: (action_name if defined?(action_name)),
           sec_fetch_site: sec_fetch_site_value,
+          log_warning_on_csrf_failure: log_warning_on_csrf_failure,
           message: message
       end
 
