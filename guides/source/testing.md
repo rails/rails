@@ -2001,7 +2001,7 @@ test "renders a link to itself" do
   render "articles/article", article: article
   anchor = document_root_element.at("a")
 
-  assert_equal article.name, anchor.text
+  assert_equal article.title, anchor.text
   assert_equal article_url(article), anchor["href"]
 end
 ```
@@ -2022,7 +2022,7 @@ test "renders a link to itself" do
   url = article_url(article)
 
   assert_pattern do
-    anchor => { content: "Hello, world", attributes: [{ name: "href", value: url }] }
+    anchor => { content: "Hello, world", attributes: [{ name: "href", value: ^url }] }
   end
 end
 ```
