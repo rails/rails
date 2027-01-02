@@ -19,6 +19,11 @@ module ActiveStorage
 
     def save
       record.public_send("#{name}_attachment=", nil)
+      @saved = true
+    end
+
+    def saved?
+      @saved
     end
   end
 end
