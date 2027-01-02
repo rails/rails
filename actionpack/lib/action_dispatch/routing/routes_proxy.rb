@@ -29,18 +29,19 @@ module ActionDispatch
 
       def method_missing(method, *args)
         if @helpers.respond_to?(method)
-          options = args.extract_options!
-          options = url_options.merge((options || {}).symbolize_keys)
+          options = (args.extract_options! || {}).symbolize_keys
 
           if @script_namer
-            options[:script_name] = merge_script_names(
-              options[:script_name],
-              @script_namer.call(options)
-            )
+            merged_options = url_options.merge(options)
+            previous_script_name = merged_options[:script_name]
+            new_script_name = @script_namer.call(merged_options)
+            options.keep_if { |key, _| merged_options.key?(key) }
+            options[:script_name] = merge_script_names(previous_script_name, new_script_name)
           end
 
           args << options
-          @helpers.public_send(method, *args)
+          # Bind to the proxy so url_options stay defaults, not explicit options.
+          @helpers.instance_method(method).bind_call(self, *args)
         else
           super
         end
