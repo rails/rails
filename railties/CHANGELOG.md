@@ -1,3 +1,10 @@
+*   Skip Kamal in `rails new --skip-dev-gems`.
+
+    The option used to leave out only `web-console`. It now implies
+    `--skip-kamal`, as `kamal` is a development gem of new applications.
+
+    *Rafael Mendonça França*
+
 *   Use `image_processing` 2 in the `Gemfile` of new applications.
 
     `image_processing` 1.x has two critical security advisories without a fixed
