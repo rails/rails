@@ -1,3 +1,27 @@
+*   Fix `joins`, `left_joins` and `eager_load` leaving out the joins of an
+    association scope that compares its own column with one of a joined table,
+    in that order.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :comments
+      has_many :self_commented_posts, -> {
+        joins(:comments).where(Post.arel_table[:author_id].eq(Comment.arel_table[:author_id]))
+      }, class_name: "Post"
+    end
+
+    Author.joins(:self_commented_posts)
+    # Before: no such column: comments.author_id
+    # After:  the authors who commented on their own posts
+    ```
+
+    If the query joined `comments` itself, the scope was compared with that join
+    instead, so `Author.joins(:comments).joins(:self_commented_posts)` also
+    joined posts without a comment by their author. It no longer does. To compare
+    with a table that the query joins, leave `joins` out of the scope.
+
+    *Ryuta Kamizono*
+
 *   Fix using a relation loaded with `load_async` in another query canceling its
     own query.
 
