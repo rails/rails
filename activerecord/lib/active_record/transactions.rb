@@ -549,8 +549,8 @@ module ActiveRecord
       end
 
       # Called before the record gets what is in the row.
-      def log_reloaded_attributes(attributes)
-        @_write_log&.reloaded_attributes(attributes)
+      def log_reloaded_attributes
+        @_write_log&.reloaded_attributes
       end
 
       def _identity_query_constraints_hash
@@ -790,18 +790,11 @@ module ActiveRecord
       end
     end
 
-    # There is nothing left to undo for the writes that rolled back. What another instance wrote
-    # in a transaction that is still open can roll back with it.
-    def reloaded_attributes(reloaded)
+    # There is nothing left to undo for the writes that rolled back. What others wrote isn't
+    # remembered, as it may be committed, and saving it again would overwrite later changes.
+    def reloaded_attributes
       @writes.reverse_each do |write|
         undo(write, write.replaced.keys.grep(String)) if write.rolledback?
-      end
-
-      if write = write_to_undo
-        changed = attributes.keys.select do |name|
-          reloaded.key?(name) && changed_in_row?(attributes[name], reloaded[name])
-        end
-        write.replace_attributes(changed)
       end
     end
 
@@ -863,13 +856,6 @@ module ActiveRecord
     private
       def attributes
         @record.instance_variable_get(:@attributes)
-      end
-
-      # Doesn't read the values, as an attribute that was read can be changed in place. Most are
-      # the same in the row, and don't have to be cast.
-      def changed_in_row?(attribute_was, attribute)
-        attribute_was.original_value_for_database != attribute.original_value_for_database &&
-          attribute_was.original_value != attribute.original_value
       end
 
       # The latest first, and none if the attribute was written again since then.
