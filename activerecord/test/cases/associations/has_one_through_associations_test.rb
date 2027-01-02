@@ -405,6 +405,42 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal dashboards(:second), minivan.dashboard
   end
 
+  def test_has_one_through_with_scope_read_as_nil_should_update_when_the_through_foreign_key_is_saved
+    minivan = minivans(:cool_first)
+    minivan.update!(speedometer: nil)
+    minivan.reload
+
+    assert_nil minivan.named_dashboard
+
+    minivan.update!(speedometer: speedometers(:second))
+
+    assert_equal dashboards(:second), minivan.named_dashboard
+  end
+
+  def test_load_target_of_has_one_through_with_scope_read_as_nil_uses_the_new_through_foreign_key
+    minivan = minivans(:cool_first)
+    minivan.update!(speedometer: nil)
+    minivan.reload
+
+    assert_nil minivan.named_dashboard
+
+    minivan.speedometer = speedometers(:second)
+
+    assert_equal dashboards(:second), minivan.association(:named_dashboard).load_target
+  end
+
+  def test_has_one_through_preloaded_as_nil_is_not_loaded_when_saving_a_strict_loading_owner
+    minivan = minivans(:cool_first)
+    minivan.update!(speedometer: nil)
+    minivan = Minivan.strict_loading.preload(:speedometer, :dashboard).find(minivan.id)
+
+    assert_nil minivan.dashboard
+
+    assert_nothing_raised do
+      minivan.update!(speedometer: speedometers(:second))
+    end
+  end
+
   def test_has_one_through_belongs_to_stale_state_wraps_only_the_foreign_key_value
     minivan = minivans(:cool_first)
     proxy = minivan.association(:dashboard)
