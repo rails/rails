@@ -1,3 +1,10 @@
+*   Bump the minimum version of the `pg` gem to 1.3.
+
+    Earlier versions cannot be used with Ruby 3.3, the oldest Ruby version
+    that Rails supports.
+
+    *Yasuo Honda*
+
 *   Fix `eager_load` and `joins` of a nested `has_many :through` with a
     `source_type:` ignoring the scope of the source association.
 
