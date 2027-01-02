@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 require "isolation/abstract_unit"
+require "env_helpers"
 
 module ApplicationTests
   module RakeTests
     class RakeMultiDbsTest < ActiveSupport::TestCase
-      include ActiveSupport::Testing::Isolation
+      include ActiveSupport::Testing::Isolation, EnvHelpers
 
       def setup
         build_app(multi_db: true)
@@ -1496,6 +1497,33 @@ module ApplicationTests
 
           assert_not File.exist?("storage/development.sqlite3")
           assert_not File.exist?("storage/development_animals.sqlite3")
+        end
+      end
+
+      test "when database tasks is false on 'primary', db:test:purge doesn't connect to primary db" do
+        require "#{app_path}/config/environment"
+        app_file "config/database.yml", <<~YAML
+          test:
+            primary:
+              adapter: sqlite3
+              database: /dev/null/test.sqlite3
+              database_tasks: false
+            animals:
+              adapter: sqlite3
+              database: storage/test_animals.sqlite3
+              migrations_paths: db/animals_migrate
+        YAML
+
+        Dir.chdir(app_path) do
+          with_rails_env("test") do
+            generate_models_for_animals
+
+            rails "db:migrate", "db:test:purge"
+
+            animals_tables = lambda { rails("runner", "p AnimalsBase.lease_connection.tables.sort").strip }
+
+            assert_equal "[]", animals_tables[]
+          end
         end
       end
 

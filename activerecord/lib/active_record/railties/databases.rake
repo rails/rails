@@ -553,8 +553,8 @@ db_namespace = namespace :db do
     # desc "Empty the test database"
     task purge: %w(load_config check_protected_environments) do
       ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:test)
-      ActiveRecord::Base.configurations.configs_for(env_name: "test").each do |db_config|
-        ActiveRecord::Tasks::DatabaseTasks.purge(db_config)
+      ActiveRecord::Tasks::DatabaseTasks.with_temporary_pool_for_each(env: "test") do |pool|
+        ActiveRecord::Tasks::DatabaseTasks.purge(pool.db_config)
       end
     end
 
