@@ -697,7 +697,7 @@
         xhr: xhr
       });
       xhr.upload.addEventListener("progress", (event => this.uploadRequestDidProgress(event)));
-      xhr.upload.addEventListener("loadend", (() => {
+      xhr.upload.addEventListener("load", (() => {
         this.simulateResponseProgress(xhr);
       }));
     }
@@ -717,9 +717,11 @@
         }
       };
       xhr.addEventListener("loadend", (() => {
-        this.dispatch("progress", {
-          progress: 100
-        });
+        if (xhr.status >= 200 && xhr.status < 300) {
+          this.dispatch("progress", {
+            progress: 100
+          });
+        }
       }));
       requestAnimationFrame(updateProgress);
     }
@@ -886,7 +888,7 @@
           });
         }
       }));
-      xhr.upload.addEventListener("loadend", (() => {
+      xhr.upload.addEventListener("load", (() => {
         this.simulateResponseProgress(xhr);
       }));
     }
@@ -906,9 +908,11 @@
         }
       };
       xhr.addEventListener("loadend", (() => {
-        this.dispatch("progress", {
-          progress: 100
-        });
+        if (xhr.status >= 200 && xhr.status < 300) {
+          this.dispatch("progress", {
+            progress: 100
+          });
+        }
       }));
       requestAnimationFrame(updateProgress);
     }
