@@ -67,6 +67,17 @@ class ActiveRecord::Encryption::ExtendedDeterministicQueriesTest < ActiveRecord:
     assert_equal book, klass.where("id > 0").find_by(format: "audiobook") # relation
   end
 
+  test "Finds records by an empty array when the attribute is serialized" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format, deterministic: true
+      serialize :format, coder: YAML
+    end
+
+    book = klass.create!(format: [])
+    assert_equal [book], klass.where(format: [], id: book.id).to_a
+  end
+
   test "If support_unencrypted_data is opted out at the attribute level, cannot find unencrypted data" do
     UnencryptedBook.create! name: "Dune"
     assert_nil EncryptedBookWithUnencryptedDataOptedOut.find_by(name: "Dune") # core

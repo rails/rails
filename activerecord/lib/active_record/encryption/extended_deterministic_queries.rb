@@ -147,8 +147,8 @@ module ActiveRecord
 
       module ExtendedEncryptableType
         def force_equality?(value)
-          # With previous types, an array lists the value encrypted with each of them.
-          super && previous_types.empty?
+          # With previous types, an array that isn't empty lists the value encrypted with each of them.
+          super && (value == [] || previous_types.empty?)
         end
 
         def serialize(data)
