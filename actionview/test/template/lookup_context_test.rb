@@ -171,6 +171,21 @@ class LookupContextTest < ActiveSupport::TestCase
     end
   end
 
+  test "setting the locale of a copy of the I18n proxy to nil keeps its locale" do
+    with_i18n_proxy_and_copy do |_, copy|
+      I18n.config = copy
+      I18n.locale = :da
+
+      I18n.locale = nil
+      assert_equal :da, I18n.locale
+      assert_equal :da, @lookup_context.locale
+
+      @lookup_context.locale = nil
+      assert_equal :da, I18n.locale
+      assert_equal :da, @lookup_context.locale
+    end
+  end
+
   test "find templates using the given view paths and configured details" do
     template = @lookup_context.find("hello_world", %w(test))
     assert_equal "Hello world!", template.source
