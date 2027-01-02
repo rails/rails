@@ -1,3 +1,18 @@
+*   Don't mark a serialized attribute as changed when its stored value is only
+    encoded differently from what the coder writes.
+
+    Reading a serialized or `store` attribute compared the stored bytes with a
+    fresh encoding of the value, so a value encoded any other way made the record
+    dirty as soon as it was read: JSON written with the HTML escaping
+    `ActiveRecord::Coders::JSON` used before 8.1.4 or by a database's own JSON
+    functions (`{"identified": true}`), and an empty value stored as `{}` instead
+    of `NULL`. Every such record issued a needless UPDATE when saved, and Active
+    Storage didn't save a preview image attached to such a blob, because `attach`
+    defers saving a record that already has changes. When the bytes differ, the
+    loaded values are now compared, and equal ones by what the coder writes.
+
+    *Andrew K. Fader*
+
 *   Fix `update_all` and `delete_all` raising `NoMethodError` on MySQL for models
     with a composite primary key, for example with an `offset`, with `group` and
     `having`, or with joins and an `order`.

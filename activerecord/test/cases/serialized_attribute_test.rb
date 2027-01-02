@@ -75,6 +75,28 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     assert_equal({ key: "value" }, t.content)
   end
 
+  def test_serialized_column_default_is_unchanged_on_a_new_record
+    coder = Class.new do
+      def self.load(value) = value.blank? ? [] : JSON.parse(value)
+      def self.dump(value) = JSON.dump(value)
+    end
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "admin_users"
+      serialize :preferences, coder: coder
+    end
+
+    user = klass.new
+    assert_not_predicate user, :changed?
+    user.save!
+    assert_equal "", user.reload.preferences_before_type_cast
+
+    user = klass.new
+    assert_equal [], user.preferences
+    assert_not_predicate user, :changed?
+    user.save!
+    assert_equal "", user.reload.preferences_before_type_cast
+  end
+
   def test_serialized_attribute_on_custom_attribute_with_default
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = Topic.table_name
@@ -562,6 +584,112 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     topic = model.create!(foo: "bar")
     topic.foo
     assert_not_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_ignores_how_the_stored_value_was_encoded
+    model = Class.new(Topic) do
+      serialize :content, coder: ActiveRecord::Coders::JSON
+    end
+    topic = model.create!(content: { "title" => "Tom & Jerry <3" })
+    # Active Record 8.1.3 and earlier HTML-escaped JSON written by Coders::JSON,
+    # and a database's own JSON functions add whitespace.
+    [
+      '{"title":"Tom \\u0026 Jerry \\u003c3"}',
+      '{"title": "Tom & Jerry <3"}',
+    ].each do |stored|
+      model.lease_connection.update("UPDATE topics SET content = #{model.lease_connection.quote(stored)} WHERE id = #{topic.id}")
+      topic = model.find(topic.id)
+
+      topic.content
+      assert_not_predicate topic, :changed?, "reading #{stored} marked the record as changed"
+
+      topic.content["title"] = "Tom & Jerry"
+      assert_predicate topic, :changed?
+    end
+  end
+
+  def test_mutation_detection_still_compares_numbers_by_their_encoding
+    model = Class.new(Topic) do
+      serialize :content, coder: ActiveRecord::Coders::JSON
+    end
+    topic = model.create!(content: { "rating" => 1.0 })
+    topic = model.find(topic.id)
+
+    topic.content["rating"] = 1
+    assert_predicate topic, :changed?
+  end
+
+  def test_store_read_does_not_mark_record_changed_when_stored_json_is_encoded_differently
+    model = Class.new(Topic) do
+      store :content, accessors: [:tagline], coder: ActiveRecord::Coders::JSON
+    end
+    topic = model.create!(tagline: "<b>bold</b>")
+    model.lease_connection.update("UPDATE topics SET content = #{model.lease_connection.quote('{"tagline":"\\u003cb\\u003ebold\\u003c/b\\u003e"}')} WHERE id = #{topic.id}")
+    topic = model.find(topic.id)
+
+    assert_equal "<b>bold</b>", topic.tagline
+    assert_not_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_ignores_how_a_default_value_was_stored
+    model = Class.new(Topic) do
+      serialize :content, type: Hash, coder: ActiveRecord::Coders::JSON
+    end
+    id = model.create!.id
+    model.where(id: id).update_all(["content = ?", "{}"])
+    topic = model.find(id)
+
+    assert_equal({}, topic.content)
+    assert_not_predicate topic, :changed?
+
+    topic.content["title"] = "Rails"
+    assert_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_ignores_how_the_value_in_a_binary_column_was_encoded
+    model = Class.new(Topic) do
+      serialize :binary_content, coder: ActiveRecord::Coders::JSON
+    end
+    id = model.create!.id
+    stored = ActiveModel::Type::Binary::Data.new('{"title": "Rails"}')
+    model.where(id: id).update_all("binary_content = #{model.lease_connection.quote(stored)}")
+    topic = model.find(id)
+
+    assert_equal({ "title" => "Rails" }, topic.binary_content)
+    assert_not_predicate topic, :changed?
+
+    topic.binary_content["title"] = "Ruby"
+    assert_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_notices_a_new_value_that_the_coder_writes_like_the_stored_one
+    coder = Class.new do
+      def self.load(value) = value && JSON.parse(value)
+      def self.dump(value) = value && JSON.dump(value.transform_values { |number| number.round(3) })
+    end
+    model = Class.new(Topic) { serialize :content, coder: coder }
+    id = model.create!(content: { "rating" => 1 }).id
+    model.where(id: id).update_all(["content = ?", '{"rating":1.23456}'])
+    topic = model.find(id)
+
+    topic.content["rating"] = 1.235
+    topic.save!
+    assert_equal({ "rating" => 1.235 }, topic.reload.content)
+  end
+
+  def test_mutation_detection_does_not_encode_a_stored_value_that_was_replaced
+    coder = Class.new do
+      def self.load(value) = value && JSON.parse(value)
+      def self.dump(value) = value && JSON.dump("title" => value.fetch("title"))
+    end
+    model = Class.new(Topic) { serialize :content, coder: coder }
+    id = model.create!(content: { "title" => "Rails" }).id
+    model.where(id: id).update_all(["content = ?", "{}"])
+    topic = model.find(id)
+
+    topic.content["title"] = "Ruby"
+    topic.save!
+    assert_equal({ "title" => "Ruby" }, topic.reload.content)
   end
 
   def test_serialized_attribute_works_under_concurrent_initial_access
