@@ -10,12 +10,20 @@ module ActionMailbox
   # - +token+: A randomly-generated, 50-character string
   # - +signature+: A hexadecimal HMAC-SHA256 of the timestamp concatenated with the token, generated using the Mailgun Signing key
   #
-  # Authenticates requests by validating their signatures.
+  # Authenticates requests by validating their signatures, and accepts each signed request only once.
+  #
+  # The ingress remembers the +token+ of every request it accepts for the length of the timestamp window and rejects a
+  # later request that carries the same token, as
+  # {Mailgun recommends}[https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/securing-webhooks]. The
+  # tokens are held in Rails.cache, so configure a store that every process handling inbound mail shares and that expires
+  # entries, such as a Redis or Memcached store; a repeat handled by a process or host that does not share the store is
+  # not detected. When the cache cannot record or confirm the token -- it is unavailable, raises, or is the
+  # null store -- the request is still accepted, because dropping mail is worse than accepting a repeat.
   #
   # Returns:
   #
   # - <tt>204 No Content</tt> if an inbound email is successfully recorded and enqueued for routing to the appropriate mailbox
-  # - <tt>401 Unauthorized</tt> if the request's signature could not be validated, or if its timestamp is more than 2 minutes old
+  # - <tt>401 Unauthorized</tt> if the request's signature could not be validated, if its timestamp is more than 2 minutes old, or if its token has already been accepted
   # - <tt>404 Not Found</tt> if Action Mailbox is not configured to accept inbound emails from Mailgun
   # - <tt>422 Unprocessable Entity</tt> if the request is missing required parameters
   # - <tt>500 Server Error</tt> if the Mailgun Signing key is missing, or one of the Active Record database,
@@ -107,6 +115,9 @@ module ActionMailbox
       end
 
       class Authenticator
+        # Allow for 2 minutes of drift between Mailgun time and local server time.
+        ALLOWED_CLOCK_DRIFT = 2.minutes
+
         attr_reader :key, :timestamp, :token, :signature
 
         def initialize(key:, timestamp:, token:, signature:)
@@ -115,7 +126,7 @@ module ActionMailbox
         end
 
         def authenticated?
-          signed? && recent?
+          signed? && recent? && unseen?
         end
 
         private
@@ -123,9 +134,27 @@ module ActionMailbox
             signature.is_a?(String) && ActiveSupport::SecurityUtils.secure_compare(signature, expected_signature)
           end
 
-          # Allow for 2 minutes of drift between Mailgun time and local server time.
           def recent?
-            @parsed_timestamp && Time.at(@parsed_timestamp).between?(2.minutes.ago, 2.minutes.from_now)
+            @parsed_timestamp && Time.at(@parsed_timestamp).between?(ALLOWED_CLOCK_DRIFT.ago, ALLOWED_CLOCK_DRIFT.from_now)
+          end
+
+          # Record a per-request value under the token so a signed request is accepted only once, as Mailgun recommends.
+          # Accept when this request claims the token, when the stored value is this request's own (its write landed but
+          # the reply was lost, or the cache client reconnected and retried it), or when the store cannot confirm a prior
+          # sighting -- it is unavailable, raises, or is the null store. Dropping mail is worse than
+          # accepting a repeat.
+          def unseen?
+            nonce = SecureRandom.hex
+            return true if Rails.cache.write(cache_key, nonce, unless_exist: true, expires_in: ALLOWED_CLOCK_DRIFT * 2)
+
+            stored = Rails.cache.read(cache_key)
+            stored.nil? || stored == nonce
+          rescue StandardError
+            true
+          end
+
+          def cache_key
+            "action_mailbox/mailgun/inbound_emails/#{token}"
           end
 
           def expected_signature

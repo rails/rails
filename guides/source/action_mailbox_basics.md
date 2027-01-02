@@ -140,6 +140,16 @@ to forward inbound emails to
 at `https://example.com`, you would specify the fully-qualified URL
 `https://example.com/rails/action_mailbox/mailgun/inbound_emails/mime`.
 
+The Mailgun ingress accepts each signed request only once. It remembers the
+token of every request it accepts and rejects a later request that carries the
+same token, as [Mailgun
+recommends](https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/securing-webhooks).
+The tokens are held in `Rails.cache`, so configure a store that every process
+handling inbound mail shares and that expires entries, such as a Redis or
+Memcached store; a repeat handled by a process or host that does not share the
+store is not detected. If the cache is unavailable, raises, or is the null
+store, requests are still accepted, so inbound mail is never dropped.
+
 ### Mandrill
 
 Give Action Mailbox your Mandrill API key, so it can authenticate requests to

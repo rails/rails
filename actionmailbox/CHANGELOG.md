@@ -1,3 +1,14 @@
+*   Accept each signed Mailgun inbound email only once.
+
+    The Mailgun ingress now remembers the token of every request it accepts and
+    rejects a later request that carries the same token, as Mailgun recommends.
+    Tokens are held in `Rails.cache` for the length of the timestamp window, so
+    configure a store that every process handling inbound mail shares and that
+    expires entries, such as a Redis or Memcached store; a repeat handled
+    elsewhere is otherwise not detected.
+
+    *Gannon McGibbon*
+
 *   Only draw the conductor routes in the development and test environments,
     and hide them from `bin/rails routes`.
 
