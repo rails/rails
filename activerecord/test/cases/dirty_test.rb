@@ -664,6 +664,28 @@ class DirtyTest < ActiveRecord::TestCase
     end
   end
 
+  test "partial insert persists user-assigned value equal to type default on non-null column without default" do
+    type = Class.new(ActiveRecord::Type::Integer) do
+      def cast(value)
+        value.is_a?(ActiveSupport::Duration) ? super(value.to_i) : super
+      end
+
+      def deserialize(value)
+        value.to_i.seconds
+      end
+    end.new
+
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "colnametests"
+      attribute :references, type
+    end
+
+    with_partial_writes model do
+      record = model.create!(references: 0.seconds)
+      assert_equal 0, record.reload.references.to_i
+    end
+  end
+
   test "in place mutation detection" do
     pirate = Pirate.create!(catchphrase: "arrrr")
     pirate.catchphrase << " matey!"
