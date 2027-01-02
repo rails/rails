@@ -151,6 +151,20 @@ class FormOptionsHelperTest < ActionView::TestCase
     )
   end
 
+  def test_collection_options_with_proc_for_false_and_nil_selected_and_disabled_values
+    collection = [true, false, nil]
+    expected = options_from_collection_for_select(collection, :itself, :inspect, selected: [false], disabled: [nil])
+
+    assert_dom_equal(
+      expected,
+      options_from_collection_for_select(collection, :itself, :inspect, selected: ->(v) { v == false }, disabled: ->(v) { v.nil? })
+    )
+    assert_dom_equal(
+      "<option value=\"true\">true</option>\n<option value=\"false\" selected=\"selected\">false</option>\n<option value=\"\" disabled=\"disabled\">nil</option>",
+      expected
+    )
+  end
+
   def test_collection_options_with_proc_for_value_method
     assert_dom_equal(
       "<option value=\"&lt;Abe&gt;\">&lt;Abe&gt; went home</option>\n<option value=\"Babe\">Babe went home</option>\n<option value=\"Cabe\">Cabe went home</option>",
