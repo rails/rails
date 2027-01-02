@@ -262,6 +262,22 @@ module ActiveRecord
       @_destroying_replaced = false
     end
 
+    def _delete_replaced(foreign_key) # :nodoc:
+      # `delete` updates no counters, but the owner's would stay too high, as the
+      # owner isn't deleted with the record.
+      @_counters_to_decrement = counter_cached_association_names.select do |association_name|
+        association(association_name).foreign_key == foreign_key
+      end
+
+      if @_counters_to_decrement.any?
+        transaction { delete }
+      else
+        delete
+      end
+    ensure
+      @_counters_to_decrement = nil
+    end
+
     private
       def _create_record(attribute_names = self.attribute_names)
         id = super
@@ -274,6 +290,8 @@ module ActiveRecord
       end
 
       def destroy_row
+        # A model's `delete` may call `destroy`, which updates the counters below.
+        @_counters_to_decrement = nil
         affected_rows = super
 
         if affected_rows > 0
@@ -283,6 +301,18 @@ module ActiveRecord
             if @_destroying_replaced || destroyed_by_association&.foreign_key != association.reflection.foreign_key
               association.decrement_counters
             end
+          end
+        end
+
+        affected_rows
+      end
+
+      def _delete_row
+        affected_rows = super
+
+        if affected_rows > 0
+          @_counters_to_decrement&.each do |association_name|
+            association(association_name).decrement_counters
           end
         end
 

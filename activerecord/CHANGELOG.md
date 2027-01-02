@@ -1,3 +1,24 @@
+*   Fix the counter cache not being decremented when a `has_one` record with
+    `dependent: :delete` is replaced or removed.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile, dependent: :delete
+    end
+
+    class Profile < ActiveRecord::Base
+      belongs_to :user, counter_cache: true
+    end
+
+    user.create_profile!
+    user.profile = Profile.new
+    user.profiles_count
+    # Before: 2
+    # After:  1
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix nested transactions raising `ActiveRecord::TransactionIsolationError` inside
     `ActiveRecord.with_transaction_isolation_level` and
     `with_pool_transaction_isolation_level`.
